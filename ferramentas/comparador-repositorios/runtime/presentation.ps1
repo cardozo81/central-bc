@@ -210,30 +210,49 @@ function Get-BcVersionHighlightSides {
            [string]::Equals([string]$Package.scanVersion.('version'+$side),[string]$Scope.VersionText,[StringComparison]::Ordinal)){ $side }
     }
 }
-function Set-BcVersionHighlightSegments {
-    param($Segments,[string]$Version)
-    $body=($Segments|ForEach-Object {[string]$_.text}) -join ''
-    $ranges=@(foreach($tag in [regex]::Matches($body,'<(?:[\w.-]+:)?Product(?=\s|>)[^>]*>')){
+function Get-BcVersionHighlightRanges {
+    param([string]$Body,[string]$Version)
+    foreach($tag in [regex]::Matches($Body,'<(?:[\w.-]+:)?Product(?=\s|>)[^>]*>')){
         foreach($hit in [regex]::Matches($tag.Value,'\s(?:skyeEditorVersion|skyeEditorVerion)\s*=\s*(["''])(?<value>.*?)\1')){
             $value=$hit.Groups['value']
             if($value.Value -ceq $Version){@{start=$tag.Index+$value.Index;end=$tag.Index+$value.Index+$value.Length}}
         }
-    })
-    Set-BcFilterHighlightRanges $Segments $ranges
+    }
+}
+function Set-BcVersionHighlightRun {
+    param($Run,[string]$Body,[string]$Version)
+    $ranges=@(Get-BcVersionHighlightRanges $Body $Version)
+    foreach($item in $Run){
+        $local=@(foreach($range in $ranges){
+            $left=[Math]::Max($item.start,$range.start)
+            $right=[Math]::Min($item.start+$item.length,$range.end)
+            if($right -gt $left){@{start=$left-$item.start;end=$right-$item.start}}
+        })
+        if($local.Count){$row=$item.row;$name=$item.name;$row.$name=@(Set-BcFilterHighlightRanges $row.$name $local)}
+    }
 }
 function Set-BcVersionTextHighlights {
     param($Page,$Section,$Package,$Scope,[bool]$Split)
-    $sides=@(Get-BcVersionHighlightSides $Section $Package $Scope)
-    if(-not $sides.Count){return}
-    foreach($row in $Page.rows){
-        if($Split){
-            foreach($side in $sides){
-                $name='segments'+$side
-                if($row.$name){$row.$name=@(Set-BcVersionHighlightSegments $row.$name $Scope.VersionText)}
+    foreach($side in @(Get-BcVersionHighlightSides $Section $Package $Scope)){
+        $name=if($Split){'segments'+$side}else{'segments'}
+        $lineName='line'+$side
+        $run=[Collections.Generic.List[object]]::new()
+        $body=[Text.StringBuilder]::new()
+        $previous=0
+        foreach($row in $Page.rows){
+            if(($side -ceq 'A' -and $row.kind -cin @('Add','LiteralB')) -or ($side -ceq 'B' -and $row.kind -cin @('Remove','LiteralA'))){continue}
+            $literal=($row.$name|ForEach-Object {[string]$_.text}) -join ''
+            $line=[int]$row.$lineName
+            if($run.Count -and ($line -le 0 -or $line -ne $previous+1 -or $body.Length+1+$literal.Length -gt 65536)){
+                Set-BcVersionHighlightRun $run ($body.ToString()) $Scope.VersionText
+                $run.Clear();[void]$body.Clear()
             }
-        }elseif($row.segments -and (('A' -in $sides -and $row.kind -cnotin @('Add','LiteralB')) -or ('B' -in $sides -and $row.kind -cnotin @('Remove','LiteralA')))){
-            $row.segments=@(Set-BcVersionHighlightSegments $row.segments $Scope.VersionText)
+            if(-not $row.$name){continue}
+            if($run.Count){[void]$body.Append([char]10)}
+            $run.Add(@{row=$row;name=$name;start=$body.Length;length=$literal.Length})
+            [void]$body.Append($literal);$previous=$line
         }
+        Set-BcVersionHighlightRun $run ($body.ToString()) $Scope.VersionText
     }
 }
 

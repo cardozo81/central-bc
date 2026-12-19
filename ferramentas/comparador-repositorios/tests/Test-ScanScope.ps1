@@ -347,3 +347,19 @@ Assert-BcScopeThrows {Resolve-BcScanScope @{VersionMode='Specific'}} 'Specific v
 $shadow=[pscustomobject]@{status='Recognized';entry='Definition_Synthetic.xml';document=[xml]'<Product name="Synthetic" skyeEditorVersion="11.0.1.0000"><Attributes skyeEditorVersion="wrong"/></Product>';metadata=@{skyeEditorVersion=$null;metadata=@()}}
 Set-BcScanRootVersionMetadata $shadow
 Assert-BcScope ($shadow.metadata.skyeEditorVersion -ceq '11.0.1.0000') 'Read CLR root attributes even when XML contains an Attributes child.'
+
+
+# Exact version highlight across contiguous XML lines; retain original diff tone.
+. (Join-Path $PSScriptRoot '../runtime/presentation.ps1')
+$highlightScope=Resolve-BcScanScope @{VersionMode='Specific';VersionText='11.0.1.0000';VersionSide='B'}
+$highlightPackage=@{definitionA=@{entry='Definition_Synthetic.xml'};definitionB=@{entry='Definition_Synthetic.xml'};scanVersion=@{decision='Match';versionStateA='Present';versionStateB='Present';versionA='11.0.1.0000';versionB='11.0.1.0000'}}
+$highlightSection=@{memberPath='Definition_Synthetic.xml'}
+$rows=@(for($i=0;$i -lt 3;$i++){
+    $literal=@('<Product',' skyeEditorVerion="11.0.1.0000">','<Child skyeEditorVersion="11.0.1.0000"/>')[$i]
+    [pscustomobject]@{kind='Equal';lineA=$i+1;lineB=$i+1;segmentsA=@([pscustomobject]@{text=$literal;tone='Equal';changed=$false});segmentsB=@([pscustomobject]@{text=$literal;tone='Add';changed=$true})}
+})
+Set-BcVersionTextHighlights @{rows=$rows} $highlightSection $highlightPackage $highlightScope $true
+Assert-BcScope ((@($rows[1].segmentsB|Where-Object filterHit).text -join '') -ceq '11.0.1.0000') 'Multiline root version highlighted.'
+Assert-BcScope (@($rows[1].segmentsA|Where-Object filterHit).Count -eq 0) 'Unselected side is not highlighted.'
+Assert-BcScope (@($rows[2].segmentsB|Where-Object filterHit).Count -eq 0) 'Nested lookalike is not highlighted.'
+Assert-BcScope (@($rows[1].segmentsB|Where-Object {$_.filterHit -and $_.tone -ceq 'Add' -and $_.changed}).Count -eq 1) 'Highlight preserves diff tone.'
