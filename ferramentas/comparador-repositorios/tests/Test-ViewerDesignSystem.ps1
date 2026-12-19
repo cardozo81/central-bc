@@ -41,12 +41,12 @@ $sharedStyles=$ast.Find({param($node) $node -is [System.Management.Automation.La
 if(-not $sharedStyles){throw 'Missing shared viewer resources.'}
 . ([scriptblock]::Create($sharedStyles.Extent.Text))
 $source=[IO.File]::ReadAllText($viewer)
-$matches=[regex]::Matches($source,'(?ms)^\s*\$(?:xaml|diagnosticXaml)=@''\r?\n(?<body>.*?)\r?\n''@')
-if($matches.Count -ne 2){throw 'Expected main and diagnostics XAML.'}
+$xamlBlocks=[regex]::Matches($source,'(?ms)^\s*\$(?:xaml|diagnosticXaml)=@''\r?\n(?<body>.*?)\r?\n''@')
+if($xamlBlocks.Count -ne 2){throw 'Expected main and diagnostics XAML.'}
 $mainNames=@('ToggleSidebar','ToggleFocus','HeaderDetails','Roots','Summary','SessionNotice','FilterBar','FilterInfo','GlobalFilters','Category','ContentKind','PackageFilter','ReviewFilter','InvestigationFilterPanel','InvestigationFilter','SearchField','SearchMode','Query','Apply','CaseSensitive','IncompleteOnly','ClearFilters','IncompleteDiagnostics','Export','ExportList','OpenExport','Status','FileColumn','DividerColumn','EvidenceColumn','NavigationPanel','BrowseRoot','BrowseUp','Directory','FolderMode','Folders','Previous','Next','PageInfo','Files','PanelDivider','EvidencePanel','Selected','ReviewNotice','ReviewInfo','SectionPrev','SectionPosition','SectionNext','MarkReviewed','Sections','Mode','DiffPrev','DiffNext','ChangePrev','ChangeNext','DiffQuery','DiffFind','FilterHighlights','FoldContext','CopyLine','WrapLines','ZoomOut','ZoomReset','ZoomIn','DiffInfo','EvidenceTabs','NoDiff','Split','Unified','WorkbookTab','WorkbookNotice','WorkbookSource','WorkbookSheet','WorkbookCategory','WorkbookCondition','WorkbookSearchMode','WorkbookQuery','WorkbookApply','WorkbookCellEvidence','WorkbookPrev','WorkbookNext','WorkbookInfo','WorkbookRows','ImageTab','ImageSource','ImageNotice','ImageLabelA','ImagePropertiesA','ImageWarningA','ImageA','ImageLabelB','ImagePropertiesB','ImageWarningB','ImageB','ConfirmedMatchesTab','ConfirmedMatchesNotice','MatchesPrev','MatchesNext','MatchesPage','ConfirmedMatches','OverviewTab','Overview','MembersTab','MemberQuery','MemberCondition','MemberApply','MemberPrev','MemberNext','MemberInfo','Members','MemberEvidence','StructureTab','Structure','UuidTab','UuidQuery','UuidSide','UuidResolution','UuidApply','UuidPrev','UuidNext','UuidInfo','UuidRows','RawTab','RawSource','RawPrev','RawNext','RawPage','RawGo','RawInfo','Raw','ThemeToggle','ToggleListWide','ColumnChooser','FitColumns','ShowAdvanced','AdvancedPanel','ShowExports','ExportPanel','FolderTreePanel','DiffToolbar','DiffTab','MemberContext','MemberOpenDiff','EvidenceFontPanel','MemberPreviousItem','MemberNextItem','MemberOpenWorkbook','MemberOpenImage','MemberBackPackage')
 $diagnosticNames=@('Totals','Causes','Affected','Paths','CauseDetail','ExportDiagnostic','Locate','Close')
-for($i=0;$i -lt $matches.Count;$i++){
-    $xaml=Expand-BcViewerXaml $matches[$i].Groups['body'].Value
+for($i=0;$i -lt $xamlBlocks.Count;$i++){
+    $xaml=Expand-BcViewerXaml $xamlBlocks[$i].Groups['body'].Value
     [xml]$document=$xaml
     $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($xaml))
     try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Dispose()}
@@ -80,7 +80,7 @@ for($i=0;$i -lt $matches.Count;$i++){
                 }
             }
             if(-not $window.Resources.Contains('BcEvidenceCell')){throw 'Missing shared accessible cell style.'}
-            foreach($name in @('Selected','MemberContext')){
+            foreach($name in @('Selected','MemberContext','ImagePropertiesA','ImagePropertiesB')){
                 $field=$window.FindName($name)
                 if($field -isnot [Windows.Controls.TextBox] -or -not $field.IsReadOnly -or -not $field.Focusable){throw "Integral context not keyboard accessible: $name"}
             }

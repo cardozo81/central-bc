@@ -621,11 +621,11 @@ function Get-BcLiteralPreviewSections($Preview,[int]$Id,[string]$Label){
 function Get-BcImagePreviewSections($Detail,[object[]]$Entries){
     $f=$Detail.exclusiveFile
     if($f.imagePreview.status -ceq 'Captured'){
-        [pscustomobject]@{label=$f.path;preview=$f.imagePreview;sha256=$f.sha256}
+        [pscustomobject]@{label=$f.path;condition=$Detail.identity.Condition;preview=$f.imagePreview;sha256=$f.sha256}
     }
     foreach($entry in $Entries){
         if($entry.imagePreview.status -cne 'Captured'){continue}
-        [pscustomobject]@{label=$entry.path;memberPath=$entry.path;preview=$entry.imagePreview;sha256=$(if($entry.imagePreview.side -ceq 'A'){$entry.sha256A}else{$entry.sha256B})}
+        [pscustomobject]@{label=$entry.path;memberPath=$entry.path;condition=$entry.condition;preview=$entry.imagePreview;sha256=$(if($entry.imagePreview.side -ceq 'A'){$entry.sha256A}else{$entry.sha256B})}
     }
 }
 # Viewer-only source references. Offline export continues using captured
@@ -688,11 +688,11 @@ function Get-BcViewerImageSections($View){
         }
         if($sources.Count -eq 2){[pscustomobject]@{label=$f.RelativePath;localSources=$sources}}
     }elseif($d.exclusiveFile -and $d.exclusiveFile.imagePreview.status -cne 'Captured' -and
-        ([CentralBC.Comparator.ContentPolicy]::IsBinaryImageCandidate($d.exclusiveFile.path) -or [CentralBC.Comparator.ContentPolicy]::IsSvgCandidate($d.exclusiveFile.path)) -and $d.exclusiveFile.sha256){
+        ([CentralBC.Comparator.ContentPolicy]::IsBinaryImageCandidate($d.exclusiveFile.path) -or [CentralBC.Comparator.ContentPolicy]::IsSvgCandidate($d.exclusiveFile.path))){
         $f=$d.exclusiveFile
         if($f.side -cin @('A','B')){
             $sources=@{};$sources[[string]$f.side]=[pscustomobject]@{path=$f.path;size=$f.size;sha256=$f.sha256}
-            [pscustomobject]@{label=$f.path;localSources=$sources}
+            [pscustomobject]@{label=$f.path;condition=$d.identity.Condition;localSources=$sources;observationStatus=$f.status;diagnostic=$f.diagnostic}
         }
     }
 }

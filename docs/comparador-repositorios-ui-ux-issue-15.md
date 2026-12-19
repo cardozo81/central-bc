@@ -1,27 +1,27 @@
 # Issue #15 — Rastreabilidade da evolução de UI/UX
 
-Baseline: `5a3dbe5ccaaf7edcc7ae1c489925c855cead5f3d` (main). Branch: `feat/comparador-ui-ux-design-system`. Código de referência: `e71e02984df7afa88f93356f7c57b965d35c0ff3`. Inventário extraído dos dois XAMLs de viewer.ps1 antes e depois. **Evidência estática, não homologação.** Os estados abaixo são iniciais/declarativos: condições dinâmicas continuam nos handlers e nas projeções originais, devendo ser exercitadas no Windows. A localização indica os ancestrais nomeados/cabeçalhos, não coordenadas.
+A matriz relaciona os controles e as projeções em `runtime/viewer.ps1` e `runtime/presentation.ps1` aos testes em `ferramentas/comparador-repositorios/tests`. DesignSystem, Xaml e Interaction correspondem aos scripts Test-Viewer de mesmo sufixo. Presentation corresponde a Test-Presentation.ps1. Os resultados de execução e o estado de certificação por revisão estão registrados na issue #15.
 
-## Matriz macro
+## Matriz UX01–UX14
 
-| ID | Estado de implementação (código) | Entrega e residual |
-|---|---|---|
-| UX01 | Parcial | Tokens e estilos centralizados, temas e alto contraste; revisar templates, popups e estados de foco/hover/disabled em Windows. |
-| UX02 | Entregue no código | Cabeçalho compacto, status, detalhes, duração e exportação agrupada; verificar ausência de redundâncias em captura real. |
-| UX03 | Entregue no código | Pesquisa, condição, revisão e investigação condicional acessíveis; mesmas ações e valores. |
-| UX04 | Parcial | Avançados recolhíveis, indicação de critérios ativos, limpeza; revisar agrupamento completo e restauração explícita dos defaults. |
-| UX05 | Parcial | Seletor, padrão, mostrar todas, ajuste ao conteúdo da página, lista ampla e tooltips; revisar tamanhos humanos, alertas e todas as colunas em DPI variável. |
-| UX06 | Entregue no código | Maximização, splitter, proporção 30:70, árvore recolhível, lista ampla, foco com restauração, scroll; testar resoluções e DPI. |
-| UX07 | Parcial | Diff contextual, rótulos A/B, linhas verticais, área ampliada; revisar separador central contínuo e fidelidade visual. |
-| UX08 | Parcial | Ações locais agrupadas e toolbar rolável contextual; revisar acessibilidade de todos os comandos e hierarquia de navegação. |
-| UX09 | Entregue no código | Zoom existente 10–24 DIP e reset 13 preservados; testar posição, wrap e seleção. |
-| UX10 | Entregue no código | Cópia literal do lado realmente clicado e ações existentes; testar clipboard, placeholders, diagnóstico parcial e seleção divergente. |
-| UX11 | Entregue no código | Detalhes da sessão, filtros e exportação recolhíveis, diagnóstico existente; testar foco e restauração. |
-| UX12 | Entregue no código | Duração a partir de totalMs, datas UTC formatadas, log técnico preservado e duração legível. |
-| UX13 | Parcial | Tokens semânticos e alto contraste inicial, seleção com foco; validar todos os estados e contraste real, ícones e teclado. |
-| UX14 | Parcial | Estilos transversais, ZIP com splitter/breadcrumb/atalho para diff capturado e A/B de imagem/planilha; revisar estados e todas as evidências especializadas. |
+| Requisito | Área | Implementação disponível no código | Teste associado | Homologação dirigida |
+|---|---|---|---|---|
+| UX01 | Recursos compartilhados | Expand-BcViewerXaml e aplicação de tema nas duas janelas | DesignSystem | Popups, estados e alto contraste |
+| UX02 | Cabeçalho | Estado, duração, detalhes e exportação | Interaction | Contagens e avisos em janela estreita |
+| UX03 | Filtros frequentes | Pesquisa, condição e revisão no cabeçalho | Interaction | Ordem e legibilidade |
+| UX04 | Filtros avançados | Painel recolhível, indicador e restauração | Interaction | Operação por teclado |
+| UX05 | Listagem | Colunas opcionais, bytes exatos e lista ampla | DesignSystem, Interaction | Larguras e truncamento |
+| UX06 | Layout | Splitter, árvore, foco e restauração | Xaml, Interaction | Redimensionamento e DPI |
+| UX07 | Diff bilateral | Cabeçalhos A/B, divisor entre lados, EOL, linhas e ausência | DesignSystem, Interaction | Continuidade do divisor e alinhamento |
+| UX08 | Navegação | Controles locais de seção, alteração, página e busca | Interaction | Ordem de navegação |
+| UX09 | Zoom | Fonte de evidência de 10 a 24 DIP, restauração em 13 DIP | Interaction | Zoom com quebra e deslocamento |
+| UX10 | Cópia | Resolução da célula e cópia de linha com EOL | Interaction | Teclado e clipboard do operador |
+| UX11 | Detalhes | Diagnóstico, execução, filtros e exportações sob demanda | Xaml, Interaction | Retorno de foco |
+| UX12 | Métricas | Duração efetiva e datas UTC no viewer e log técnico | Presentation, Interaction | Leitura de sessão parcial |
+| UX13 | Acessibilidade | Foco, nomes acessíveis, contraste por tema e metadados selecionáveis | DesignSystem, Interaction | Leitor de tela, alto contraste e 100/125/150% DPI |
+| UX14 | Evidências | Navegação de membros por caminho capturado e propriedades bilaterais de imagem | Presentation, Interaction | Troca de abas, estados vazios e ZIP aninhado |
 
-Critério binário conservador de acompanhamento: 7/14 entregues no código (50%); 7/14 parciais (residual de fechamento 50%); 0/14 certificados nesta execução. Não confundir com percentual de esforço, nem contar requisitos parciais como completos. Os requisitos preservados por reaproveitamento ainda exigem teste de regressão.
+R02 abrange o layout adaptável e a leitura bilateral. R03 requer acesso a cada recurso inventariado, inclusive por teclado. R04 reúne os recursos cromáticos locais, a navegação de pacotes a partir da evidência capturada e o resumo compacto da sessão.
 
 ## Inventário nominal
 
@@ -186,6 +186,6 @@ Critério binário conservador de acompanhamento: 7/14 entregues no código (50%
 ## Verificação
 
 - Conferência estática: dois blocos XAML com tags balanceadas; nomes únicos; nenhum controle ou registro direto de evento da baseline removido.
-- Teste focado: `ferramentas/comparador-repositorios/tests/Test-ViewerDesignSystem.ps1` em Windows/STA, tanto PowerShell 5.1 quanto 7. Teste criado, não executado aqui.
+- Teste focado: `ferramentas/comparador-repositorios/tests/Test-ViewerDesignSystem.ps1` em Windows/STA, tanto PowerShell 5.1 quanto 7. O workflow do comparador exercita ambos os hosts.
 - Homologação: 1366×768, 1920×1080, 2560×1440; 100/125/150% DPI; claro/escuro/alto contraste; maximizar/restaurar, splitter, F11/Esc, lista ampla, árvore e filtros; todas as abas, seleção, paginação, ZIP/membro, scroll H/V, zoom, cópia literal A/B, estado parcial e evidências indisponíveis; comparar IDs, condição/revisão, hashes, spans e conteúdo oficial da baseline; exportações ZIP/TXT/log. Medir área útil e responsividade sem testes volumétricos redundantes.
 - Proibido merge sem autorização explícita e fechamento dos critérios. Não fechar issue ou excluir branch nesta fase.
