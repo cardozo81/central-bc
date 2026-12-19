@@ -102,6 +102,34 @@ jobs:
             }
           )
           if ($errorsFound.Count -gt 0) { throw ($errorsFound -join [Environment]::NewLine) }
+      - name: WPF construction, design system and synthetic interaction in STA
+        timeout-minutes: 8
+        run: |
+          $hostExe = (Get-Process -Id $PID).Path
+          if ($env:GITHUB_REF_NAME -eq 'feat/comparador-ui-ux-design-system' -and $PSVersionTable.PSEdition -eq 'Core') {
+            $env:BC_VIEWER_CAPTURE_DIRECTORY = Join-Path $env:RUNNER_TEMP 'viewer-dpi'
+          }
+          foreach ($test in 'Test-ViewerXaml','Test-ViewerDesignSystem','Test-ViewerInteraction') {
+            $env:BC_VIEWER_TEST = $test
+            & $hostExe -NoProfile -STA -Command {
+              try {
+                & ".\ferramentas\comparador-repositorios\tests\$env:BC_VIEWER_TEST.ps1"
+              } catch {
+                $reason = "$($_.Exception.ToString()) $($_.ScriptStackTrace)" -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
+                Write-Host "::error title=${env:BC_VIEWER_TEST}::$reason"
+                exit 1
+              }
+            }
+            if ($LASTEXITCODE -ne 0) { throw "$test failed" }
+          }
+      - name: Preserve synthetic WPF renders
+        if: github.ref_name == 'feat/comparador-ui-ux-design-system' && matrix.shell == 'pwsh'
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-dpi
+          path: ${{ runner.temp }}/viewer-dpi/*.png
+          if-no-files-found: error
+          retention-days: 7
       - name: Focused capacity admission overflow regression
         run: .\ferramentas\comparador-repositorios\tests\Test-CapacityAdmission.ps1
       - name: Exact text evidence candidate
@@ -146,19 +174,6 @@ jobs:
         run: .\ferramentas\comparador-repositorios\tests\Test-AbruptInterruption.ps1
       - name: Reproducible practical homologation fixture
         run: .\ferramentas\comparador-repositorios\tests\Test-HomologationFixture.ps1
-      - name: Static native WPF construction
-        run: |
-          $hostExe = (Get-Process -Id $PID).Path
-          & $hostExe -NoProfile -STA -File .\ferramentas\comparador-repositorios\tests\Test-ViewerXaml.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'WPF construction failed' }
-          & $hostExe -NoProfile -STA -File .\ferramentas\comparador-repositorios\tests\Test-ViewerDesignSystem.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'WPF design system regression failed' }
-      - name: WPF synthetic interaction events and modal progress
-        timeout-minutes: 5
-        run: |
-          $hostExe = (Get-Process -Id $PID).Path
-          & $hostExe -NoProfile -STA -File .\ferramentas\comparador-repositorios\tests\Test-ViewerInteraction.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'WPF interaction failed' }
       - name: Synthetic persistence equivalence and timing
         run: .\ferramentas\comparador-repositorios\tests\Measure-Persistence.ps1 -Records 6150 -PayloadChars 2048 -Repetitions 3 -IncludeSqlite | ConvertTo-Json -Depth 4
       - name: Synthetic end-to-end repository benchmark smoke

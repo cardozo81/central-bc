@@ -275,6 +275,27 @@ try{
         $aligned=@($controls.Split.ItemsSource|Where-Object {$_.kind -ceq 'Aligned'})
         Assert-True ($aligned.Count -eq 1 -and $aligned[0].textA -ceq 'before' -and $aligned[0].textB -ceq 'after') 'Native split official aligned pair'
         Assert-True (-not $controls.Split.CanUserReorderColumns) 'Split columns fixed to preserve side identity'
+        # Exercise the native layout at effective DIP sizes. Raster DPI models
+        # the target scale without changing the hosted runner's monitor settings.
+        if($env:BC_VIEWER_CAPTURE_DIRECTORY){
+            [void][IO.Directory]::CreateDirectory($env:BC_VIEWER_CAPTURE_DIRECTORY)
+            foreach($scale in @(1.0,1.25,1.5)){
+                $width=1366/$scale
+                $height=768/$scale
+                $surface=$window.Content
+                $surface.Measure([Windows.Size]::new($width,$height))
+                $surface.Arrange([Windows.Rect]::new(0,0,$width,$height))
+                $surface.UpdateLayout()
+                Assert-True ($controls.Split.ActualHeight -gt 0 -and $controls.Files.ActualWidth -gt 0) "Visible evidence and file list at scale $scale"
+                $bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new(1366,768,96*$scale,96*$scale,[Windows.Media.PixelFormats]::Pbgra32)
+                $bitmap.Render($surface)
+                $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new()
+                $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
+                $destination=Join-Path $env:BC_VIEWER_CAPTURE_DIRECTORY ('diff-{0}.png' -f [int](100*$scale))
+                $stream=[IO.File]::Create($destination)
+                try{$encoder.Save($stream)}finally{$stream.Dispose()}
+            }
+        }
         $selected=$controls.Files.SelectedItem;$source=$controls.Split.ItemsSource;$section=$controls.Sections.SelectedItem
         $controls.ToggleSidebar.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.NavigationPanel.Visibility -eq 'Collapsed' -and $controls.FileColumn.Width.Value -eq 0 -and $controls.GlobalFilters.Visibility -eq 'Visible') 'Compact layout collapses only file navigation'
@@ -493,6 +514,16 @@ try{
             $controls.Files.SelectedIndex=0
             Assert-True ($viewerState.memberPendingCount -eq 4 -and $viewerState.memberWithoutText -eq 1 -and $viewerState.reviewableCount -eq 3 -and $controls.SectionPosition.Text -ceq '1 de 3') "Review coverage and initial position: $($controls.ReviewInfo.Text) / $($controls.Status.Text)"
             Assert-True ($controls.Sections.SelectedItem.label -ceq 'exclusive.txt — somente A; B inexistente' -and $controls.Sections.SelectedItem.rows.Count -eq 1 -and $controls.Sections.SelectedItem.rows[0].Kind -ceq 'Remove' -and $controls.Sections.SelectedItem.rows[0].Text -ceq 'A' -and $null -eq $controls.Sections.SelectedItem.rows[0].LineB) 'Exclusive ZIP member is a reviewable unilateral section with no invented B line'
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            $controls.Members.SelectedItem=@($controls.Members.Items | Where-Object path -ceq 'exclusive.txt')[0]
+            Assert-True ($controls.MemberOpenDiff.IsEnabled -and $controls.MemberBackPackage.IsEnabled) 'Selected ZIP member has captured diff'
+            $click=[Windows.Controls.Primitives.ButtonBase]::ClickEvent
+            $controls.MemberOpenDiff.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.DiffTab -and $controls.Sections.SelectedItem.memberPath -ceq 'exclusive.txt') 'Open evidence for selected member'
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            $controls.MemberBackPackage.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($controls.Members.SelectedIndex -eq -1 -and -not $controls.MemberOpenDiff.IsEnabled -and $controls.MemberContext.Text -ceq 'review.zip' -and $viewerState.appliedFilter.Query -ceq 'review.zip') 'Back to package clears member and preserves global search'
+            $controls.EvidenceTabs.SelectedItem=$controls.DiffTab
             Assert-True ($viewerState.reviewed.Count -eq 0 -and $controls.SectionNext.IsEnabled) 'Selection is not a review'
             $controls.MarkReviewed.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($viewerState.reviewed.Count -eq 1 -and $controls.Sections.SelectedItem.reviewLabel.StartsWith('[Revisada]') -and $controls.ReviewInfo.Text.Contains('1/3')) 'Explicit mark and count'
@@ -522,6 +553,7 @@ try{
     $png=[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC')
     [IO.File]::WriteAllBytes((Join-Path $imageA 'a.png'),$png)
     [IO.File]::WriteAllBytes((Join-Path $imageB 'b.png'),$png)
+    [IO.File]::WriteAllBytes((Join-Path $imageA 'empty.png'),[byte[]]@())
     $imageSession=New-BcComparisonSession -A $imageA -B $imageB
     try{
         Assert-True ($imageSession.status -ceq 'ObservedStable') 'Unilateral PNG session stable'
@@ -531,6 +563,8 @@ try{
             Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.ImageTab -and $null -ne $controls.ImageA.Source -and $null -eq $controls.ImageB.Source -and $controls.ImageLabelB.Text.Contains('inexistente')) 'PNG A displays without synthetic B'
             $controls.Files.SelectedIndex=1
             Assert-True ($null -eq $controls.ImageA.Source -and $null -ne $controls.ImageB.Source -and $controls.ImageLabelA.Text.Contains('inexistente')) 'Switch to B clears previous A image'
+            $controls.Files.SelectedItem=@($controls.Files.Items | Where-Object Path -ceq 'empty.png')[0]
+            Assert-True ($controls.ImageLabelA.Text.Contains('vazio') -and $controls.ImageLabelB.Text.Contains('inexistente') -and $null -eq $controls.ImageA.Source -and $null -eq $controls.ImageB.Source) 'Empty file and missing counterpart remain distinct'
         }
     }finally{if($imageSession.store){$imageSession.store.Dispose()}}
     # Two different valid raster bytes; normal binary comparison does not

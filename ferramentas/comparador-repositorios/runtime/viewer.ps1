@@ -863,7 +863,7 @@ function Show-BcComparisonViewer {
         $menu=[Windows.Controls.ContextMenu]::new()
         $menu.PlacementTarget=$Cell
         $menu.Background=$window.Resources['BcSurface'];$menu.Foreground=$window.Resources['BcText']
-        $index=$Cell.Column.DisplayIndex
+        $index=$Grid.Columns.IndexOf($Cell.Column)
         $sides=if($Grid -eq $controls.Split){if($index -lt 3){'A'}else{'B'}}else{
             if($index -eq 0){'A'}elseif($index -eq 1){'B'}else{@('A','B')}
         }
@@ -910,7 +910,7 @@ function Show-BcComparisonViewer {
                 Get-BcCapturedLineForCopy $active.SelectedItem
             }else{
                 if(-not $active.CurrentCell.IsValid -or $active.SelectedCells.Count -ne 1){throw 'Selecione uma célula A ou B.'}
-                $side=if($active.CurrentColumn.DisplayIndex -lt 3){'A'}else{'B'}
+                $side=if($active.Columns.IndexOf($active.CurrentCell.Column) -lt 3){'A'}else{'B'}
                 Get-BcSplitCapturedLineForCopy $active.CurrentCell.Item -Side $side
             }
             if($literal.Length -eq 0){throw 'Linha sem conteúdo copiável.'}
@@ -1448,7 +1448,7 @@ function Show-BcIncompleteDiagnostics {
     param($Session,$Owner,[scriptblock]$EngineeringInteractionTest,$PresentationMetrics,[hashtable]$AppliedFilter)
     $summary=Get-BcIncompleteSummary $Session
     $diagnosticXaml=@'
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="Central BC - Diagnóstico de incompletudes" Width="1100" Height="680" MinWidth="780" MinHeight="480" WindowStartupLocation="CenterOwner" Background="{DynamicResource BcWindow}" Foreground="{DynamicResource BcText}" FontFamily="Segoe UI" FontSize="13">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Central BC - Diagnóstico de incompletudes" Width="1100" Height="680" MinWidth="780" MinHeight="480" WindowStartupLocation="CenterOwner" Background="{DynamicResource BcWindow}" Foreground="{DynamicResource BcText}" FontFamily="Segoe UI" FontSize="13">
  <Window.Resources>
   <!-- BcSharedStyles -->
  </Window.Resources>
