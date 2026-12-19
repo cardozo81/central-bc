@@ -1,9 +1,21 @@
 ﻿# Integration fixtures for the early plan and sealed session.
+param([string]$ManifestPath,[string]$ExpectedManifestSha256)
 $ErrorActionPreference='Stop'
 $runtime=Join-Path $PSScriptRoot '../runtime'
-. (Join-Path $runtime 'compiler-options.ps1')
-$compilerOptions=Get-BcRuntimeCompilerOptions
-Add-Type @compilerOptions -Path @((Get-ChildItem -LiteralPath $runtime -Filter '*.cs' -File | Sort-Object Name).FullName)
+# Prepare the same verified runtime required by the real isolated producer.
+# Build before selecting fixtures, then load once in a fresh host.
+if(-not $ManifestPath){
+    $buildDirectory=Join-Path ([IO.Path]::GetTempPath()) ('bc-scope-runtime-'+[guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($buildDirectory)
+    try{
+        $built=& (Join-Path $PSScriptRoot 'Build-ComparatorRuntime.ps1') -Directory $buildDirectory
+        $hostExe=(Get-Process -Id $PID).Path
+        & $hostExe -NoProfile -STA -File $PSCommandPath -ManifestPath $built.manifestPath -ExpectedManifestSha256 $built.manifestSha256
+        if($LASTEXITCODE -ne 0){throw 'Verified scan scope fixture failed.'}
+    }finally{if([IO.Directory]::Exists($buildDirectory)){[IO.Directory]::Delete($buildDirectory,$true)}}
+    return
+}
+& (Join-Path $runtime 'initialize-comparator.ps1') -RuntimeManifest $ManifestPath -ExpectedManifestSha256 $ExpectedManifestSha256|Out-Null
 . (Join-Path $runtime 'comparison-session.ps1')
 . (Join-Path $runtime 'presentation.ps1')
 . (Join-Path $runtime 'bundle-export.ps1')
