@@ -290,7 +290,7 @@ try{
         $controls.WrapLines.IsChecked=$false;$controls.WrapLines.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Split.Columns[1].Width.IsSizeToCells -and $controls.Split.Tag -ceq 'Scroll') 'Long line mode uses content width with local scrolling'
         $controls.ZoomIn.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
-        Assert-True ($controls.Split.FontSize -eq 14 -and $controls.WorkbookRows.FontSize -eq 14) 'Evidence zoom applies across tabs'
+        Assert-True ($controls.Split.FontSize -eq 14 -and $controls.WorkbookRows.FontSize -eq 14 -and $controls.ConfirmedMatches.FontSize -eq 14) 'Evidence zoom applies across tabs'
         $controls.ZoomReset.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Split.FontSize -eq 13 -and $controls.ZoomReset.Content -ceq '100%') 'Zoom reset'
         $controls.ChangeNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
@@ -421,6 +421,15 @@ try{
             $controls.MemberQuery.Text='pending-no-match'
             $controls.MemberNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.Members.Items.Count -eq 2 -and $viewerState.memberOffset -eq 100 -and -not $viewerState.memberQuery) 'ZIP next page preserves applied filter'
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            $controls.Members.SelectedIndex=-1
+            $controls.MemberNextItem.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($controls.Members.SelectedIndex -eq 0 -and $controls.MemberContext.Text.Contains($controls.Members.SelectedItem.path)) 'ZIP member navigation and context'
+            $controls.MemberNextItem.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($controls.Members.SelectedIndex -eq 1 -and $controls.MemberPreviousItem.IsEnabled -and -not $controls.MemberNextItem.IsEnabled -and $viewerState.memberOffset -eq 100) 'ZIP member navigation stays on current page'
+            $controls.MemberPreviousItem.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($controls.Members.SelectedIndex -eq 0 -and $controls.EvidenceFontPanel.Visibility -eq 'Visible') 'ZIP previous member and shared zoom'
+
             $controls.MemberApply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.Members.Items.Count -eq 0) 'ZIP no stale members'
             $controls.MemberQuery.Text='member-099'
