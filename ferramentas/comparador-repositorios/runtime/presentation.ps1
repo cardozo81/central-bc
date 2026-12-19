@@ -625,7 +625,7 @@ function Get-BcImagePreviewSections($Detail,[object[]]$Entries){
     }
     foreach($entry in $Entries){
         if($entry.imagePreview.status -cne 'Captured'){continue}
-        [pscustomobject]@{label=$entry.path;preview=$entry.imagePreview;sha256=$(if($entry.imagePreview.side -ceq 'A'){$entry.sha256A}else{$entry.sha256B})}
+        [pscustomobject]@{label=$entry.path;memberPath=$entry.path;preview=$entry.imagePreview;sha256=$(if($entry.imagePreview.side -ceq 'A'){$entry.sha256A}else{$entry.sha256B})}
     }
 }
 # Viewer-only source references. Offline export continues using captured
@@ -1274,8 +1274,11 @@ function Format-BcEntryEvidence {
     param([Parameter(Mandatory)]$Entry,$Session,[int]$Id,$ScanHistory)
     $lines=New-Object 'System.Collections.Generic.List[string]'
     $lines.Add('Entrada: '+$Entry.path+' | '+(Get-BcPresentationLabel $Entry.condition)+' | '+(Get-BcPresentationLabel $Entry.role))
-    $lines.Add('A bytes: '+$Entry.sizeA+' | SHA-256: '+$Entry.sha256A)
-    $lines.Add('B bytes: '+$Entry.sizeB+' | SHA-256: '+$Entry.sha256B)
+    foreach($side in @('A','B')){
+        $size=$Entry.('size'+$side);$hash=$Entry.('sha256'+$side)
+        $sideState=if(($side -ceq 'A' -and $Entry.condition -ceq 'OnlyB') -or ($side -ceq 'B' -and $Entry.condition -ceq 'OnlyA')){'ausente'}elseif($null -eq $size){'tamanho indisponível'}elseif($size -eq 0){'vazio (0 bytes)'}else{[string]$size+' bytes'}
+        $lines.Add('REPOSITÓRIO '+$side+' | '+$sideState+' | SHA-256: '+$(if($hash){$hash}else{'indisponível'}))
+    }
     if($Entry.crc32A -or $Entry.crc32B){$lines.Add('CRC-32 verificado A/B: '+$Entry.crc32A+' / '+$Entry.crc32B)}
     $lines.Add('Texto: '+(Get-BcPresentationLabel $Entry.textStatus))
     if($Entry.imagePreview){
@@ -1601,7 +1604,7 @@ function Format-BcXmlEvidence {
 
 function Get-BcWorkbookSections($Detail){
     if($Detail.workbook){[pscustomobject]@{label='Arquivo';evidence=$Detail.workbook}}
-    foreach($entry in @(Get-BcPackageDisplayEntries $Detail.package|Where-Object {$null -ne $_.workbook})){[pscustomobject]@{label=$entry.path;evidence=$entry.workbook}}
+    foreach($entry in @(Get-BcPackageDisplayEntries $Detail.package|Where-Object {$null -ne $_.workbook})){[pscustomobject]@{label=$entry.path;memberPath=$entry.path;evidence=$entry.workbook}}
 }
 function Get-BcWorkbookPropertyLabel([string]$Property){
     switch -CaseSensitive ($Property){

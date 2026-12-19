@@ -37,13 +37,16 @@ function Assert-ViewerContrast($Window){
         if((Get-ViewerContrast $Window.Resources[$pair[0]] $Window.Resources[$pair[1]]) -lt 3){throw "Control contrast: $($pair -join '/')"}
     }
 }
+$sharedStyles=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Expand-BcViewerXaml'},$true)
+if(-not $sharedStyles){throw 'Missing shared viewer resources.'}
+. ([scriptblock]::Create($sharedStyles.Extent.Text))
 $source=[IO.File]::ReadAllText($viewer)
 $matches=[regex]::Matches($source,'(?ms)^\s*\$(?:xaml|diagnosticXaml)=@''\r?\n(?<body>.*?)\r?\n''@')
 if($matches.Count -ne 2){throw 'Expected main and diagnostics XAML.'}
-$mainNames=@('ToggleSidebar','ToggleFocus','HeaderDetails','Roots','Summary','SessionNotice','FilterBar','FilterInfo','GlobalFilters','Category','ContentKind','PackageFilter','ReviewFilter','InvestigationFilterPanel','InvestigationFilter','SearchField','SearchMode','Query','Apply','CaseSensitive','IncompleteOnly','ClearFilters','IncompleteDiagnostics','Export','ExportList','OpenExport','Status','FileColumn','DividerColumn','EvidenceColumn','NavigationPanel','BrowseRoot','BrowseUp','Directory','FolderMode','Folders','Previous','Next','PageInfo','Files','PanelDivider','EvidencePanel','Selected','ReviewNotice','ReviewInfo','SectionPrev','SectionPosition','SectionNext','MarkReviewed','Sections','Mode','DiffPrev','DiffNext','ChangePrev','ChangeNext','DiffQuery','DiffFind','FilterHighlights','FoldContext','CopyLine','WrapLines','ZoomOut','ZoomReset','ZoomIn','DiffInfo','EvidenceTabs','NoDiff','Split','Unified','WorkbookTab','WorkbookNotice','WorkbookSource','WorkbookSheet','WorkbookCategory','WorkbookCondition','WorkbookSearchMode','WorkbookQuery','WorkbookApply','WorkbookCellEvidence','WorkbookPrev','WorkbookNext','WorkbookInfo','WorkbookRows','ImageTab','ImageSource','ImageNotice','ImageLabelA','ImagePropertiesA','ImageWarningA','ImageA','ImageLabelB','ImagePropertiesB','ImageWarningB','ImageB','ConfirmedMatchesTab','ConfirmedMatchesNotice','MatchesPrev','MatchesNext','MatchesPage','ConfirmedMatches','OverviewTab','Overview','MembersTab','MemberQuery','MemberCondition','MemberApply','MemberPrev','MemberNext','MemberInfo','Members','MemberEvidence','StructureTab','Structure','UuidTab','UuidQuery','UuidSide','UuidResolution','UuidApply','UuidPrev','UuidNext','UuidInfo','UuidRows','RawTab','RawSource','RawPrev','RawNext','RawPage','RawGo','RawInfo','Raw','ThemeToggle','ToggleListWide','ColumnChooser','FitColumns','ShowAdvanced','AdvancedPanel','ShowExports','ExportPanel','FolderTreePanel','DiffToolbar','DiffTab','MemberContext','MemberOpenDiff','EvidenceFontPanel','MemberPreviousItem','MemberNextItem')
+$mainNames=@('ToggleSidebar','ToggleFocus','HeaderDetails','Roots','Summary','SessionNotice','FilterBar','FilterInfo','GlobalFilters','Category','ContentKind','PackageFilter','ReviewFilter','InvestigationFilterPanel','InvestigationFilter','SearchField','SearchMode','Query','Apply','CaseSensitive','IncompleteOnly','ClearFilters','IncompleteDiagnostics','Export','ExportList','OpenExport','Status','FileColumn','DividerColumn','EvidenceColumn','NavigationPanel','BrowseRoot','BrowseUp','Directory','FolderMode','Folders','Previous','Next','PageInfo','Files','PanelDivider','EvidencePanel','Selected','ReviewNotice','ReviewInfo','SectionPrev','SectionPosition','SectionNext','MarkReviewed','Sections','Mode','DiffPrev','DiffNext','ChangePrev','ChangeNext','DiffQuery','DiffFind','FilterHighlights','FoldContext','CopyLine','WrapLines','ZoomOut','ZoomReset','ZoomIn','DiffInfo','EvidenceTabs','NoDiff','Split','Unified','WorkbookTab','WorkbookNotice','WorkbookSource','WorkbookSheet','WorkbookCategory','WorkbookCondition','WorkbookSearchMode','WorkbookQuery','WorkbookApply','WorkbookCellEvidence','WorkbookPrev','WorkbookNext','WorkbookInfo','WorkbookRows','ImageTab','ImageSource','ImageNotice','ImageLabelA','ImagePropertiesA','ImageWarningA','ImageA','ImageLabelB','ImagePropertiesB','ImageWarningB','ImageB','ConfirmedMatchesTab','ConfirmedMatchesNotice','MatchesPrev','MatchesNext','MatchesPage','ConfirmedMatches','OverviewTab','Overview','MembersTab','MemberQuery','MemberCondition','MemberApply','MemberPrev','MemberNext','MemberInfo','Members','MemberEvidence','StructureTab','Structure','UuidTab','UuidQuery','UuidSide','UuidResolution','UuidApply','UuidPrev','UuidNext','UuidInfo','UuidRows','RawTab','RawSource','RawPrev','RawNext','RawPage','RawGo','RawInfo','Raw','ThemeToggle','ToggleListWide','ColumnChooser','FitColumns','ShowAdvanced','AdvancedPanel','ShowExports','ExportPanel','FolderTreePanel','DiffToolbar','DiffTab','MemberContext','MemberOpenDiff','EvidenceFontPanel','MemberPreviousItem','MemberNextItem','MemberOpenWorkbook','MemberOpenImage','MemberBackPackage')
 $diagnosticNames=@('Totals','Causes','Affected','Paths','CauseDetail','ExportDiagnostic','Locate','Close')
 for($i=0;$i -lt $matches.Count;$i++){
-    $xaml=$matches[$i].Groups['body'].Value
+    $xaml=Expand-BcViewerXaml $matches[$i].Groups['body'].Value
     [xml]$document=$xaml
     $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($xaml))
     try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Dispose()}
@@ -75,6 +78,14 @@ for($i=0;$i -lt $matches.Count;$i++){
                     if($hint.Value.Path.Path -cne ('ViewerBytes'+$side)){throw "Wrong exact hint: $side"}
                     if($column.SortMemberPath -ine ('Size'+$side)){throw "Size sorting must use numeric bytes: $side"}
                 }
+            }
+            if(-not $window.Resources.Contains('BcEvidenceCell')){throw 'Missing shared accessible cell style.'}
+            foreach($name in @('Selected','MemberContext')){
+                $field=$window.FindName($name)
+                if($field -isnot [Windows.Controls.TextBox] -or -not $field.IsReadOnly -or -not $field.Focusable){throw "Integral context not keyboard accessible: $name"}
+            }
+            foreach($name in @('MemberOpenWorkbook','MemberOpenImage','MemberBackPackage')){
+                if($window.FindName($name).IsEnabled){throw "Member action available without selection: $name"}
             }
             if($window.FindName('AdvancedPanel').Visibility -ne [Windows.Visibility]::Collapsed){throw 'Advanced filters not collapsed initially.'}
             if($window.FindName('Split').Columns.Count -ne 6){throw 'Split diff contract changed.'}

@@ -13,7 +13,10 @@ $assignment=$ast.Find({
 if($null -eq $assignment){throw 'Static XAML missing'}
 $literal=$assignment.Right.Find({param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst]},$true)
 if($null -eq $literal -or -not $literal.Value.StartsWith('<Window')){throw 'Static XAML literal missing'}
-$reader=[Xml.XmlReader]::Create([IO.StringReader]::new($literal.Value))
+$sharedStyles=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Expand-BcViewerXaml'},$true)
+if(-not $sharedStyles){throw 'Missing shared viewer resources.'}
+. ([scriptblock]::Create($sharedStyles.Extent.Text))
+$reader=[Xml.XmlReader]::Create([IO.StringReader]::new((Expand-BcViewerXaml $literal.Value)))
 try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Dispose()}
 foreach($name in @('Files','Split','Unified','Export','BrowseRoot','FolderMode','ChangeNext','Raw','Folders','Overview','Members','MemberEvidence','MembersTab','MemberQuery','MemberCondition','MemberApply','MemberPrev','MemberNext','MemberInfo','DiffQuery','DiffFind','FoldContext','CopyLine','ToggleSidebar','ToggleFocus','GlobalFilters','FileColumn','DividerColumn','EvidenceColumn','NavigationPanel','EvidencePanel','WrapLines','ZoomIn','ZoomOut','ZoomReset','FilterBar','FilterInfo','IncompleteDiagnostics','ReviewNotice','ReviewInfo','SectionPrev','SectionNext','SectionPosition','MarkReviewed','ImageTab','ImageSource','ImageNotice','ImageLabelA','ImageLabelB','ImageA','ImageB')){
     if($null -eq $window.FindName($name)){throw "Missing native control $name"}
