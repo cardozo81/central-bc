@@ -1851,6 +1851,10 @@ function Export-BcIncompleteDiagnosticLog {
         $writer.WriteLine('Armazenamento: '+$Session.storageMode+' | bytes físicos: '+$Session.payloadBytes+' | bytes lógicos: '+$Session.logicalPayloadBytes+' | quota: '+$Session.maxEvidenceBytes)
         $writer.WriteLine('Workers iniciais: '+$Session.initial.initialWorkerLimit+' | serialização em worker: '+$Session.initial.serializationInWorker)
         $writer.WriteLine('Tempos: '+(ConvertTo-Json -InputObject $Session.final.timings -Compress -Depth 10))
+        if($null -ne $Session.final.timings -and $null -ne $Session.final.timings.totalMs){
+            $duration=[TimeSpan]::FromMilliseconds([double]$Session.final.timings.totalMs)
+            $writer.WriteLine('Duração total da execução: '+$duration.ToString('c',[Globalization.CultureInfo]::InvariantCulture))
+        }
         if($null -ne $PresentationMetrics){$writer.WriteLine('Consulta WPF (tempos de eventos, sem nomes ou conteúdo): '+(ConvertTo-Json -InputObject $PresentationMetrics -Compress -Depth 5))}
         $writer.WriteLine('Arquivos incompletos: '+$summary.UniqueFiles+' | ocorrências: '+$summary.Occurrences)
         $writer.WriteLine('=== Causas consolidadas ===')
