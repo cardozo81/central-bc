@@ -45,6 +45,12 @@ try{
         Assert-BcEarly ($session.initial.scanScope.excludedPairs -eq 2 -and $session.final.revalidatedFiles -eq 4) 'Coverage and revalidation recorded.'
         Assert-BcEarly ($session.initial.scanScope.earlyExcludedPairs -eq 2 -and $session.initial.scanScope.retainedPairs -eq 3 -and $session.initial.scanScope.observedCandidatePairs -eq 3) 'Early exclusion, observation and retention separated.'
     }finally{if($session.store){$session.store.Dispose()}}
+    # Independent existence filters operate on nominal file pairs, not source inventories.
+    $rawPlan=[CentralBC.Comparator.Pairing]::Plan([CentralBC.Comparator.Discovery]::Inventory($a,1000,[Threading.CancellationToken]::None),[CentralBC.Comparator.Discovery]::Inventory($b,1000,[Threading.CancellationToken]::None))
+    foreach($fixture in @(@{mode='Both';count=1;conditions=@('PairedFile')},@{mode='OnlyA';count=1;conditions=@('OnlyA')},@{mode='OnlyB';count=1;conditions=@('OnlyB')},@{mode='Exclusive';count=2;conditions=@('OnlyA','OnlyB')})){
+        $selected=Select-BcScanEarlyPlan $rawPlan (Resolve-BcScanScope @{FormatOperator='Only';FormatKeys=@('css');ExistenceMode=$fixture.mode})
+        Assert-BcEarly ($selected.plan.Count -eq $fixture.count -and @($selected.plan|Where-Object {$_.Condition -cnotin $fixture.conditions}).Count -eq 0) ('Existence selection: '+$fixture.mode)
+    }
     $ordinary=@(Invoke-BcRepositoryObservation $a $b)
     $explicit=@(Invoke-BcRepositoryObservation $a $b -ScanScope @{FormatOperator='All'})
     Assert-BcEarly ($null -eq $ordinary[0].scanScope -and $null -eq $explicit[0].scanScope) 'Complete contract remains unchanged.'
@@ -94,8 +100,10 @@ try{
     $history='<History><Entry Prop="DefaultValue" User="Ana" Timestamp="2026-12-18T12:00:00Z" NewStr="cliente"><Node Name="Field" Type="Attribute"><Parent Name="Synthetic"/></Node></Entry></History>'
     $packA=[ordered]@{'Definition_Synthetic.xml'=$xml1;'Editor/Comment.txt'='Cliente';'Editor/History.log'=$history}
     $packB=[ordered]@{'Definition_Synthetic.xml'=$xml2;'Editor/Comment.txt'='Cliente';'Editor/History.log'=$history}
-    New-BcScopeZip (Join-Path $va 'version.zip') $packA
-    New-BcScopeZip (Join-Path $vb 'version.zip') $packB
+    $legacyA=[ordered]@{'Definition_Synthetic.xml'=$xml1.Replace('skyeEditorVersion','skyeEditorVerion');'Editor/Comment.txt'='Cliente';'Editor/History.log'=$history}
+    $legacyB=[ordered]@{'Definition_Synthetic.xml'=$xml2.Replace('skyeEditorVersion','skyeEditorVerion');'Editor/Comment.txt'='Cliente';'Editor/History.log'=$history}
+    New-BcScopeZip (Join-Path $va 'version.zip') $legacyA
+    New-BcScopeZip (Join-Path $vb 'version.zip') $legacyB
     New-BcScopeZip (Join-Path $va 'other.zip') $packA
     $packB['Editor/Comment.txt']='Outro'
     New-BcScopeZip (Join-Path $vb 'other.zip') $packB
@@ -161,7 +169,10 @@ try{
                 Assert-BcEarly ($hit.ScanCorrespondence -match ('· '+$side+' · 1 registro')) ('Indexed side and count '+$mode+' '+$side)
                 $hitView=Get-BcPresentationDetail $exactSession $hit.Id -OmitRawJson -LazySupplementary
                 $matches=@(Get-BcConfirmedMatchRows $hitView $exactSession)
-                Assert-BcEarly ($matches.Count -eq 1 -and $matches[0].side -ceq $side -and $matches[0].value -ieq 'jrcardozo' -and $matches[0].highlight) 'Structured evidence uses actual matching record only.'
+                $positiveMatches=@($matches|Where-Object {$_.highlight})
+                Assert-BcEarly ($positiveMatches.Count -eq 1 -and $positiveMatches[0].side -ceq $side -and $positiveMatches[0].value -ieq 'jrcardozo') 'Structured evidence uses actual matching record only.'
+                Assert-BcEarly (@($matches|Where-Object {$_.side -cne $side -or $_.record -cne $positiveMatches[0].record}).Count -eq 0) 'Context belongs only to the same confirmed record and side.'
+                Assert-BcEarly (@($matches|Where-Object {$_.field -ceq 'Timestamp original' -and $_.value -ceq '2026-12-18T12:00:00Z' -and -not $_.highlight}).Count -eq 1) 'Original timestamp remains visible even without date criterion.'
             }
         }finally{if($exactSession.store){$exactSession.store.Dispose()}}
     }
@@ -175,7 +186,7 @@ try{
     $ambiguous=$positive.Replace('<Parent Name="TargetAttribute"/>','<Parent Name="First"/><Parent Name="Second"/>')
     $blankXml=$xml1.Replace('skyeEditorVersion="1.2"','skyeEditorVersion="   "')
     foreach($item in @(
-        @{dir=$ua;name='only-a.zip';xml=$xml1;history=$positive},
+        @{dir=$ua;name='only-a.zip';xml=$xml1.Replace('skyeEditorVersion','skyeEditorVerion');history=$positive},
         @{dir=$ub;name='only-b.zip';xml=$xml2;history=$positive},
         @{dir=$ua;name='equal.zip';xml=$xml1;history=$positive},
         @{dir=$ub;name='equal.zip';xml=$xml1;history=$positive},
@@ -187,7 +198,7 @@ try{
         New-BcScopeZip (Join-Path $item.dir $item.name) ([ordered]@{'Definition_Synthetic.xml'=$item.xml;'Editor/History.log'=$item.history})
     }
     foreach($mode in @('Coordinator','Workers')){
-        $unilateralScope=@{FormatOperator='Only';FormatKeys=@('zip-definition');VersionMode='NoCounterpart';UserOperator='Only';UserText='ANA';AttributeOperator='Only';AttributeText='targetattribute';HistoryTextOperator='Only';HistoryText='needle'}
+        $unilateralScope=@{FormatOperator='Only';FormatKeys=@('zip-definition');ExistenceMode='Exclusive';VersionMode='NoCounterpart';UserOperator='Only';UserText='ANA';AttributeOperator='Only';AttributeText='targetattribute';HistoryTextOperator='Only';HistoryText='needle'}
         $unilateralSession=New-BcComparisonSession -A $ua -B $ub -MaxWorkers 2 -SerializationMode $mode -ScanScope $unilateralScope
         try{
             Assert-BcEarly ($unilateralSession.status -ceq 'ObservedStable') ('Unilateral session stable: '+$unilateralSession.status+' | '+$unilateralSession.diagnostic)
