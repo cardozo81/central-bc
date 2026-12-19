@@ -293,5 +293,13 @@ Assert-BcScope ((Get-BcScanCosmeticPackageReview $pkg $reviewScope).priority -ce
 $pkg.definitionReview.triggers=@(@{path='Definition_1.xml';rank=3})
 Assert-BcScope ((Get-BcScanCosmeticPackageReview $pkg $reviewScope).priority -ceq 'ReviewHigh') 'Unranked substantive member prevents uncertain reduction.'
 $pkg.definitionReview.triggers=@(@{path='Definition_1.xml';rank=3},@{path='Editor/History.log';rank=2})
-$pkg.entries[1].scanEolOnly=$true;$pkg.status='Partial'
+$pkg.entries[1].scanEolOnly=$true
+# A known EOL-only secondary member must not hide an unknown, absent or
+# newly included version attribute in the main XML.
+$pkg.scanReviewVersion=@{change='Indeterminate';exclusive='Indeterminate';versionAndEol=$false}
+Assert-BcScope ((Get-BcScanCosmeticPackageReview $pkg $reviewScope).priority -ceq 'ReviewHigh') 'Unproven version with proven EOL in another member retains XML priority.'
+$pkg.scanReviewVersion=@{change='NoCounterpart';exclusive='Disproven';versionAndEol=$false}
+Assert-BcScope ((Get-BcScanCosmeticPackageReview $pkg $reviewScope).priority -ceq 'ReviewHigh') 'Unilateral version cannot reduce main XML priority.'
+$pkg.scanReviewVersion=@{change='Changed';exclusive='Proven'}
+$pkg.status='Partial'
 Assert-BcScope ($null -eq (Get-BcScanCosmeticPackageReview $pkg $reviewScope)) 'Incomplete evidence prevents downgrade.'

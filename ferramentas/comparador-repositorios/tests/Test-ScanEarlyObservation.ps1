@@ -198,12 +198,39 @@ try{
                 Assert-BcEarly ($hit.Category -ceq ('Only'+$side)) ('Unilateral physical category preserved: '+$side)
                 $detail=Get-BcPresentationDetail $unilateralSession $hit.Id -OmitRawJson -LazySupplementary
                 Assert-BcEarly ($detail.detail.package.scanVersion.change -ceq 'NoCounterpart' -and $detail.detail.package.scanVersion.exclusive -ceq 'Disproven') 'Unilateral is not exclusive version change.'
+                $opposite=if($side -ceq 'A'){'B'}else{'A'}
+                Assert-BcEarly ($detail.detail.package.scanVersion.('versionState'+$side) -ceq 'Present' -and $detail.detail.package.scanVersion.('versionState'+$opposite) -ceq 'DefinitionAbsent') 'Version evidence states survive coordinator/worker serialization.'
                 $rows=@(Get-BcConfirmedMatchRows $detail $unilateralSession)
                 Assert-BcEarly (@($rows|Where-Object {$_.side -ceq $side -and $_.field -like 'Atributo*' -and $_.value -ceq 'TargetAttribute'}).Count -eq 1) 'Actual Parent field survives serialization and indexing.'
                 Assert-BcEarly (@($rows|Where-Object {$_.side -ceq $side -and $_.field -ceq 'skyeEditorVersion'}).Count -eq 1) 'Existing side version is presented.'
             }
         }finally{if($unilateralSession.store){$unilateralSession.store.Dispose()}}
     }
+    # Reuse small unilateral fixtures to exercise index, diagnostics and
+    # export for an empty version without treating absence as a match.
+    $versionSession=New-BcComparisonSession -A $ua -B $ub -ScanScope @{FormatOperator='Only';FormatKeys=@('zip-definition');VersionMode='NoCounterpart'}
+    try{
+        Assert-BcEarly ($versionSession.status -ceq 'ObservedStable') 'Version-state-only session is physically stable.'
+        $blankPage=Get-BcPresentationPage $versionSession -Query 'blank.zip' -ScanInvestigation Indeterminate -IncompleteOnly
+        Assert-BcEarly ($blankPage.total -eq 1 -and $blankPage.rows[0].InvestigationIncomplete -and -not $blankPage.rows[0].Incomplete) 'Blank unilateral version is independently queryable as semantic uncertainty.'
+        Assert-BcEarly ($blankPage.rows[0].ScanCorrespondence.Contains('A=DefinitionAbsent') -and $blankPage.rows[0].ScanCorrespondence.Contains('B=Empty')) 'Index distinguishes absent side and blank attribute.'
+        $blankDetail=Get-BcPresentationDetail $versionSession $blankPage.rows[0].Id -OmitRawJson -LazySupplementary
+        Assert-BcEarly ($blankDetail.detail.package.scanVersion.versionStateA -ceq 'DefinitionAbsent' -and $blankDetail.detail.package.scanVersion.versionStateB -ceq 'Empty') 'Detailed evidence retains both states.'
+        $events=@($versionSession.supplementaryDiagnostics|Where-Object {$_.kind -ceq 'InvestigationCoverageIncomplete' -and $_.path -ceq 'blank.zip'})
+        Assert-BcEarly ($events.Count -eq 1 -and ($events[0].details -join ' ').Contains('B=Empty')) 'Technical diagnostic distinguishes version state.'
+        $versionStream=[IO.MemoryStream]::new()
+        try{
+            $built=Export-BcComparisonBundleToStream $versionSession $versionStream -Filter @{Query='blank.zip';ScanInvestigation='Indeterminate';IncompleteOnly=$true}
+            $verified=Test-BcComparisonBundleStream $versionStream $versionSession.id
+            Assert-BcEarly ($built.status -ceq 'BuiltExperimental' -and $verified.records -eq 1) 'Version-state export retains filtered evidence.'
+            $archive=[IO.Compression.ZipArchive]::new($versionStream,[IO.Compression.ZipArchiveMode]::Read,$true)
+            try{
+                $csv=@(Read-BcScopeBundleEntry $archive 'inventory.csv'|ConvertFrom-Csv)
+                $json=Read-BcScopeBundleEntry $archive ('pair-'+$blankPage.rows[0].Id+'.json')|ConvertFrom-Json
+                Assert-BcEarly ($csv.Count -eq 1 -and $csv[0].scanCorrespondence.Contains('B=Empty') -and $json.exclusiveFile.packagePreview.scanVersion.versionStateB -ceq 'Empty') 'CSV and JSON agree on empty version state.'
+            }finally{$archive.Dispose()}
+        }finally{$versionStream.Dispose()}
+    }finally{if($versionSession.store){$versionSession.store.Dispose()}}
     $equalScope=@{FormatOperator='Only';FormatKeys=@('zip-definition');UserOperator='Only';UserText='Ana';AttributeOperator='Only';AttributeText='TargetAttribute';HistoryTextOperator='Only';HistoryText='needle'}
     $equalSession=New-BcComparisonSession -A $ua -B $ub -ScanScope $equalScope
     try{

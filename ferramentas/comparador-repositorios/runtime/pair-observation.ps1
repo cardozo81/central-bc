@@ -13,7 +13,12 @@ function New-BcPairStageTimings {
 function Get-BcScanCorrespondenceSummary($Pair){
     $package=if($Pair.package){$Pair.package}else{$Pair.exclusiveFile.packagePreview}
     $decision=$Pair.scanInvestigationDecision
-    if($Pair.scanSelection -ceq 'Indeterminate' -or $decision -ceq 'Indeterminate'){return 'Evidência inconclusiva'}
+    if($Pair.scanSelection -ceq 'Indeterminate' -or $decision -ceq 'Indeterminate'){
+        if($package.scanVersion.decision -ceq 'Indeterminate' -and $package.scanVersion.versionStateA -and $package.scanVersion.versionStateB){
+            return ('Versão inconclusiva · A={0} · B={1} · Exclusividade={2}' -f $package.scanVersion.versionStateA,$package.scanVersion.versionStateB,$package.scanVersion.exclusive)
+        }
+        return 'Evidência inconclusiva'
+    }
     if($decision -ceq 'NoMatch'){return 'Sem correspondência confirmada'}
     if($decision -cne 'Match'){return}
     $parts=[Collections.Generic.List[string]]::new()
@@ -60,6 +65,11 @@ function Get-BcScanIncompleteMessages {
     if(-not $Pair.scanInvestigationDecision){return}
     $package=if($Pair.package){$Pair.package}else{$Pair.exclusiveFile.packagePreview}
     if($Pair.scanInvestigationDecision -ceq 'Indeterminate'){'Investigação: evidência inconclusiva.'}
+    # Record criterion-specific uncertainty independently of the combined
+    # decision, without including actual version strings in the technical log.
+    if($package.scanVersion.decision -ceq 'Indeterminate'){
+        ('Versão do editor | A={0} | B={1} | Alteração={2} | Exclusividade={3}' -f $package.scanVersion.versionStateA,$package.scanVersion.versionStateB,$package.scanVersion.change,$package.scanVersion.exclusive)
+    }
     if($package.scanHistory.coverageIncomplete){
         foreach($side in $package.scanHistory.sides){
             if($side.state -cin @('OutsideScope','Inconclusive','PartialKnownFields') -or $side.indeterminateRecords -gt 0){
