@@ -936,6 +936,15 @@ namespace CentralBC.Comparator {
                 rows[id-1].InvestigationIncomplete=investigationIncomplete || decision=="Indeterminate";
             }
         }
+        // Evidence of a version difference does not imply a selected investigation.
+        public void SetLastVersionCorrespondence(int id,string correspondence) {
+            lock(gate) {
+                Check(false);
+                if(id<1||id!=rows.Count||rows[id-1].ScanInvestigation!=null||rows[id-1].ScanCorrespondence!=null)throw new InvalidOperationException("Invalid version correspondence index identity.");
+                if(String.IsNullOrEmpty(correspondence)||correspondence.Length>512)throw new ArgumentException("Correspondence summary limit");
+                rows[id-1].ScanCorrespondence=correspondence;
+            }
+        }
         public void Seal(int expectedCount) {
             lock(gate) {
                 Check(false);
