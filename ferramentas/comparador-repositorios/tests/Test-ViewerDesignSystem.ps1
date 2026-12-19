@@ -73,10 +73,17 @@ for($i=0;$i -lt $matches.Count;$i++){
                     if(-not $column -or $column.Binding.Path.Path -cne ('ViewerSize'+$side) -or -not $column.CellStyle){throw "Missing size presentation or exact byte hint: $side"}
                     $hint=@($column.CellStyle.Setters|Where-Object Property -eq ([Windows.FrameworkElement]::ToolTipProperty))[0]
                     if($hint.Value.Path.Path -cne ('ViewerBytes'+$side)){throw "Wrong exact hint: $side"}
+                    if($column.SortMemberPath -ine ('Size'+$side)){throw "Size sorting must use numeric bytes: $side"}
                 }
             }
             if($window.FindName('AdvancedPanel').Visibility -ne [Windows.Visibility]::Collapsed){throw 'Advanced filters not collapsed initially.'}
             if($window.FindName('Split').Columns.Count -ne 6){throw 'Split diff contract changed.'}
+            foreach($side in @('A','B')){
+                $image=$window.FindName('Image'+$side)
+                if($image.Stretch -ne [Windows.Media.Stretch]::None){throw "Image must preserve original scale: $side"}
+                if([Windows.Automation.AutomationProperties]::GetName($image) -notmatch $side){throw "Missing image side label: $side"}
+            }
+            if($xaml -notmatch 'ViewerFileName' -or $xaml -notmatch 'Sem linha correspondente neste lado'){throw 'Missing file or bilateral context.'}
             foreach($gridName in @('Files','Split','Unified','Members','WorkbookRows','UuidRows','ConfirmedMatches')){
                 $grid=$window.FindName($gridName)
                 if(-not $grid.EnableRowVirtualization){throw "Lost virtualization: $gridName"}
