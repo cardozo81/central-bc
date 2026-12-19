@@ -1041,7 +1041,7 @@ function Get-BcConfirmedMatchRows {
             }
         }
     }
-    if($SkipPerSide -eq 0 -and $package.scanVersion){
+    if($SkipPerSide -eq 0 -and $package.scanVersion -and (($scope.VersionMode -and $scope.VersionMode -ne 'All') -or (-not $package.scanHistory -and -not $package.scanComment))){
         foreach($side in @('A','B')){
             $version=$package.scanVersion.('version'+$side)
             $versionState=$package.scanVersion.('versionState'+$side)

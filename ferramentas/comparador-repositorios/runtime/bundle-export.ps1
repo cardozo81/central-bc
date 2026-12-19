@@ -6,7 +6,7 @@ function ConvertTo-BcHtmlText([AllowNull()][object]$Value){
 function New-BcBundleHtml([string]$Title,[string]$Body){
     $safe=ConvertTo-BcHtmlText $Title
     $head='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src ''none''; img-src data:; style-src ''unsafe-inline''; base-uri ''none''; form-action ''none''"><title>'
-    $style='</title><style>body{font:14px system-ui,sans-serif;color:#1f2328;background:#fff;margin:24px}main{max-width:1200px;margin:auto}a{color:#0969da}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #d0d7de;padding:6px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#f6f8fa}pre,code{font:13px Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.add{background:#dafbe1}.remove{background:#ffebe9}.note{padding:12px;background:#fff8c5;border:1px solid #d4a72c}.num{width:56px;color:#57606a}mark{background:#f2cc60;color:#1f2328}mark.filter-hit{background:#67E8F9;color:#000000;font-weight:bold;text-decoration:underline}mark.filter-hit.changed{box-shadow:inset 0 -2px #825000}details{margin:12px 0}nav{margin:12px 0}</style></head><body><main><h1>'
+    $style='</title><style>body{font:14px system-ui,sans-serif;color:#1f2328;background:#fff;margin:24px}main{max-width:1200px;margin:auto}a{color:#0969da}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #d0d7de;padding:6px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#f6f8fa}pre,code{font:13px Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.add{background:#dafbe1}.remove{background:#ffebe9}.note{padding:12px;background:#fff8c5;border:1px solid #d4a72c}.num{width:56px;color:#57606a}mark{background:#f2cc60;color:#1f2328}mark.filter-hit{background:#67E8F9;color:#000000;font-weight:bold;text-decoration:underline}mark.filter-hit.changed{box-shadow:inset 0 -2px #825000}mark.version-change{background:#ffebe9;color:#82071e;font-weight:bold}details{margin:12px 0}nav{margin:12px 0}</style></head><body><main><h1>'
     $head+$safe+$style+$safe+'</h1>'+$Body+'</main></body></html>'
 }
 function ConvertTo-BcCsvField([AllowNull()][object]$Value){
@@ -193,17 +193,18 @@ function Export-BcComparisonBundleToStream {
                 $body=[Text.StringBuilder]::new()
                 [void]$body.Append('<nav><a href="list-'+$pageNumber+'.html">Lista</a> · <a href="pair-'+$id+'.json">Evidência JSON integral</a></nav><p>'+(ConvertTo-BcHtmlText (Get-BcFileConditionLabel $row.Category))+' · '+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $row.ContentKind))+'</p>')
                 [void]$body.Append('<table><tr><th></th><th>A</th><th>B</th></tr><tr><th>Bytes</th><td>'+(ConvertTo-BcHtmlText $sizeA)+'</td><td>'+(ConvertTo-BcHtmlText $sizeB)+'</td></tr><tr><th>SHA-256</th><td><code>'+(ConvertTo-BcHtmlText $hashA)+'</code></td><td><code>'+(ConvertTo-BcHtmlText $hashB)+'</code></td></tr></table>')
-                if(($scopedExport -and $row.ScanInvestigation) -or $view.detail.package.scanVersion.change -ceq 'Changed'){
-                    $evidenceLabel=if($row.ScanInvestigation){Get-BcPresentationLabel $row.ScanInvestigation}else{'Divergência de versão confirmada'}
+                if(($scopedExport -and $row.ScanInvestigation) -or $view.detail.package.scanVersion){
+                    $evidenceLabel=if($row.ScanInvestigation){Get-BcPresentationLabel $row.ScanInvestigation}else{if($view.detail.package.scanVersion.change -ceq 'Changed'){'Divergência de versão confirmada'}else{'Evidência de versão'}}
                     [void]$body.Append('<h2>Investigação / evidência</h2><p>'+(ConvertTo-BcHtmlText $evidenceLabel)+' · '+(ConvertTo-BcHtmlText $row.ScanCorrespondence)+'</p>')
-                    if($row.ScanInvestigation -ceq 'Match' -or $view.detail.package.scanVersion.change -ceq 'Changed'){
+                    if($row.ScanInvestigation -ceq 'Match' -or $view.detail.package.scanVersion){
                         $matches=@(Get-BcConfirmedMatchRows $view $Session -LimitPerSide 50)
                         if($matches.Count){
                             [void]$body.Append('<p>Campos confirmados: até 50 registros por lado; índices e conteúdo integral na evidência JSON. Realce literal no diff não comprova a combinação dos critérios.</p><table><thead><tr><th>Lado</th><th>Documento</th><th>Registro</th><th>Campo</th><th>Evidência</th></tr></thead><tbody>')
                             foreach($match in $matches){
                                 $CancellationToken.ThrowIfCancellationRequested()
                                 $value=ConvertTo-BcHtmlText $match.value
-                                if($match.highlight){$value='<mark class="filter-hit">'+$value+'</mark>'}
+                                if($match.versionChanged -and -not $match.versionMatch){$value='<mark class="version-change">'+$value+'</mark>'}
+                                elseif($match.highlight){$value='<mark class="filter-hit">'+$value+'</mark>'}
                                 [void]$body.Append('<tr><td>'+(ConvertTo-BcHtmlText $match.side)+'</td><td>'+(ConvertTo-BcHtmlText $match.path)+'</td><td>'+(ConvertTo-BcHtmlText $match.record)+'</td><td>'+(ConvertTo-BcHtmlText $match.field)+'</td><td><pre>'+$value+'</pre></td></tr>')
                             }
                             [void]$body.Append('</tbody></table>')

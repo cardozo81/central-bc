@@ -546,7 +546,7 @@ try{
                     $archive=[IO.Compression.ZipArchive]::new($defaultBundle,[IO.Compression.ZipArchiveMode]::Read,$true)
                     try{
                         $html=Read-BcScopeBundleEntry $archive ('pair-'+$defaultPage.rows[0].Id+'.html')
-                        Assert-BcEarly ($html.Contains('skyeEditorVersion') -and $html.Contains('class="filter-hit">1.2.0</mark>')) 'Default offline detail highlights confirmed root version without requiring a filter.'
+                        Assert-BcEarly ($html.Contains('skyeEditorVersion') -and $html.Contains('class="version-change">1.2.0</mark>')) 'Default offline detail highlights confirmed root version without requiring a filter.'
                     }finally{$archive.Dispose()}
                 }finally{$defaultBundle.Dispose()}
             }
