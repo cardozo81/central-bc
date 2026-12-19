@@ -15,7 +15,7 @@ function Get-BcScanHistoryDate {
     param([AllowNull()][string]$Literal)
     if([string]::IsNullOrWhiteSpace($Literal)){return}
     $value=$Literal.Trim()
-    $parsed=[regex]::Match($value,'\A(?<date>[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4})(?:(?:[Tt]| )(?<hour>[0-9]{1,2}):(?<minute>[0-9]{2})(?::(?<second>[0-9]{2})(?:[.,][0-9]{1,7})?)?(?<zone>[Zz]|[+-][0-9]{2}:?[0-9]{2})?)?\z')
+    $parsed=[regex]::Match($value,'\A(?<date>[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4})(?:(?:[Tt]| )(?<hour>[0-9]{1,2}):(?<minute>[0-9]{2})(?::(?<second>[0-9]{2})(?:[.,][0-9]+)?)?(?:[ \t]*(?<zone>[Zz]|[+-][0-9]{2}:?[0-9]{2}))?)?\z')
     if(-not $parsed.Success){return}
     $date=[DateTime]::MinValue
     if(-not [DateTime]::TryParseExact($parsed.Groups['date'].Value,[string[]]@('yyyy-MM-dd','d/M/yyyy','dd/MM/yyyy'),[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$date)){return}
@@ -86,10 +86,29 @@ function Get-BcScanHistoryRecordDecision {
     if($Record.status -cne 'RecognizedFields' -and 'Except' -cin @($Scope.UserOperator,$Scope.AttributeOperator,$Scope.HistoryTextOperator,$Scope.PeriodOperator)){return 'Indeterminate'}
     'Match'
 }
+# Canonical projection of the root attribute. The historic spelling observed
+# in exported Definitions is accepted only as an unqualified root attribute.
+# Two spellings in the same root are ambiguous; retain both original attributes.
+function Set-BcScanRootVersionMetadata {
+    param($Definition)
+    if($Definition.status -cne 'Recognized' -or $null -eq $Definition.metadata){return}
+    $metadata=$Definition.metadata
+    $candidates=@($metadata.metadata|Where-Object {
+        $_.name -cin @('skyeEditorVersion','skyeEditorVerion') -and [string]::IsNullOrEmpty([string]$_.namespaceUri)
+    })
+    if($candidates.Count -eq 1){
+        $metadata['skyeEditorVersion']=[string]$candidates[0].value
+        $metadata['skyeEditorVersionAttribute']=[string]$candidates[0].name
+    }elseif($candidates.Count -gt 1){
+        $metadata['skyeEditorVersion']=$null
+        $metadata['skyeEditorVersionAmbiguous']=$true
+    }
+}
 function Get-BcScanVersionState {
     param($Definition)
     if($Definition.status -ceq 'Absent'){return 'DefinitionAbsent'}
     if($null -eq $Definition -or $Definition.status -cne 'Recognized' -or $null -eq $Definition.metadata){return 'Inconclusive'}
+    if($Definition.metadata.skyeEditorVersionAmbiguous){return 'Inconclusive'}
     $value=$Definition.metadata.skyeEditorVersion
     if($null -eq $value){return 'AttributeAbsent'}
     if([string]::IsNullOrWhiteSpace([string]$value)){return 'Empty'}
@@ -148,8 +167,9 @@ function Get-BcScanRootVersionLiteral($Definition,[string]$Text,[Threading.Cance
     $root=$Definition.document.DocumentElement
     if($root.PSBase.LocalName -cne 'Product'){return}
     $attribute=$null
+    $attributeName=if($Definition.metadata.skyeEditorVersionAttribute){[string]$Definition.metadata.skyeEditorVersionAttribute}else{'skyeEditorVersion'}
     foreach($candidate in $root.PSBase.Attributes){
-        if($candidate.Name -ceq 'skyeEditorVersion' -and [string]::IsNullOrEmpty([string]$candidate.NamespaceURI)){$attribute=$candidate;break}
+        if($candidate.Name -ceq $attributeName -and [string]::IsNullOrEmpty([string]$candidate.NamespaceURI)){$attribute=$candidate;break}
     }
     if($null -eq $attribute){return}
     $open=-1
@@ -233,7 +253,7 @@ function Get-BcScanRootVersionLiteral($Definition,[string]$Text,[Threading.Cance
                     $position++
                 }
                 if($position -ge $tagEnd){return}
-                if($attrName -ceq 'skyeEditorVersion'){
+                if($attrName -ceq $attributeName){
                     if($null -ne $found){return}
                     $found=[pscustomobject]@{value=[string]$attribute.Value;Index=$valueStart;Length=$position-$valueStart}
                 }

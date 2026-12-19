@@ -4,7 +4,7 @@
 . (Join-Path $PSScriptRoot 'scan-scope.ps1')
 function Select-BcScanEarlyPlan {
     param([CentralBC.Comparator.PairItem[]]$Plan,$Scope,[Threading.CancellationToken]$CancellationToken=[Threading.CancellationToken]::None)
-    if($Scope.FormatOperator -eq 'All'){
+    if($Scope.FormatOperator -eq 'All' -and $Scope.ExistenceMode -in @('All',$null)){
         return [pscustomobject]@{plan=$Plan;originalCount=$Plan.Length;excludedPairs=0;excludedCommonPairs=0;excludedFilesA=0;excludedFilesB=0;excludedBytesA=0L;excludedBytesB=0L;pendingZipClassification=0}
     }
     $policy=New-BcScanFormatPolicy $Scope
@@ -21,7 +21,15 @@ function Select-BcScanEarlyPlan {
         $decisions=@(foreach($entry in $item.A){Get-BcScanFileDecision $policy $entry.RelativePath}
                      foreach($entry in $item.B){Get-BcScanFileDecision $policy $entry.RelativePath})
         $decision=Get-BcScanPairDecision $decisions
-        if($decision -eq 'Excluded'){
+        # Apply existence to the nominal pair, never to independent inventories.
+        $existenceMatches=switch($Scope.ExistenceMode){
+            'Both'{$item.Condition -ceq 'PairedFile'}
+            'OnlyA'{$item.Condition -ceq 'OnlyA'}
+            'OnlyB'{$item.Condition -ceq 'OnlyB'}
+            'Exclusive'{$item.Condition -cin @('OnlyA','OnlyB')}
+            default{$true}
+        }
+        if($decision -eq 'Excluded' -or -not $existenceMatches){
             $excluded++
             if($item.Condition -ceq 'PairedFile'){$excludedCommon++}
             foreach($entry in $item.A){$excludedA++;$bytesA+=[long]$entry.Size}

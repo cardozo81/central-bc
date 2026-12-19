@@ -5,6 +5,7 @@
 . (Join-Path $PSScriptRoot 'xml-structure.ps1')
 . (Join-Path $PSScriptRoot 'history-evidence.ps1')
 . (Join-Path $PSScriptRoot 'workbook-evidence.ps1')
+. (Join-Path $PSScriptRoot 'scan-investigation.ps1')
 
 function Open-BcComparisonPackage {
 
@@ -552,7 +553,7 @@ function Compare-BcCapturedPackage {
             # No extra decoding or preview retention for ordinary comparisons.
             if($condition -ceq 'Equal' -and $textCandidate -and
                (($historyActive -and $role -ceq 'HistoryRaw' -and $historySummary.decision -ceq 'Match' -and $ScanScope.HistoryRecords -eq 'All' -and
-                 ($ScanScope.UserOperator -eq 'Only' -or $ScanScope.AttributeOperator -eq 'Only' -or $ScanScope.HistoryTextOperator -eq 'Only' -or $ScanScope.PeriodOperator -eq 'Only')) -or
+                 ($historySummary.decision -ceq 'Match')) -or
                 ($commentMember -and $ScanScope.CommentOperator -eq 'Only' -and
                  @($commentEvidence|Where-Object {$_.path -ceq $key -and $_.found -and ($ScanScope.CommentSide -eq 'Both' -or $_.side -eq $ScanScope.CommentSide)}).Count -gt 0))){
                 $literalPreview=[CentralBC.Comparator.TextComparison]::PreviewIdentical($x.bytes,$MaxEntryBytes,$Budget.previewBytes,$Budget.previewLines,$CancellationToken)
@@ -638,10 +639,15 @@ function Compare-BcCapturedPackage {
             $da=if($ExclusiveSide -ceq 'B'){$absentDefinition}else{Get-BcComparisonDefinition $left $Captured.Evidence.RelativePath $MaxEntryBytes $MaxXmlBytes $MaxXmlCharacters $mainBytesA $mainPathA $CancellationToken}
             # Equal verified main bytes at the same path need only one parse.
             $db=if($ExclusiveSide -ceq 'A'){$absentDefinition}elseif($da.status -ceq 'Recognized' -and $mainPathA -and $mainPathA -ceq $mainPathB -and [object]::ReferenceEquals($mainBytesA,$mainBytesB)){$da}else{Get-BcComparisonDefinition $right $Captured.Evidence.RelativePath $MaxEntryBytes $MaxXmlBytes $MaxXmlCharacters $mainBytesB $mainPathB $CancellationToken}
+            Set-BcScanRootVersionMetadata $da
+            Set-BcScanRootVersionMetadata $db
             if($null -ne $ScanScope -and $ScanScope.VersionMode -ne 'All' -and $definitionCandidate){
                 $version=Get-BcScanVersionEvidence $da $db $result.entries $result.pathConflicts $mainBytesA $mainBytesB $MaxXmlBytes $CancellationToken
                 $version|Add-Member -NotePropertyName decision -NotePropertyValue (Get-BcScanVersionFilterDecision $ScanScope.VersionMode $version.change $version.exclusive)
                 $result['scanVersion']=$version
+            }elseif((Get-BcScanVersionChangeDecision $da $db) -ceq 'Changed'){
+                # Default review retains confirmed version evidence without a second decode.
+                $result['scanVersion']=[pscustomobject]@{change='Changed';exclusive='Indeterminate';versionA=$da.metadata.skyeEditorVersion;versionB=$db.metadata.skyeEditorVersion;versionStateA='Present';versionStateB='Present';decision='Match';reason='Divergência confirmada na raiz; sem filtro de versão.'}
             }
             if($ScanScope.ReviewVersion -ceq 'Disregard' -and $definitionCandidate -and $mainDetailSelected){
                 $mainEntries=@($result.entries|Where-Object {$_.path -ceq $da.entry})
@@ -767,7 +773,7 @@ function Compare-BcCapturedPackage {
             }
             $result['scanHistory']=$historySummary
         }
-        $criteria=@(foreach($name in @('scanVersion','scanComment','scanHistory')){if($result.Contains($name)){$result[$name].decision}})
+        $criteria=@(foreach($name in @('scanVersion','scanComment','scanHistory')){if($result.Contains($name) -and ($name -ne 'scanVersion' -or ($null -ne $ScanScope -and $ScanScope.VersionMode -ne 'All'))){$result[$name].decision}})
         if($criteria.Count -gt 0){
             $result['scanInvestigationDecision']=if('NoMatch' -in $criteria){'NoMatch'}elseif('Indeterminate' -in $criteria){'Indeterminate'}else{'Match'}
         }elseif($null -ne $ScanScope -and (Test-BcScanInvestigationActive $ScanScope) -and

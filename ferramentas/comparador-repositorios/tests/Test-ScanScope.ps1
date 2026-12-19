@@ -8,6 +8,10 @@ function Assert-BcScopeThrows([scriptblock]$Action,[string]$Message){
     Assert-BcScope $failed $Message
 }
 $scope=Resolve-BcScanScope $null
+Assert-BcScope ($scope.ExistenceMode -ceq 'All') 'Legacy preference defaults to all existence states.'
+$combinedScope=Resolve-BcScanScope @{ExistenceMode='onlya';VersionMode='NoCounterpart';ReviewVersion='Disregard'}
+Assert-BcScope ($combinedScope.ExistenceMode -ceq 'OnlyA' -and $combinedScope.VersionMode -ceq 'NoCounterpart' -and $combinedScope.ReviewVersion -ceq 'Disregard') 'Independent existence, version filter and review policy.'
+Assert-BcScope (-not (Test-BcScanScopeComplete $combinedScope)) 'Existence filter is not a full scan.'
 Assert-BcScope (Test-BcScanScopeComplete $scope) 'Default must be complete.'
 Assert-BcScope ((Get-BcScanScopeSummary $scope) -eq 'Comparação completa') 'Default summary.'
 $canonical=Resolve-BcScanScope @{FormatOperator='oNlY';FormatKeys=@('ZIP-DEFINITION');ComponentOperator='oNlY';ComponentKeys=@('main','history','comments');VersionMode='nocounterpart';CommentOperator='oNlY';CommentText='x';CommentSide='a';UserOperator='only';UserText='ana';AttributeOperator='except';AttributeText='x';HistoryTextOperator='only';HistoryText='x';PeriodOperator='only';DateFrom='18/12/2026';DateTo='18/12/2026';HistorySide='b';HistoryRecords='different'}
@@ -303,3 +307,19 @@ Assert-BcScope ((Get-BcScanCosmeticPackageReview $pkg $reviewScope).priority -ce
 $pkg.scanReviewVersion=@{change='Changed';exclusive='Proven'}
 $pkg.status='Partial'
 Assert-BcScope ($null -eq (Get-BcScanCosmeticPackageReview $pkg $reviewScope)) 'Incomplete evidence prevents downgrade.'
+
+# Corrective fixtures from literal root attributes, with no real product data.
+foreach($fixture in @(
+    @{attrs=@(@{name='skyeEditorVerion';namespaceUri='';value='11.0.1.0000'});state='Present';value='11.0.1.0000'},
+    @{attrs=@(@{name='skyeEditorVersion';namespaceUri='';value='12.0.0.0000'});state='Present';value='12.0.0.0000'},
+    @{attrs=@();state='AttributeAbsent';value=$null},
+    @{attrs=@(@{name='skyeEditorVerion';namespaceUri='';value=''});state='Empty';value=''},
+    @{attrs=@(@{name='skyeEditorVersion';namespaceUri='';value='1'},@{name='skyeEditorVerion';namespaceUri='';value='2'});state='Inconclusive';value=$null}
+)){
+    $definition=[pscustomobject]@{status='Recognized';entry='Definition_Synthetic.xml';metadata=@{skyeEditorVersion=$null;metadata=$fixture.attrs}}
+    Set-BcScanRootVersionMetadata $definition
+    Assert-BcScope ((Get-BcScanVersionState $definition) -ceq $fixture.state) ('Root version state: '+$fixture.state)
+    Assert-BcScope ($definition.metadata.skyeEditorVersion -ceq $fixture.value) 'Preserve original version value.'
+}
+$calendar=Resolve-BcScanScope @{PeriodOperator='Only';DateFrom='18/12/2026';DateTo='18/12/2026'}
+Assert-BcScope ((Get-BcScanHistoryPeriodDecision $calendar '2026-12-18T23:59:59.123456789 -03:00') -ceq 'Match') 'Fraction precision and separated timezone do not alter calendar date.'

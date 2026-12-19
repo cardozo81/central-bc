@@ -40,7 +40,7 @@ function Get-BcScanComponentCatalog {
 }
 function New-BcScanScopeDraft {
     @{
-        FormatOperator='All'; FormatKeys=@(); ExtraExtensions=@()
+        FormatOperator='All'; FormatKeys=@(); ExtraExtensions=@(); ExistenceMode='All'
         ComponentOperator='All'; ComponentKeys=@(); VersionMode='All'
         ReviewVersion='Consider'; ReviewEol='Consider'
         CommentOperator='All'; CommentText=''; CommentSide='Both'
@@ -101,6 +101,8 @@ function Resolve-BcScanScope {
         }
     }
     foreach($key in @('ReviewVersion','ReviewEol')){if($scope[$key] -cnotin @('Consider','Disregard')){throw ('Política de revisão inválida: '+$key)}}
+    if($scope.ExistenceMode -notin @('All','Both','OnlyA','OnlyB','Exclusive')){throw 'Critério de existência inválido.'}
+    $scope.ExistenceMode=@('All','Both','OnlyA','OnlyB','Exclusive') -ieq $scope.ExistenceMode | Select-Object -First 1
     $catalog=Get-BcScanFormatCatalog
     $known=@(foreach($category in $catalog.Keys){$catalog[$category]})
     if($scope.FormatOperator -notin @('All','Only','Except')){throw 'Operador de formatos inválido.'}
@@ -118,7 +120,7 @@ function Resolve-BcScanScope {
     }
     if(-not (Test-BcScanDefinitionApplicable $scope)){
         $defaults=New-BcScanScopeDraft
-        foreach($key in $defaults.Keys){if($key -notin @('FormatOperator','FormatKeys','ExtraExtensions','ReviewEol')){$scope[$key]=$defaults[$key]}}
+        foreach($key in $defaults.Keys){if($key -notin @('FormatOperator','FormatKeys','ExtraExtensions','ExistenceMode','ReviewEol')){$scope[$key]=$defaults[$key]}}
         return $scope
     }
     $components=Get-BcScanComponentCatalog
@@ -170,7 +172,7 @@ function Resolve-BcScanScope {
     return $scope
 }
 function Test-BcScanScopeComplete($Scope) {
-    return ($null -eq $Scope -or ($Scope.FormatOperator -eq 'All' -and $Scope.ComponentOperator -eq 'All' -and
+    return ($null -eq $Scope -or ($Scope.FormatOperator -eq 'All' -and $Scope.ExistenceMode -eq 'All' -and $Scope.ComponentOperator -eq 'All' -and
         $Scope.VersionMode -eq 'All' -and $Scope.CommentOperator -eq 'All' -and $Scope.UserOperator -eq 'All' -and
         $Scope.AttributeOperator -eq 'All' -and $Scope.HistoryTextOperator -eq 'All' -and $Scope.PeriodOperator -eq 'All' -and
         $Scope.HistorySide -eq 'Both' -and $Scope.HistoryRecords -eq 'All' -and $Scope.ReviewVersion -ne 'Disregard' -and $Scope.ReviewEol -ne 'Disregard'))
@@ -233,6 +235,7 @@ function Get-BcScanScopeSummary($Scope) {
         $components=Get-BcScanComponentCatalog
         $parts.Add('Definitions — '+(Get-BcScanOperatorLabel $Scope.ComponentOperator)+': '+(@($Scope.ComponentKeys|ForEach-Object{$components[$_]}) -join ', '))
     }
+    if($Scope.ExistenceMode -ne 'All'){$parts.Add('Existência: '+@{Both='A e B';OnlyA='Somente A';OnlyB='Somente B';Exclusive='Somente um lado'}[$Scope.ExistenceMode])}
     if($Scope.VersionMode -ne 'All'){
         $versionLabels=@{NoCounterpart='Definitions sem contraparte (versão disponível)';Changed='Apenas alteração da versão';OnlyVersion='Apenas alteração exclusiva da versão';ExceptChanged='Exceto alteração da versão';ExceptOnlyVersion='Exceto alteração exclusiva da versão'}
         $parts.Add($versionLabels[$Scope.VersionMode])
@@ -297,6 +300,6 @@ function Test-BcScanInvestigationActive($Scope){
 function Get-BcScanCoverageKind($Scope){
     if(Test-BcScanInvestigationActive $Scope){return 'SelectedInvestigation'}
     if($Scope.ComponentOperator -ne 'All'){return 'SelectedComponents'}
-    if($Scope.FormatOperator -eq 'All'){return 'FullWithReviewPolicy'}
+    if($Scope.FormatOperator -eq 'All' -and $Scope.ExistenceMode -eq 'All'){return 'FullWithReviewPolicy'}
     'SelectedFormats'
 }

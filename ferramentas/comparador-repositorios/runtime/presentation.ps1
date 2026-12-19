@@ -1044,7 +1044,7 @@ function Get-BcConfirmedMatchRows {
     if($SkipPerSide -eq 0 -and $package.scanVersion.decision -ceq 'Match'){
         foreach($side in @('A','B')){
             if(-not $package.scanVersion.('version'+$side)){continue}
-            [pscustomobject]@{side=$side;path=$package.('definition'+$side).entry;record='Product';field='skyeEditorVersion';value=[string]$package.scanVersion.('version'+$side);highlight=($scope.VersionMode -cnotin @('ExceptChanged','ExceptOnlyVersion'))}
+            [pscustomobject]@{side=$side;path=$package.('definition'+$side).entry;record='Product';field='skyeEditorVersion';value=[string]$package.scanVersion.('version'+$side);highlight=($package.scanVersion.change -ceq 'Changed' -or $scope.VersionMode -ceq 'NoCounterpart')}
         }
     }
     if($package.scanHistory.decision -cne 'Match'){return}
