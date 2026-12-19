@@ -234,9 +234,9 @@ function Export-BcComparisonBundleToStream {
                         if($scopedExport -and $row.ScanInvestigation -ceq 'Match'){
                             $scope=$Session.initial.scanScope.effective
                             Set-BcConfirmedCommentHighlights $diffPage $section $view.detail.package $scope $false
-                            Set-BcHistoryTextHighlights $diffPage $section $view.detail.package $scope $false
+                            Set-BcHistoryTextHighlights $diffPage $section $view.detail.package $scope $false;Set-BcVersionTextHighlights $diffPage $section $view.detail.package $scope $false
                             Set-BcConfirmedCommentHighlights $splitPage $section $view.detail.package $scope $true
-                            Set-BcHistoryTextHighlights $splitPage $section $view.detail.package $scope $true
+                            Set-BcHistoryTextHighlights $splitPage $section $view.detail.package $scope $true;Set-BcVersionTextHighlights $splitPage $section $view.detail.package $scope $true
                         }
                         $number=[int]($diffOffset/$PageSize)+1
                         $name='diff-'+$id+'-'+$section.id+'-'+$number+'.html'

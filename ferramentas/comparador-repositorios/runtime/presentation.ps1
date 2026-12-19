@@ -201,9 +201,46 @@ function Set-BcFilterHighlightRanges {
 }
 # Keep the selection, folding and rendering policies aligned; never inspect the
 # source file here. A positive literal is distinct from a confirmed record.
+function Get-BcVersionHighlightSides {
+    param($Section,$Package,$Scope)
+    if(-not $Section.memberPath -or $Scope.VersionMode -cne 'Specific' -or $Package.scanVersion.decision -cne 'Match'){return}
+    foreach($side in @('A','B')){
+        if($Scope.VersionSide -cin @('Any',$side) -and $Package.('definition'+$side).entry -ceq $Section.memberPath -and
+           $Package.scanVersion.('versionState'+$side) -ceq 'Present' -and
+           [string]::Equals([string]$Package.scanVersion.('version'+$side),[string]$Scope.VersionText,[StringComparison]::Ordinal)){ $side }
+    }
+}
+function Set-BcVersionHighlightSegments {
+    param($Segments,[string]$Version)
+    $body=($Segments|ForEach-Object {[string]$_.text}) -join ''
+    $ranges=@(foreach($tag in [regex]::Matches($body,'<(?:[\w.-]+:)?Product(?=\s|>)[^>]*>')){
+        foreach($hit in [regex]::Matches($tag.Value,'\s(?:skyeEditorVersion|skyeEditorVerion)\s*=\s*(["''])(?<value>.*?)\1')){
+            $value=$hit.Groups['value']
+            if($value.Value -ceq $Version){@{start=$tag.Index+$value.Index;end=$tag.Index+$value.Index+$value.Length}}
+        }
+    })
+    Set-BcFilterHighlightRanges $Segments $ranges
+}
+function Set-BcVersionTextHighlights {
+    param($Page,$Section,$Package,$Scope,[bool]$Split)
+    $sides=@(Get-BcVersionHighlightSides $Section $Package $Scope)
+    if(-not $sides.Count){return}
+    foreach($row in $Page.rows){
+        if($Split){
+            foreach($side in $sides){
+                $name='segments'+$side
+                if($row.$name){$row.$name=@(Set-BcVersionHighlightSegments $row.$name $Scope.VersionText)}
+            }
+        }elseif($row.segments -and (('A' -in $sides -and $row.kind -cnotin @('Add','LiteralB')) -or ('B' -in $sides -and $row.kind -cnotin @('Remove','LiteralA')))){
+            $row.segments=@(Set-BcVersionHighlightSegments $row.segments $Scope.VersionText)
+        }
+    }
+}
+
 function Test-BcSectionHasPositiveInvestigation {
     param($Section,$Package,$Scope)
     if(-not $Section.memberPath -or $null -eq $Scope -or $Package.scanInvestigationDecision -cne 'Match'){return $false}
+    if(@(Get-BcVersionHighlightSides $Section $Package $Scope).Count){return $true}
     if($Package.scanComment.decision -ceq 'Match' -and $Scope.CommentOperator -ceq 'Only'){
         foreach($member in $Package.scanComment.members){
             if($member.found -and $member.path -ceq $Section.memberPath){return $true}

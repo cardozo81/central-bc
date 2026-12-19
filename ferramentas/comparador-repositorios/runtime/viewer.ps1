@@ -445,7 +445,7 @@ function Show-BcComparisonViewer {
                 $layout=Get-BcActiveDiffIndex $section
                 $page=if($null -eq $layout){Get-BcDeferredDiffPage $Session ([int]$state.reviewRecordId) $section -Offset $state.diffOffset -Limit $state.limit}
                     else{Get-BcDeferredProjectedDiffPage $Session ([int]$state.reviewRecordId) $section $layout -Split:($controls.Mode.SelectedIndex -eq 0) -Offset $state.diffOffset -Limit $state.limit}
-                if($controls.FilterHighlights.IsChecked){Set-BcConfirmedCommentHighlights $page $section $state.package $Session.initial.scanScope.effective ($controls.Mode.SelectedIndex -eq 0);Set-BcHistoryTextHighlights $page $section $state.package $Session.initial.scanScope.effective ($controls.Mode.SelectedIndex -eq 0)}
+                if($controls.FilterHighlights.IsChecked){Set-BcConfirmedCommentHighlights $page $section $state.package $Session.initial.scanScope.effective ($controls.Mode.SelectedIndex -eq 0);Set-BcHistoryTextHighlights $page $section $state.package $Session.initial.scanScope.effective ($controls.Mode.SelectedIndex -eq 0);Set-BcVersionTextHighlights $page $section $state.package $Session.initial.scanScope.effective ($controls.Mode.SelectedIndex -eq 0)}
                 if($controls.Mode.SelectedIndex -eq 1){
                     $controls.Unified.ItemsSource=@($page.rows|Select-Object *,@{Name='kindLabel';Expression={if($_.eolOnly){'Somente EOL'}else{Get-BcPresentationLabel $_.kind}}})
                 }else{$controls.Split.ItemsSource=@($page.rows)}
@@ -481,11 +481,11 @@ function Show-BcComparisonViewer {
         if($controls.Mode.SelectedIndex -eq 1){
             if(Test-BcViewerFoldContext $section){$page=Get-BcDiffContextPage -Rows $section.rows -Index $index -Offset $state.diffOffset -Limit $state.limit}
             else{$page=Get-BcDiffPresentationPage -Rows $section.rows -Offset $state.diffOffset -Limit $state.limit}
-            if($controls.FilterHighlights.IsChecked){Set-BcConfirmedCommentHighlights $page $section $state.package $Session.initial.scanScope.effective $false;Set-BcHistoryTextHighlights $page $section $state.package $Session.initial.scanScope.effective $false}
+            if($controls.FilterHighlights.IsChecked){Set-BcConfirmedCommentHighlights $page $section $state.package $Session.initial.scanScope.effective $false;Set-BcHistoryTextHighlights $page $section $state.package $Session.initial.scanScope.effective $false;Set-BcVersionTextHighlights $page $section $state.package $Session.initial.scanScope.effective $false}
             $controls.Unified.ItemsSource=@($page.rows|Select-Object *,@{Name='kindLabel';Expression={if($_.eolOnly){'Somente EOL'}else{Get-BcPresentationLabel $_.kind}}});$controls.Split.ItemsSource=$null
         }else{
             $page=Get-BcSplitPresentationPage -Rows $section.rows -Index $index -Offset $state.diffOffset -Limit $state.limit
-            if($controls.FilterHighlights.IsChecked){Set-BcConfirmedCommentHighlights $page $section $state.package $Session.initial.scanScope.effective $true;Set-BcHistoryTextHighlights $page $section $state.package $Session.initial.scanScope.effective $true}
+            if($controls.FilterHighlights.IsChecked){Set-BcConfirmedCommentHighlights $page $section $state.package $Session.initial.scanScope.effective $true;Set-BcHistoryTextHighlights $page $section $state.package $Session.initial.scanScope.effective $true;Set-BcVersionTextHighlights $page $section $state.package $Session.initial.scanScope.effective $true}
             $controls.Split.ItemsSource=@($page.rows);$controls.Unified.ItemsSource=$null
         }
         $state.diffTotal=$page.total
@@ -1155,7 +1155,7 @@ function Show-BcComparisonViewer {
     $controls.MatchesPrev.Add_Click({$state.matchesOffset=[Math]::Max(0,$state.matchesOffset-50);Update-BcConfirmedMatchesPage})
     $controls.MatchesNext.Add_Click({$state.matchesOffset+=50;Update-BcConfirmedMatchesPage})
     $controls.FilterHighlights.Add_Click({try{$state.diffOffset=0;$state.changeIndex=-1;Update-BcViewerDiff}catch{$controls.Status.Text=$_.Exception.Message}})
-    if('Only' -cin @($Session.initial.scanScope.effective.CommentOperator,$Session.initial.scanScope.effective.HistoryTextOperator,$Session.initial.scanScope.effective.UserOperator,$Session.initial.scanScope.effective.AttributeOperator,$Session.initial.scanScope.effective.PeriodOperator)){$controls.FilterHighlights.Visibility='Visible'}
+    if($Session.initial.scanScope.effective.VersionMode -ceq 'Specific' -or 'Only' -cin @($Session.initial.scanScope.effective.CommentOperator,$Session.initial.scanScope.effective.HistoryTextOperator,$Session.initial.scanScope.effective.UserOperator,$Session.initial.scanScope.effective.AttributeOperator,$Session.initial.scanScope.effective.PeriodOperator)){$controls.FilterHighlights.Visibility='Visible'}
     $controls.DiffPrev.Add_Click({try{$state.diffOffset=[Math]::Max(0,$state.diffOffset-$state.limit);Update-BcViewerDiff}catch{$controls.Status.Text=$_.Exception.Message}})
     $controls.DiffNext.Add_Click({try{if(($state.diffOffset+$state.limit) -lt $state.diffTotal){$state.diffOffset+=$state.limit;Update-BcViewerDiff}}catch{$controls.Status.Text=$_.Exception.Message}})
     $controls.Mode.Add_SelectionChanged({
