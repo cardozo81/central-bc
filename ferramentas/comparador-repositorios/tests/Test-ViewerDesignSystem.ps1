@@ -11,6 +11,31 @@ if($errors.Count){throw ($errors | Out-String)}
 $theme=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Set-BcViewerTheme'},$true)
 if(-not $theme){throw 'Missing local theme function.'}
 . ([scriptblock]::Create($theme.Extent.Text))
+$sizeFunction=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Format-BcViewerSize'},$true)
+if(-not $sizeFunction){throw 'Missing size formatter.'}
+. ([scriptblock]::Create($sizeFunction.Extent.Text))
+foreach($case in @(@{value=$null;expected='—'},@{value=0;expected='0 B'},@{value=1023;expected='1.023 B'},@{value=1024;expected='1 KB'},@{value=1536;expected='1,5 KB'},@{value=1048576;expected='1 MB'})){
+    if((Format-BcViewerSize $case.value) -cne $case.expected){throw "Size formatting failed: $($case.value)"}
+}
+function Get-ViewerContrast($First,$Second){
+    $luminance=@(foreach($brush in @($First,$Second)){
+        $c=@(foreach($channel in @($brush.Color.R,$brush.Color.G,$brush.Color.B)){
+            $s=$channel/255.0
+            if($s -le 0.04045){$s/12.92}else{[Math]::Pow(($s+0.055)/1.055,2.4)}
+        })
+        0.2126*$c[0]+0.7152*$c[1]+0.0722*$c[2]
+    })
+    ([Math]::Max($luminance[0],$luminance[1])+0.05)/([Math]::Min($luminance[0],$luminance[1])+0.05)
+}
+function Assert-ViewerContrast($Window){
+    if([Windows.SystemParameters]::HighContrast){return}
+    foreach($pair in @(@('BcText','BcSurface'),@('BcText','BcHeader'),@('BcSecondary','BcSurface'),@('BcSelectionText','BcSelection'),@('BcRemoveText','BcRemove'),@('BcAddText','BcAdd'),@('BcAttentionText','BcAttention'),@('BcMatchText','BcMatch'),@('BcUnknownText','BcUnknown'))){
+        if((Get-ViewerContrast $Window.Resources[$pair[0]] $Window.Resources[$pair[1]]) -lt 4.5){throw "Text contrast: $($pair -join '/')"}
+    }
+    foreach($pair in @(@('BcDivider','BcSurface'),@('BcAction','BcSurface'))){
+        if((Get-ViewerContrast $Window.Resources[$pair[0]] $Window.Resources[$pair[1]]) -lt 3){throw "Control contrast: $($pair -join '/')"}
+    }
+}
 $source=[IO.File]::ReadAllText($viewer)
 $matches=[regex]::Matches($source,'(?ms)^\s*\$(?:xaml|diagnosticXaml)=@''\r?\n(?<body>.*?)\r?\n''@')
 if($matches.Count -ne 2){throw 'Expected main and diagnostics XAML.'}
@@ -23,6 +48,7 @@ for($i=0;$i -lt $matches.Count;$i++){
     try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Dispose()}
     try{
         Set-BcViewerTheme $window $false
+        Assert-ViewerContrast $window
         $required=if($i -eq 0){$mainNames}else{$diagnosticNames}
         foreach($name in $required){if($null -eq $window.FindName($name)){throw "Missing baseline or new control: $name"}}
         foreach($match in [regex]::Matches($xaml,'DynamicResource (Bc\w+)')){
@@ -30,6 +56,7 @@ for($i=0;$i -lt $matches.Count;$i++){
         }
         $before=$window.Resources['BcWindow'].Color.ToString()
         Set-BcViewerTheme $window $true
+        Assert-ViewerContrast $window
         $after=$window.Resources['BcWindow'].Color.ToString()
         if(-not [Windows.SystemParameters]::HighContrast -and ($before -ceq $after -or $after -cne '#FF0F172A')){throw 'Dark palette not applied.'}
         Set-BcViewerTheme $window $false
@@ -39,6 +66,12 @@ for($i=0;$i -lt $matches.Count;$i++){
             $files=$window.FindName('Files')
             if(-not $files.EnableRowVirtualization -or -not $files.EnableColumnVirtualization){throw 'Lost file-list virtualization.'}
             if($files.Columns.Count -ne 10){throw 'File column inventory changed.'}
+            foreach($g in @($files,$window.FindName('Members'))){
+                foreach($side in @('A','B')){
+                    $column=@($g.Columns|Where-Object Header -ceq ('Tamanho '+$side))[0]
+                    if(-not $column -or $column.Binding.Path.Path -cne ('ViewerSize'+$side) -or -not $column.CellStyle){throw "Missing size presentation or exact byte hint: $side"}
+                }
+            }
             if($window.FindName('AdvancedPanel').Visibility -ne [Windows.Visibility]::Collapsed){throw 'Advanced filters not collapsed initially.'}
             if($window.FindName('Split').Columns.Count -ne 6){throw 'Split diff contract changed.'}
             foreach($gridName in @('Files','Split','Unified','Members','WorkbookRows','UuidRows','ConfirmedMatches')){

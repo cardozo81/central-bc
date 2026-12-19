@@ -496,7 +496,7 @@ try{
             $txt=@(Get-ChildItem -LiteralPath $exportDir -Filter '*.txt')
             Assert-True ($txt.Count -eq 1 -and [IO.File]::ReadAllText($txt[0].FullName).Trim() -ceq 'review.zip' -and $controls.Status.Text.StartsWith('TXT exportado:') -and $controls.GlobalFilters.IsEnabled -and -not $viewerState.exportListBusy) "Actual TXT export and controls restored: $($controls.Status.Text)"
             $controls.Category.SelectedIndex=2
-            Assert-True ($viewerState.total -eq 0 -and $controls.FilterInfo.Text.Contains('0 registros')) 'Change condition immediately after TXT'
+            Assert-True ($viewerState.total -eq 0 -and $controls.PageInfo.Text -ceq '0 de 0') 'Change condition immediately after TXT'
             $controls.ClearFilters.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($viewerState.total -eq 3 -and $controls.Files.Items.Count -eq 3) 'Clear filters after TXT'
             $controls.Query.Text='review.zip'
