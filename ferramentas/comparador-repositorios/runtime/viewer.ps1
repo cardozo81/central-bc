@@ -1095,7 +1095,7 @@ function Show-BcComparisonViewer {
                     elseif($view.detail.package.scanHistory.decision -ceq 'Match' -and $view.diffSections[$firstWithRows].memberPath -cne 'Editor/History.log' -and $controls.ConfirmedMatchesTab.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.ConfirmedMatchesTab}
                     else{$controls.EvidenceTabs.SelectedIndex=0}
                 }
-                elseif($controls.ConfirmedMatchesTab.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.ConfirmedMatchesTab}
+                elseif($controls.ConfirmedMatchesTab.Visibility -eq 'Visible' -and ($view.detail.package.scanInvestigationDecision -ceq 'Match' -or $view.detail.package.scanVersion.change -ceq 'Changed')){$controls.EvidenceTabs.SelectedItem=$controls.ConfirmedMatchesTab}
                 elseif($books.Count){$controls.EvidenceTabs.SelectedItem=$controls.WorkbookTab}
                 elseif($controls.ImageTab.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.ImageTab}
                 else{$controls.EvidenceTabs.SelectedItem=$controls.OverviewTab}
