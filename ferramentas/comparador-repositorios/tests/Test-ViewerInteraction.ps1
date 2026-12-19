@@ -279,19 +279,20 @@ try{
         # the target scale without changing the hosted runner's monitor settings.
         if($env:BC_VIEWER_CAPTURE_DIRECTORY){
             [void][IO.Directory]::CreateDirectory($env:BC_VIEWER_CAPTURE_DIRECTORY)
-            foreach($scale in @(1.0,1.25,1.5)){
-                $width=1366/$scale
-                $height=768/$scale
+            foreach($viewport in @(@(1366,768,1.0),@(1366,768,1.25),@(1366,768,1.5),@(1920,1080,1.25),@(2560,1440,1.5))){
+                $pixelsWide,$pixelsHigh,$scale=$viewport
+                $width=$pixelsWide/$scale
+                $height=$pixelsHigh/$scale
                 $surface=$window.Content
                 $surface.Measure([Windows.Size]::new($width,$height))
                 $surface.Arrange([Windows.Rect]::new(0,0,$width,$height))
                 $surface.UpdateLayout()
                 Assert-True ($controls.Split.ActualHeight -gt 0 -and $controls.Files.ActualWidth -gt 0) "Visible evidence and file list at scale $scale"
-                $bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new(1366,768,96*$scale,96*$scale,[Windows.Media.PixelFormats]::Pbgra32)
+                $bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new($pixelsWide,$pixelsHigh,96*$scale,96*$scale,[Windows.Media.PixelFormats]::Pbgra32)
                 $bitmap.Render($surface)
                 $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new()
                 $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
-                $destination=Join-Path $env:BC_VIEWER_CAPTURE_DIRECTORY ('diff-{0}.png' -f [int](100*$scale))
+                $destination=Join-Path $env:BC_VIEWER_CAPTURE_DIRECTORY ('diff-{0}x{1}-{2}.png' -f $pixelsWide,$pixelsHigh,[int](100*$scale))
                 $stream=[IO.File]::Create($destination)
                 try{$encoder.Save($stream)}finally{$stream.Dispose()}
             }
@@ -516,6 +517,7 @@ try{
             Assert-True ($controls.Sections.SelectedItem.label -ceq 'exclusive.txt — somente A; B inexistente' -and $controls.Sections.SelectedItem.rows.Count -eq 1 -and $controls.Sections.SelectedItem.rows[0].Kind -ceq 'Remove' -and $controls.Sections.SelectedItem.rows[0].Text -ceq 'A' -and $null -eq $controls.Sections.SelectedItem.rows[0].LineB) 'Exclusive ZIP member is a reviewable unilateral section with no invented B line'
             $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
             $controls.Members.SelectedItem=@($controls.Members.Items | Where-Object path -ceq 'exclusive.txt')[0]
+            Assert-True ($controls.MembersTab.Header -ceq 'Conteúdo ZIP (4 observados, 4 divergentes)') 'ZIP scope counts preserve confirmed member conditions'
             Assert-True ($controls.MemberOpenDiff.IsEnabled -and $controls.MemberBackPackage.IsEnabled) 'Selected ZIP member has captured diff'
             $click=[Windows.Controls.Primitives.ButtonBase]::ClickEvent
             $controls.MemberOpenDiff.RaiseEvent([Windows.RoutedEventArgs]::new($click))
