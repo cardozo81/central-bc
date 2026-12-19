@@ -1025,9 +1025,9 @@ function Get-BcFolderPresentationPage {
 function Get-BcConfirmedMatchRows {
     param($View,$Session,[ValidateRange(1,100)][int]$LimitPerSide=50,[ValidateRange(0,2147483647)][int]$SkipPerSide=0)
     $package=$View.detail.package
-    if($package.scanInvestigationDecision -cne 'Match'){return}
+    if($package.scanInvestigationDecision -cne 'Match' -and $package.scanVersion.change -cne 'Changed'){return}
     $scope=$Session.initial.scanScope.effective
-    if($package.scanComment.decision -ceq 'Match'){
+    if($package.scanInvestigationDecision -ceq 'Match' -and $package.scanComment.decision -ceq 'Match'){
         foreach($member in $package.scanComment.members){
             if($member.found -and $package.scanComment.operator -ceq 'Only'){
                 if($SkipPerSide -eq 0){
@@ -1047,7 +1047,7 @@ function Get-BcConfirmedMatchRows {
             [pscustomobject]@{side=$side;path=$package.('definition'+$side).entry;record='Product';field='skyeEditorVersion';value=[string]$package.scanVersion.('version'+$side);highlight=($package.scanVersion.change -ceq 'Changed' -or $scope.VersionMode -ceq 'NoCounterpart')}
         }
     }
-    if($package.scanHistory.decision -cne 'Match'){return}
+    if($package.scanInvestigationDecision -cne 'Match' -or $package.scanHistory.decision -cne 'Match'){return}
     $entry=@($View.overview.entries|Where-Object {$_.path -ceq $package.scanHistory.path})|Select-Object -First 1
     if($null -eq $entry){return}
     foreach($side in $package.scanHistory.sides){
@@ -1062,7 +1062,7 @@ function Get-BcConfirmedMatchRows {
                 $operator=$scope.($criterion[0])
                 if($operator -eq 'All'){continue}
                 $value=[string]$record.($criterion[1])
-                [pscustomobject]@{side=$side.side;path=$entry.path;record='#'+$index;field=$criterion[2]+$(if($operator -eq 'Except'){' (exclusão)'}else{''});value=$value.Substring(0,[Math]::Min(512,$value.Length));highlight=($operator -eq 'Only')}
+                [pscustomobject]@{side=$side.side;path=$entry.path;record='#'+$index;field=$criterion[2]+$(if($operator -eq 'Except'){' (exclusão)'}else{''});value=$(if($criterion[1] -ceq 'timestampLiteral'){$value}else{$value.Substring(0,[Math]::Min(512,$value.Length))});highlight=($operator -eq 'Only')}
             }
             if($scope.HistoryTextOperator -eq 'Only'){
                 foreach($hit in (Get-BcScanHistoryTextFields $record $scope.HistoryText)){
@@ -1072,8 +1072,11 @@ function Get-BcConfirmedMatchRows {
             }elseif($scope.HistoryTextOperator -eq 'Except'){
                 [pscustomobject]@{side=$side.side;path=$entry.path;record='#'+$index;field='Texto livre (exclusão)';value='Ausência confirmada no registro';highlight=$false}
             }
-            if($scope.UserOperator -eq 'All' -and $scope.AttributeOperator -eq 'All' -and $scope.PeriodOperator -eq 'All' -and $scope.HistoryTextOperator -eq 'All'){
-                [pscustomobject]@{side=$side.side;path=$entry.path;record='#'+$index;field='Registro';value=[string]$record.user;highlight=$false}
+            # Show original record context even when no textual diff is available.
+            foreach($context in @(@('user','Usuário','UserOperator'),@('parentName','Atributo (Parent/@Name)','AttributeOperator'),@('timestampLiteral','Timestamp original','PeriodOperator'),@('property','Propriedade',''),@('nodeName','Componente',''),@('nodeType','Tipo do componente',''),@('newValue','Valor / descrição',''))){
+                if($context[2] -and $scope.($context[2]) -ne 'All'){continue}
+                $value=[string]$record.($context[0])
+                if($value.Length -gt 0){[pscustomobject]@{side=$side.side;path=$entry.path;record='#'+$index;field=$context[1];value=$value;highlight=$false}}
             }
         }
     }

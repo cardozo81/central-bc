@@ -1063,7 +1063,7 @@ function Show-BcComparisonViewer {
                 $phase='DetailBinding'
                 $state.selectedView=$view;$controls.Selected.Text=$row.Path
                 $controls.Overview.Text=$view.overview.summary
-                if($view.detail.package.scanInvestigationDecision -ceq 'Match'){$controls.ConfirmedMatchesTab.Visibility='Visible'}
+                if($view.detail.package.scanInvestigationDecision -ceq 'Match' -or $view.detail.package.scanVersion.change -ceq 'Changed'){$controls.ConfirmedMatchesTab.Visibility='Visible'}
                 $images=@(Get-BcViewerImageSections $view)
                 $controls.ImageSource.ItemsSource=$images
                 if($images.Count){
@@ -1092,8 +1092,10 @@ function Show-BcComparisonViewer {
                 if($firstWithRows -ge 0){
                     $controls.Sections.SelectedIndex=$firstWithRows
                     if($view.detail.file.TextPolicy -ceq 'DetectedSvgContent' -and $controls.ImageTab.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.ImageTab}
+                    elseif($view.detail.package.scanHistory.decision -ceq 'Match' -and $view.diffSections[$firstWithRows].memberPath -cne 'Editor/History.log' -and $controls.ConfirmedMatchesTab.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.ConfirmedMatchesTab}
                     else{$controls.EvidenceTabs.SelectedIndex=0}
                 }
+                elseif($controls.ConfirmedMatchesTab.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.ConfirmedMatchesTab}
                 elseif($books.Count){$controls.EvidenceTabs.SelectedItem=$controls.WorkbookTab}
                 elseif($controls.ImageTab.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.ImageTab}
                 else{$controls.EvidenceTabs.SelectedItem=$controls.OverviewTab}

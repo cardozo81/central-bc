@@ -20,7 +20,10 @@ function Get-BcScanCorrespondenceSummary($Pair){
         return 'Evidência inconclusiva'
     }
     if($decision -ceq 'NoMatch'){return 'Sem correspondência confirmada'}
-    if($decision -cne 'Match'){return}
+    if($decision -cne 'Match'){
+        if($package.scanVersion.change -ceq 'Changed'){return ('Versão A={0} · B={1}' -f $package.scanVersion.versionA,$package.scanVersion.versionB)}
+        return
+    }
     $parts=[Collections.Generic.List[string]]::new()
     if($package.scanHistory.decision -ceq 'Match'){
         foreach($side in $package.scanHistory.sides){

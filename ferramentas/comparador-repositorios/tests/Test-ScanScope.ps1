@@ -323,3 +323,9 @@ foreach($fixture in @(
 }
 $calendar=Resolve-BcScanScope @{PeriodOperator='Only';DateFrom='18/12/2026';DateTo='18/12/2026'}
 Assert-BcScope ((Get-BcScanHistoryPeriodDecision $calendar '2026-12-18T23:59:59.123456789 -03:00') -ceq 'Match') 'Fraction precision and separated timezone do not alter calendar date.'
+
+$legacyMarkup='<Product name="Synthetic" skyeEditorVerion="11.0.1.0000"><Child skyeEditorVersion="ignored"/></Product>'
+$legacy=[pscustomobject]@{status='Recognized';entry='Definition_Synthetic.xml';document=[xml]$legacyMarkup;metadata=@{skyeEditorVersion=$null;metadata=@(@{name='skyeEditorVerion';namespaceUri='';value='11.0.1.0000'})}}
+Set-BcScanRootVersionMetadata $legacy
+$legacyLiteral=Get-BcScanRootVersionLiteral $legacy $legacyMarkup ([Threading.CancellationToken]::None)
+Assert-BcScope ($legacyLiteral.value -ceq '11.0.1.0000') 'Legacy root attribute, not nested canonical lookalike.'
