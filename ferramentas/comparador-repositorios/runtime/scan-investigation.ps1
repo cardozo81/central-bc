@@ -86,16 +86,24 @@ function Get-BcScanHistoryRecordDecision {
     if($Record.status -cne 'RecognizedFields' -and 'Except' -cin @($Scope.UserOperator,$Scope.AttributeOperator,$Scope.HistoryTextOperator,$Scope.PeriodOperator)){return 'Indeterminate'}
     'Match'
 }
+function Get-BcScanVersionState {
+    param($Definition)
+    if($Definition.status -ceq 'Absent'){return 'DefinitionAbsent'}
+    if($null -eq $Definition -or $Definition.status -cne 'Recognized' -or $null -eq $Definition.metadata){return 'Inconclusive'}
+    $value=$Definition.metadata.skyeEditorVersion
+    if($null -eq $value){return 'AttributeAbsent'}
+    if([string]::IsNullOrWhiteSpace([string]$value)){return 'Empty'}
+    'Present'
+}
 function Get-BcScanVersionChangeDecision {
     # This establishes version change only. A structural difference alone
     # cannot establish byte-level exclusivity (whitespace/BOM/EOL may differ).
     param($DefinitionA,$DefinitionB)
-    if(($DefinitionA.status -ceq 'Absent' -and $DefinitionB.status -ceq 'Recognized' -and -not [string]::IsNullOrWhiteSpace($DefinitionB.metadata.skyeEditorVersion)) -or ($DefinitionB.status -ceq 'Absent' -and $DefinitionA.status -ceq 'Recognized' -and -not [string]::IsNullOrWhiteSpace($DefinitionA.metadata.skyeEditorVersion))){return 'NoCounterpart'}
-    if($null -eq $DefinitionA -or $null -eq $DefinitionB -or
-       $DefinitionA.status -cne 'Recognized' -or $DefinitionB.status -cne 'Recognized' -or
+    $stateA=Get-BcScanVersionState $DefinitionA;$stateB=Get-BcScanVersionState $DefinitionB
+    if(($stateA -ceq 'DefinitionAbsent' -and $stateB -ceq 'Present') -or ($stateB -ceq 'DefinitionAbsent' -and $stateA -ceq 'Present')){return 'NoCounterpart'}
+    if($stateA -cne 'Present' -or $stateB -cne 'Present' -or
        -not [string]::Equals($DefinitionA.entry,$DefinitionB.entry,[StringComparison]::Ordinal)){return 'Indeterminate'}
     $a=$DefinitionA.metadata.skyeEditorVersion;$b=$DefinitionB.metadata.skyeEditorVersion
-    if([string]::IsNullOrWhiteSpace($a) -or [string]::IsNullOrWhiteSpace($b)){return 'Indeterminate'}
     if([string]::Equals($a,$b,[StringComparison]::Ordinal)){'Unchanged'}else{'Changed'}
 }
 function Get-BcScanVersionFilterDecision {
@@ -249,6 +257,10 @@ function Get-BcScanVersionEvidence {
     $combined=$false
     $change=Get-BcScanVersionChangeDecision $DefinitionA $DefinitionB
     $exclusive='Indeterminate';$reason='Evidência insuficiente para exclusividade.'
+    $stateA=Get-BcScanVersionState $DefinitionA;$stateB=Get-BcScanVersionState $DefinitionB
+    if($change -ceq 'Indeterminate'){
+        $reason='Versão indeterminada: A='+$stateA+'; B='+$stateB+'. A comparação exige valores presentes e caminho interno correspondente.'
+    }
     if($change -eq 'NoCounterpart'){$exclusive='Disproven';$reason='Definition sem contraparte; não constitui alteração exclusiva de versão.'}
     elseif($change -eq 'Unchanged'){$exclusive='Disproven';$reason='Versão inalterada.'}
     elseif($change -eq 'Changed'){
@@ -288,7 +300,7 @@ function Get-BcScanVersionEvidence {
             }
         }
     }
-    [pscustomobject]@{change=$change;exclusive=$exclusive;versionAndEol=$combined;reason=$reason;versionA=$DefinitionA.metadata.skyeEditorVersion;versionB=$DefinitionB.metadata.skyeEditorVersion}
+    [pscustomobject]@{change=$change;exclusive=$exclusive;versionAndEol=$combined;reason=$reason;versionStateA=$stateA;versionStateB=$stateB;versionA=$DefinitionA.metadata.skyeEditorVersion;versionB=$DefinitionB.metadata.skyeEditorVersion}
 }
 
 function Get-BcScanCommentEvidence {

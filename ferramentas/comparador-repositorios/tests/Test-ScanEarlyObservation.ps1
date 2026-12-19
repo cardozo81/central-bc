@@ -359,6 +359,29 @@ try{
     $painted=@(Get-BcHistoryStructuredHighlightSegments $segments $escapedScope (Get-BcScanHistoryPeriodBounds $escapedScope))
     Assert-BcEarly ((($painted|ForEach-Object {$_.text}) -join '') -ceq $escaped) 'Escaped structured values preserve raw text.'
     Assert-BcEarly ((($painted|Where-Object {$_.filterHit}|ForEach-Object {$_.text}) -join '|') -ceq 'Ana &amp; Bia|2026-12-18|A&amp;B') 'Only correct escaped XML attributes are highlighted.'
+    # Multiline start tags are projected independently on each side; the
+    # original row text and tones must survive unchanged, even across a diff.
+    $multiScope=Resolve-BcScanScope @{UserOperator='Only';UserText='ana';AttributeOperator='Only';AttributeText='Synthetic';PeriodOperator='Only';DateFrom='18/12/2026';DateTo='18/12/2026'}
+    $historyPaintPackage.scanInvestigationDecision='Match'
+    $multiLines=@('<Entry',' User="ana"',' Timestamp="2026-12-18">','<Node><Parent',' Name="Synthetic"/>','</Node></Entry>')
+    $multiRows=@(for($i=0;$i -lt $multiLines.Count;$i++){
+        [pscustomobject]@{kind='Equal';lineA=$i+1;lineB=$i+1;segmentsA=@([pscustomobject]@{text=$multiLines[$i];tone='Equal';changed=$false});segmentsB=@([pscustomobject]@{text=$multiLines[$i];tone='Equal';changed=$false});segments=@([pscustomobject]@{text=$multiLines[$i];tone='Equal';changed=$false})}
+    })
+    $multiPage=[pscustomobject]@{rows=$multiRows}
+    Set-BcHistoryTextHighlights $multiPage $historyPaintSection $historyPaintPackage $multiScope $true
+    Assert-BcEarly ((($multiRows|ForEach-Object {$_.segmentsA}|Where-Object {$_.filterHit}|ForEach-Object {$_.text}) -join '|') -ceq 'ana|2026-12-18|Synthetic') 'Split highlights complete multiline tags on confirmed side.'
+    Assert-BcEarly (-not @($multiRows|ForEach-Object {$_.segmentsB}|Where-Object {$_.filterHit}).Count) 'Multiline unmatched side remains unpainted.'
+    for($i=0;$i -lt $multiLines.Count;$i++){
+        Assert-BcEarly ((($multiRows[$i].segmentsA|ForEach-Object {$_.text}) -join '') -ceq $multiLines[$i]) 'Multiline projection preserves original row.'
+    }
+    Set-BcHistoryTextHighlights $multiPage $historyPaintSection $historyPaintPackage $multiScope $false
+    Assert-BcEarly ((($multiRows|ForEach-Object {$_.segments}|Where-Object {$_.filterHit}|ForEach-Object {$_.text}) -join '|') -ceq 'ana|2026-12-18|Synthetic') 'Unified highlights complete multiline tags.'
+    $gapPage=[pscustomobject]@{rows=@(
+        [pscustomobject]@{kind='Equal';lineA=1;segmentsA=@([pscustomobject]@{text='<Entry';tone='Equal';changed=$false})},
+        [pscustomobject]@{kind='Equal';lineA=3;segmentsA=@([pscustomobject]@{text=' User="ana"/>';tone='Equal';changed=$false})}
+    )}
+    Set-BcHistoryTextHighlights $gapPage $historyPaintSection $historyPaintPackage $multiScope $true
+    Assert-BcEarly (-not @($gapPage.rows|ForEach-Object {$_.segmentsA}|Where-Object {$_.filterHit}).Count) 'Do not manufacture a complete tag across a missing source line.'
     # SKYE externo is an existing literal text format, not a ZIP alias.
     $sa=Join-Path $root 'SkyeA';$sb=Join-Path $root 'SkyeB'
     foreach($dir in @($sa,$sb)){[void][IO.Directory]::CreateDirectory($dir)}

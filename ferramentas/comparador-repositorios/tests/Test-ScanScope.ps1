@@ -255,6 +255,21 @@ $historyScope.HistoryRecords='Different';$entry.condition='Equal'
 $history=Get-BcScanHistorySummary $historyScope $entry ([Threading.CancellationToken]::None)
 Assert-BcScope ($history.decision -eq 'NoMatch') 'Byte-identical history has no divergent records.'
 
+$stateFixtures=@(
+    @{definition=$null;state='Inconclusive'},
+    @{definition=[pscustomobject]@{status='Absent';metadata=$null};state='DefinitionAbsent'},
+    @{definition=[pscustomobject]@{status='Inconclusive';metadata=@{skyeEditorVersion='1'}};state='Inconclusive'},
+    @{definition=[pscustomobject]@{status='Recognized';metadata=@{skyeEditorVersion=$null}};state='AttributeAbsent'},
+    @{definition=[pscustomobject]@{status='Recognized';metadata=@{skyeEditorVersion=''}};state='Empty'},
+    @{definition=[pscustomobject]@{status='Recognized';metadata=@{skyeEditorVersion='  '}};state='Empty'},
+    @{definition=[pscustomobject]@{status='Recognized';metadata=@{skyeEditorVersion='1'}};state='Present'}
+)
+foreach($fixture in $stateFixtures){
+    Assert-BcScope ((Get-BcScanVersionState $fixture.definition) -ceq $fixture.state) ('Version evidence state: '+$fixture.state)
+}
+foreach($mode in @('Changed','ExceptChanged','OnlyVersion','ExceptOnlyVersion','NoCounterpart')){
+    Assert-BcScope ((Get-BcScanVersionFilterDecision $mode 'Indeterminate') -ceq 'Indeterminate') ('Unknown version never proves inclusion or exclusion: '+$mode)
+}
 $b.metadata.skyeEditorVersion=$null
 Assert-BcScope ((Get-BcScanVersionChangeDecision $a $b) -eq 'Indeterminate') 'Absent version is indeterminate.'
 $skyeScope=Resolve-BcScanScope @{FormatOperator='Only';FormatKeys=@('skye');VersionMode='Changed'}

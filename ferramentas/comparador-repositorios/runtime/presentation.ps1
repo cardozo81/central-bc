@@ -231,13 +231,11 @@ function Set-BcConfirmedCommentHighlights {
         }
     }
 }
-# Restrict structured criteria to complete start tags and exact attribute
-# names on this line. Incomplete tags retain their proof in confirmed records.
-function Get-BcHistoryStructuredHighlightSegments {
-    param([AllowEmptyCollection()][object[]]$Segments,$Scope,$Bounds,[switch]$PeriodOnly)
-    if(-not $Segments.Count){return $Segments}
-    $body=($Segments|ForEach-Object {[string]$_.text}) -join ''
-    if($body.IndexOf('<') -lt 0){return $Segments}
+# Return offsets in complete start tags only; the caller projects them onto
+# the original segments without modifying text, line endings or diff tones.
+function Get-BcHistoryStructuredHighlightRanges {
+    param([string]$Body,$Scope,$Bounds,[switch]$PeriodOnly)
+    if($body.IndexOf('<') -lt 0){return}
     $ranges=[Collections.Generic.List[object]]::new()
     # Consume quoted attributes as a unit, never interpreting their contents
     # as a separate attribute.
@@ -245,7 +243,7 @@ function Get-BcHistoryStructuredHighlightSegments {
     $attrPattern='\s+(?<name>[\w:.-]+)\s*=\s*(?<q>["''])(?<value>[^<]*?)\k<q>'
     $timeout=[TimeSpan]::FromMilliseconds(100)
     try{
-        foreach($tag in [regex]::Matches($body,$tagPattern,[Text.RegularExpressions.RegexOptions]::None,$timeout)){
+        foreach($tag in [regex]::Matches($body,$tagPattern,[Text.RegularExpressions.RegexOptions]::Singleline,$timeout)){
             $tagName=($tag.Groups['tag'].Value -split ':')[-1]
             if($tagName -cnotin @('Entry','Parent')){continue}
             $attrs=$tag.Groups['attrs']
@@ -258,7 +256,7 @@ function Get-BcHistoryStructuredHighlightSegments {
                 if(-not ($isPeriod -or $isUser -or $isAttribute)){continue}
                 $value=$attr.Groups['value'];$raw=$value.Value;$decoded=$raw
                 if($raw.Length -eq 0){continue}
-                if($raw.Contains('&') -or $raw.Contains([string][char]9)){
+                if($raw.Contains('&') -or $raw.Contains([string][char]9) -or $raw.Contains([string][char]10) -or $raw.Contains([string][char]13)){
                     # Fixed synthetic element: no source markup, DTD or
                     # external resolution. Highlight the raw encoded span.
                     if($raw.Length -gt 4096){continue}
@@ -288,8 +286,69 @@ function Get-BcHistoryStructuredHighlightSegments {
             }
             if($ranges.Count -ge 256){break}
         }
-    }catch [System.Text.RegularExpressions.RegexMatchTimeoutException]{return $Segments}
+    }catch [System.Text.RegularExpressions.RegexMatchTimeoutException]{return}
+    foreach($range in $ranges){$range}
+}
+function Get-BcHistoryStructuredHighlightSegments {
+    param([AllowEmptyCollection()][object[]]$Segments,$Scope,$Bounds,[switch]$PeriodOnly)
+    if(-not $Segments.Count){return $Segments}
+    $body=($Segments|ForEach-Object {[string]$_.text}) -join ''
+    $ranges=@(Get-BcHistoryStructuredHighlightRanges $body $Scope $Bounds -PeriodOnly:$PeriodOnly)
     Set-BcFilterHighlightRanges $Segments $ranges
+}
+# A visual page can contain alternating A/B rows and folded context. Group
+# only consecutive original line numbers from one confirmed side. Do not
+# join across omitted rows, page boundaries or a bounded projection window.
+function Set-BcHistoryStructuredHighlightRun {
+    param($Run,[string]$Body,$Scope,$Bounds)
+    if(-not $Run.Count){return}
+    $ranges=@(Get-BcHistoryStructuredHighlightRanges $Body $Scope $Bounds)
+    if(-not $ranges.Count){return}
+    $rangeIndex=0
+    foreach($item in $Run){
+        $start=$item.start;$end=$start+$item.length
+        while($rangeIndex -lt $ranges.Count -and $ranges[$rangeIndex].end -le $start){$rangeIndex++}
+        $local=@(for($i=$rangeIndex;$i -lt $ranges.Count -and $ranges[$i].start -lt $end;$i++){
+            $left=[Math]::Max($start,$ranges[$i].start)
+            $right=[Math]::Min($end,$ranges[$i].end)
+            if($right -gt $left){@{start=$left-$start;end=$right-$start}}
+        })
+        if($local.Count){
+            $row=$item.row;$name=$item.name
+            $row.$name=@(Set-BcFilterHighlightRanges $row.$name $local)
+        }
+    }
+}
+function Set-BcHistoryStructuredPageHighlights {
+    param($Page,$Scope,$Bounds,[string]$Side,[bool]$Split)
+    $name=if($Split){'segments'+$Side}else{'segments'}
+    $lineName='line'+$Side
+    $run=[Collections.Generic.List[object]]::new()
+    $body=[Text.StringBuilder]::new()
+    $previous=0
+    foreach($row in $Page.rows){
+        if(($Side -ceq 'A' -and $row.kind -cin @('Add','LiteralB')) -or
+           ($Side -ceq 'B' -and $row.kind -cin @('Remove','LiteralA'))){continue}
+        $line=[int]$row.$lineName
+        $segments=@($row.$name|Where-Object {$null -ne $_})
+        $literal=($segments|ForEach-Object {[string]$_.text}) -join ''
+        # Keep the original single-line behavior when coordinates are absent
+        # (legacy/synthetic rows), or the line exceeds the bounded window.
+        if($row.kind -ceq 'Context' -or $line -le 0 -or $literal.Length -gt 65536 -or
+           ($run.Count -and ($line -ne $previous+1 -or $body.Length+1+$literal.Length -gt 65536))){
+            Set-BcHistoryStructuredHighlightRun $run ($body.ToString()) $Scope $Bounds
+            $run.Clear();[void]$body.Clear();$previous=0
+        }
+        if($row.kind -ceq 'Context'){continue}
+        if($line -le 0 -or $literal.Length -gt 65536){
+            if($segments.Count){$row.$name=@(Get-BcHistoryStructuredHighlightSegments $segments $Scope $Bounds)}
+            continue
+        }
+        if($run.Count){[void]$body.Append([char]10)}
+        $run.Add(@{row=$row;name=$name;start=$body.Length;length=$literal.Length})
+        [void]$body.Append($literal);$previous=$line
+    }
+    Set-BcHistoryStructuredHighlightRun $run ($body.ToString()) $Scope $Bounds
 }
 function Get-BcHistoryPeriodHighlightSegments {
     param([AllowEmptyCollection()][object[]]$Segments,$Scope,$Bounds)
@@ -314,13 +373,15 @@ function Set-BcHistoryTextHighlights {
                 $name='segments'+$side
                 if($row.$name){
                     foreach($query in $queries){$row.$name=@(Get-BcFilterHighlightSegments $row.$name $query)}
-                    if($structuredActive){$row.$name=@(Get-BcHistoryStructuredHighlightSegments $row.$name $Scope $periodBounds)}
+ 
                 }
             }
         }elseif($row.segments -and (('A' -in $sides -and $row.kind -cnotin @('Add','LiteralB')) -or ('B' -in $sides -and $row.kind -cnotin @('Remove','LiteralA')))){
             foreach($query in $queries){$row.segments=@(Get-BcFilterHighlightSegments $row.segments $query)}
-            if($structuredActive){$row.segments=@(Get-BcHistoryStructuredHighlightSegments $row.segments $Scope $periodBounds)}
         }
+    }
+    if($structuredActive){
+        foreach($side in $sides){Set-BcHistoryStructuredPageHighlights $Page $Scope $periodBounds $side $Split}
     }
 }
 function ConvertTo-BcDiffDisplayRow($Row,[int]$Index){
