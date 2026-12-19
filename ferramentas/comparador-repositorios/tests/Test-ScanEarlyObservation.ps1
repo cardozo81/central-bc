@@ -590,6 +590,72 @@ try{
         }
     }
 
+
+    # V05/V10-V14/V16-V17: real ZIP observations and local preference roundtrip.
+    $stateA=Join-Path $root 'version-state-a';$stateB=Join-Path $root 'version-state-b'
+    foreach($dir in @($stateA,$stateB)){[void][IO.Directory]::CreateDirectory($dir)}
+    foreach($fixture in @(
+        @{dir=$stateA;name='legacy.zip';xml=$newXml.Replace('skyeEditorVersion','skyeEditorVerion')},
+        @{dir=$stateB;name='missing.zip';xml=$newXml.Replace(' skyeEditorVersion="11.0.1.0000"','')},
+        @{dir=$stateB;name='invalid.zip';xml='<Product name="Synthetic" skyeEditorVersion="11.0.1.0000">'},
+        @{dir=$stateB;name='ambiguous.zip';xml=$newXml.Replace('skyeEditorVersion="11.0.1.0000"','skyeEditorVersion="11.0.1.0000" skyeEditorVerion="10.13.1.2241"')}
+    )){
+        New-BcScopeZip (Join-Path $fixture.dir $fixture.name) ([ordered]@{'Definition_Synthetic.xml'=$fixture.xml;'Editor/History.log'=$positive})
+    }
+    foreach($case in @(
+        @{mode='Specific';side='A';existence='OnlyA';expected=@('legacy.zip');state='Present'},
+        @{mode='AttributeAbsent';side='Any';existence='OnlyB';expected=@('missing.zip');state='AttributeAbsent'},
+        @{mode='Inconclusive';side='Any';existence='OnlyB';expected=@('ambiguous.zip','invalid.zip');state='Inconclusive'}
+    )){
+        $scope=@{FormatOperator='Only';FormatKeys=@('zip-definition');VersionMode=$case.mode;VersionText='11.0.1.0000';VersionSide=$case.side;ExistenceMode=$case.existence;ReviewVersion='Disregard'}
+        $sample=New-BcComparisonSession -A $stateA -B $stateB -ScanScope $scope
+        try{
+            $page=Get-BcPresentationPage $sample -ScanInvestigation Match
+            Assert-BcEarly ($page.total -eq $case.expected.Count) ('Version state count: '+$case.mode)
+            foreach($row in $page.rows){
+                Assert-BcEarly ($row.Path -cin $case.expected -and $row.Category -ceq $case.existence) ('Nominal existence preserved: '+$row.Path)
+                $detail=Get-BcPresentationDetail $sample $row.Id -OmitRawJson -LazySupplementary
+                $side=if($case.existence -ceq 'OnlyA'){'A'}else{'B'}
+                Assert-BcEarly ($detail.detail.package.scanVersion.('versionState'+$side) -ceq $case.state) ('Version evidence: '+$row.Path)
+            }
+        }finally{if($sample.store){$sample.store.Dispose()}}
+    }
+    $scope=@{FormatOperator='Only';FormatKeys=@('zip-definition');VersionMode='Specific';VersionText='10.13.1.2241';VersionSide='A';ExistenceMode='Both'}
+    $sample=New-BcComparisonSession -A $versionRootA -B $versionRootB -IsolationMode IsolatedZip -ScanScope $scope
+    try{
+        $page=Get-BcPresentationPage $sample -ScanInvestigation Match
+        Assert-BcEarly ($page.total -eq 2) 'V14 isolated producer preserves both nominal pairs.'
+        foreach($row in $page.rows){
+            $detail=Get-BcPresentationDetail $sample $row.Id -OmitRawJson -LazySupplementary
+            Assert-BcEarly ($detail.detail.package.scanVersion.versionA -ceq '10.13.1.2241' -and $detail.detail.package.scanVersion.versionB -ceq '10.13.1.2241') 'V14 isolated values preserved.'
+        }
+    }finally{if($sample.store){$sample.store.Dispose()}}
+    $scope.VersionText='11.0.1.0000';$scope.VersionSide='B';$scope.ExistenceMode='OnlyB'
+    $sample=New-BcComparisonSession -A $versionRootA -B $versionRootB -ScanScope $scope
+    try{
+        $page=Get-BcPresentationPage $sample -ScanInvestigation Match
+        Assert-BcEarly ($page.total -eq 1) 'V16 export source has one match.'
+        $stream=[IO.MemoryStream]::new()
+        try{
+            $built=Export-BcComparisonBundleToStream $sample $stream -Filter @{ScanInvestigation='Match'}
+            Assert-BcEarly ($built.status -ceq 'BuiltExperimental' -and (Test-BcComparisonBundleStream $stream $sample.id).records -eq 1) 'V16 bundle verification.'
+            $archive=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read,$true)
+            try{
+                $csv=@(Read-BcScopeBundleEntry $archive 'inventory.csv'|ConvertFrom-Csv)
+                $html=Read-BcScopeBundleEntry $archive ('pair-'+$page.rows[0].Id+'.html')
+                $json=Read-BcScopeBundleEntry $archive ('pair-'+$page.rows[0].Id+'.json')|ConvertFrom-Json
+                Assert-BcEarly ($csv.Count -eq 1 -and $csv[0].scanCorrespondence.Contains('11.0.1.0000') -and $html.Contains('class="filter-hit">11.0.1.0000</mark>') -and $json.exclusiveFile.packagePreview.scanVersion.versionB -ceq '11.0.1.0000') 'V16 CSV/HTML/JSON agree with exact search.'
+            }finally{$archive.Dispose()}
+        }finally{$stream.Dispose()}
+    }finally{if($sample.store){$sample.store.Dispose()}}
+    . (Join-Path $runtime 'directory-selection.ps1')
+    $preferences=Join-Path $root 'version-preferences.json'
+    Save-BcComparatorPreferences -Selection @{A=$versionRootA;B=$versionRootB;WorkspaceDirectory=$root;ScanScope=$scope} -Path $preferences
+    $reopened=Read-BcComparatorPreferences -Path $preferences
+    $restored=Resolve-BcScanScope $reopened.ScanScope
+    Assert-BcEarly ($reopened.A -ceq $versionRootA -and $reopened.B -ceq $versionRootB -and $reopened.WorkspaceDirectory -ceq $root -and $restored.VersionMode -ceq 'Specific' -and $restored.VersionText -ceq '11.0.1.0000' -and $restored.VersionSide -ceq 'B' -and $restored.ExistenceMode -ceq 'OnlyB') 'V17 saved version and existence filters restored.'
+    Write-Host 'V05/V10/V11/V12/V13/V14/V16/V17 integration fixtures passed.'
+
 }finally{
     if([IO.Directory]::Exists($root)){[IO.Directory]::Delete($root,$true)}
 }
