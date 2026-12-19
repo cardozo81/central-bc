@@ -621,8 +621,11 @@ try{
         }finally{if($sample.store){$sample.store.Dispose()}}
     }
     $scope=@{FormatOperator='Only';FormatKeys=@('zip-definition');VersionMode='Specific';VersionText='10.13.1.2241';VersionSide='A';ExistenceMode='Both'}
-    $sample=New-BcComparisonSession -A $versionRootA -B $versionRootB -IsolationMode IsolatedZip -ScanScope $scope
+    $isolationWorkspace=Join-Path $root 'version-isolation-workspace'
+    [void][IO.Directory]::CreateDirectory($isolationWorkspace)
+    $sample=New-BcComparisonSession -A $versionRootA -B $versionRootB -WorkspaceDirectory $isolationWorkspace -IsolationMode IsolatedZip -ScanScope $scope
     try{
+        Assert-BcEarly ($sample.status -ceq 'ObservedStable') ('V14 isolated session: '+$sample.status+' | '+$sample.diagnostic)
         $page=Get-BcPresentationPage $sample -ScanInvestigation Match
         Assert-BcEarly ($page.total -eq 2) 'V14 isolated producer preserves both nominal pairs.'
         foreach($row in $page.rows){
