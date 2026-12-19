@@ -363,3 +363,12 @@ Assert-BcScope ((@($rows[1].segmentsB|Where-Object filterHit).text -join '') -ce
 Assert-BcScope (@($rows[1].segmentsA|Where-Object filterHit).Count -eq 0) 'Unselected side is not highlighted.'
 Assert-BcScope (@($rows[2].segmentsB|Where-Object filterHit).Count -eq 0) 'Nested lookalike is not highlighted.'
 Assert-BcScope (@($rows[1].segmentsB|Where-Object {$_.filterHit -and $_.tone -ceq 'Add' -and $_.changed}).Count -eq 1) 'Highlight preserves diff tone.'
+
+# Page-independent structured evidence remains available without a textual diff.
+$highlightPackage.scanVersion.change='Changed'
+$highlightPackage.scanInvestigationDecision='Match'
+$matchView=@{detail=@{package=$highlightPackage}}
+$matchSession=@{initial=@{scanScope=@{effective=$highlightScope}}}
+$matches=@(Get-BcConfirmedMatchRows $matchView $matchSession)
+Assert-BcScope (@($matches|Where-Object {$_.side -ceq 'B' -and $_.versionMatch -and $_.versionChanged}).Count -eq 1) 'Structured version evidence preserves match and divergence without diff.'
+Assert-BcScope (@($matches|Where-Object {$_.side -ceq 'A' -and $_.versionMatch}).Count -eq 0) 'Structured evidence respects selected side.'

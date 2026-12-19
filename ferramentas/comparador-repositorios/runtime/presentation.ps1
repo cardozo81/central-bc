@@ -1108,7 +1108,7 @@ function Get-BcConfirmedMatchRows {
                 ($scope.VersionMode -ceq 'Unchanged' -and $versionState -ceq 'Present') -or
                 ($scope.VersionMode -ceq 'AttributeAbsent' -and $versionState -ceq 'AttributeAbsent') -or
                 ($scope.VersionMode -ceq 'Inconclusive' -and $versionState -cin @('Empty','Inconclusive')))
-            $label=switch -CaseSensitive ($versionState){'DefinitionAbsent'{'Lado inexistente'} 'AttributeAbsent'{'Atributo ausente'} 'Empty'{'Atributo vazio'} 'Inconclusive'{'Evidência inconclusiva'} default{[string]$version}}
+            $label=switch -CaseSensitive ($versionState){'DefinitionAbsent'{'Definition ausente'} 'AttributeAbsent'{'Atributo ausente'} 'Empty'{'Atributo vazio'} 'Inconclusive'{'Evidência inconclusiva'} default{[string]$version}}
             [pscustomobject]@{side=$side;path=$package.('definition'+$side).entry;record='Product';field=$(if($versionState -ceq 'Present'){'skyeEditorVersion'}else{'Estado da versão'});value=$label;highlight=($matched -or $changed);versionChanged=$changed;versionMatch=$matched}
         }
     }
