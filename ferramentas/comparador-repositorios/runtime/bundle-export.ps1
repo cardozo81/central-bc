@@ -193,9 +193,10 @@ function Export-BcComparisonBundleToStream {
                 $body=[Text.StringBuilder]::new()
                 [void]$body.Append('<nav><a href="list-'+$pageNumber+'.html">Lista</a> · <a href="pair-'+$id+'.json">Evidência JSON integral</a></nav><p>'+(ConvertTo-BcHtmlText (Get-BcFileConditionLabel $row.Category))+' · '+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $row.ContentKind))+'</p>')
                 [void]$body.Append('<table><tr><th></th><th>A</th><th>B</th></tr><tr><th>Bytes</th><td>'+(ConvertTo-BcHtmlText $sizeA)+'</td><td>'+(ConvertTo-BcHtmlText $sizeB)+'</td></tr><tr><th>SHA-256</th><td><code>'+(ConvertTo-BcHtmlText $hashA)+'</code></td><td><code>'+(ConvertTo-BcHtmlText $hashB)+'</code></td></tr></table>')
-                if($scopedExport -and $row.ScanInvestigation){
-                    [void]$body.Append('<h2>Investigação</h2><p>'+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $row.ScanInvestigation))+' · '+(ConvertTo-BcHtmlText $row.ScanCorrespondence)+'</p>')
-                    if($row.ScanInvestigation -ceq 'Match'){
+                if(($scopedExport -and $row.ScanInvestigation) -or $view.detail.package.scanVersion.change -ceq 'Changed'){
+                    $evidenceLabel=if($row.ScanInvestigation){Get-BcPresentationLabel $row.ScanInvestigation}else{'Divergência de versão confirmada'}
+                    [void]$body.Append('<h2>Investigação / evidência</h2><p>'+(ConvertTo-BcHtmlText $evidenceLabel)+' · '+(ConvertTo-BcHtmlText $row.ScanCorrespondence)+'</p>')
+                    if($row.ScanInvestigation -ceq 'Match' -or $view.detail.package.scanVersion.change -ceq 'Changed'){
                         $matches=@(Get-BcConfirmedMatchRows $view $Session -LimitPerSide 50)
                         if($matches.Count){
                             [void]$body.Append('<p>Campos confirmados: até 50 registros por lado; índices e conteúdo integral na evidência JSON. Realce literal no diff não comprova a combinação dos critérios.</p><table><thead><tr><th>Lado</th><th>Documento</th><th>Registro</th><th>Campo</th><th>Evidência</th></tr></thead><tbody>')

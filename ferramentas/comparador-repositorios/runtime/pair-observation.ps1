@@ -21,7 +21,11 @@ function Get-BcScanCorrespondenceSummary($Pair){
     }
     if($decision -ceq 'NoMatch'){return 'Sem correspondência confirmada'}
     if($decision -cne 'Match'){
-        if($package.scanVersion.change -ceq 'Changed'){return ('Versão A={0} · B={1}' -f $package.scanVersion.versionA,$package.scanVersion.versionB)}
+        if($package.scanVersion.change -ceq 'Changed'){
+            $summary='Versão A={0} · B={1}' -f $package.scanVersion.versionA,$package.scanVersion.versionB
+            if($summary.Length -gt 512){return $summary.Substring(0,511)+'…'}
+            return $summary
+        }
         return
     }
     $parts=[Collections.Generic.List[string]]::new()
@@ -122,7 +126,7 @@ function Get-BcEvidenceIndexRow {
     foreach($entry in $a){if($entry.Kind -ceq 'Directory'){$folder=$true;break}}
     if(-not $folder){foreach($entry in $b){if($entry.Kind -ceq 'Directory'){$folder=$true;break}}}
     $investigation=if($Pair.scanSelection -ceq 'Indeterminate'){'Indeterminate'}elseif($Pair.scanInvestigationDecision){$Pair.scanInvestigationDecision}else{$null}
-    [pscustomobject]@{scanInvestigation=$investigation;investigationIncomplete=$investigationIncomplete;scanCorrespondence=$(if($investigation){Get-BcScanCorrespondenceSummary $Pair});path=$path;alternatePath=$other;category=$category;contentKind=$contentKind;incomplete=[bool]$incomplete;sizeA=$sizeA;sizeB=$sizeB;hasDirectory=$folder;definitionReview=$(if($Pair.scanReview){$Pair.scanReview.priority}elseif($Pair.package.scanReview){$Pair.package.scanReview.priority}elseif($Pair.package.definitionReview){$Pair.package.definitionReview.priority}else{$Pair.file.FileReview})}
+    [pscustomobject]@{scanInvestigation=$investigation;investigationIncomplete=$investigationIncomplete;scanCorrespondence=$(Get-BcScanCorrespondenceSummary $Pair);path=$path;alternatePath=$other;category=$category;contentKind=$contentKind;incomplete=[bool]$incomplete;sizeA=$sizeA;sizeB=$sizeB;hasDirectory=$folder;definitionReview=$(if($Pair.scanReview){$Pair.scanReview.priority}elseif($Pair.package.scanReview){$Pair.package.scanReview.priority}elseif($Pair.package.definitionReview){$Pair.package.definitionReview.priority}else{$Pair.file.FileReview})}
 }
 # Internal only: prepare one JSON payload in its producing runspace. The
 # coordinator receives a compact envelope, never retains both object graph

@@ -536,6 +536,20 @@ try{
         $timer.Stop()
         try{
             Assert-BcEarly ($sample.status -ceq 'ObservedStable') ('Benchmark fixture stable: mode={0}; status={1}; diagnostic={2}; final={3}; incomplete={4}' -f $mode,$sample.status,$sample.diagnostic,$sample.final.status,(ConvertTo-Json -InputObject $sample.incompleteDiagnostics -Depth 8 -Compress))
+            if($mode -ceq 'Full'){
+                $defaultPage=Get-BcPresentationPage $sample -Query 'version.zip'
+                Assert-BcEarly ($defaultPage.total -eq 1 -and $defaultPage.rows[0].ReviewPriority -ceq 'ReviewHigh' -and $defaultPage.rows[0].ScanCorrespondence.Contains('1.2.0')) 'Default scan preserves confirmed version review and index evidence.'
+                $defaultBundle=[IO.MemoryStream]::new()
+                try{
+                    $built=Export-BcComparisonBundleToStream $sample $defaultBundle -Filter @{Query='version.zip'}
+                    Assert-BcEarly ($built.status -ceq 'BuiltExperimental' -and (Test-BcComparisonBundleStream $defaultBundle $sample.id).records -eq 1) 'Default version evidence export verified.'
+                    $archive=[IO.Compression.ZipArchive]::new($defaultBundle,[IO.Compression.ZipArchiveMode]::Read,$true)
+                    try{
+                        $html=Read-BcScopeBundleEntry $archive ('pair-'+$defaultPage.rows[0].Id+'.html')
+                        Assert-BcEarly ($html.Contains('skyeEditorVersion') -and $html.Contains('class="filter-hit">1.2.0</mark>')) 'Default offline detail highlights confirmed root version without requiring a filter.'
+                    }finally{$archive.Dispose()}
+                }finally{$defaultBundle.Dispose()}
+            }
             $measure+= [pscustomobject]@{mode=$mode;elapsedMs=$timer.ElapsedMilliseconds;observed=$sample.observedCount;sourceBytes=$sample.final.timings.observedSourceBytes;revalidatedFiles=$sample.final.revalidatedFiles;logicalEvidenceBytes=$sample.logicalPayloadBytes;memorySamples=$sample.final.timings.serializationMemorySamples}
         }finally{if($sample.store){$sample.store.Dispose()}}
     }
