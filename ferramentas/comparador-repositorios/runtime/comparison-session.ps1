@@ -118,7 +118,7 @@ function New-BcComparisonSession {
                     if($state.initial.scanScope.coverage -ceq 'SelectedInvestigation'){
                         $decision=if($index.scanInvestigation){[string]$index.scanInvestigation}elseif($index.incomplete -and $index.contentKind -ceq 'Zip'){'Indeterminate'}else{'NotApplicable'}
                         $store.SetLastScanInvestigation($state.count+1,$decision,[string]$index.scanCorrespondence,[bool]$index.investigationIncomplete)
-                    }elseif($index.scanCorrespondence){
+                    }elseif(-not [string]::IsNullOrEmpty([string]$index.scanCorrespondence)){
                         $store.SetLastVersionCorrespondence($state.count+1,[string]$index.scanCorrespondence)
                     }
                     $state.storeAppendMs+=$clock.Elapsed.TotalMilliseconds-$mark
