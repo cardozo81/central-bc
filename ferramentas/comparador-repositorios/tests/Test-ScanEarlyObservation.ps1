@@ -556,6 +556,40 @@ try{
     Assert-BcEarly ($measure[1].sourceBytes -lt $measure[0].sourceBytes -and $measure[1].revalidatedFiles -lt $measure[0].revalidatedFiles -and $measure[1].observed -lt $measure[0].observed) 'Restricted scan reduces observed source work.'
     Write-Host ('BC_SCAN_SCOPE_BENCHMARK '+(ConvertTo-Json -InputObject $measure -Depth 8 -Compress))
 
+    # Reproduce nominal pairing with synthetic ZIPs.
+    $versionRootA=Join-Path $root 'version-search-a';$versionRootB=Join-Path $root 'version-search-b'
+    [void][IO.Directory]::CreateDirectory($versionRootA);[void][IO.Directory]::CreateDirectory($versionRootB)
+    $oldXml='<Product name="Synthetic" modelType="api" skyeEditorVersion="10.13.1.2241"><Attributes/><Item>same</Item></Product>'
+    $newXml=$oldXml.Replace('10.13.1.2241','11.0.1.0000')
+    foreach($name in @('ProductOne.zip','ProductTwo.zip')){
+        foreach($dir in @($versionRootA,$versionRootB)){
+            New-BcScopeZip (Join-Path $dir $name) ([ordered]@{'Definition_Synthetic.xml'=$oldXml;'Editor/History.log'=$positive})
+        }
+    }
+    New-BcScopeZip (Join-Path $versionRootB 'ProductTwo - Copy.zip') ([ordered]@{'Definition_Synthetic.xml'=$newXml;'Editor/History.log'=$positive})
+    foreach($workers in @(1,2)){
+        foreach($case in @(
+            @{mode='Specific';side='Any';exists='All';expected=1},
+            @{mode='Specific';side='B';exists='OnlyB';expected=1},
+            @{mode='Specific';side='A';exists='All';expected=0},
+            @{mode='Changed';side='Any';exists='All';expected=0},
+            @{mode='Unchanged';side='Any';exists='All';expected=2}
+        )){
+            $scope=@{FormatOperator='Only';FormatKeys=@('zip-definition');VersionMode=$case.mode;VersionSide=$case.side;VersionText='11.0.1.0000';ExistenceMode=$case.exists}
+            $sample=New-BcComparisonSession -A $versionRootA -B $versionRootB -MaxWorkers $workers -ScanScope $scope
+            try{
+                $page=Get-BcPresentationPage $sample -ScanInvestigation Match
+                Assert-BcEarly ($page.total -eq $case.expected) ('Version investigation: '+$case.mode+'/'+$case.side+'/'+$case.exists+' workers='+$workers)
+                if($case.mode -ceq 'Specific' -and $case.expected -eq 1){
+                    Assert-BcEarly ($page.rows[0].Path -ceq 'ProductTwo - Copy.zip') 'Nominal pairing unchanged.'
+                    $detail=Get-BcPresentationDetail $sample $page.rows[0].Id -OmitRawJson -LazySupplementary
+                    $matches=@(Get-BcConfirmedMatchRows $detail $sample)
+                    Assert-BcEarly (@($matches|Where-Object {$_.side -ceq 'B' -and $_.value -ceq '11.0.1.0000' -and $_.versionMatch}).Count -eq 1) 'Version match without paired diff is displayed.'
+                }
+            }finally{if($sample.store){$sample.store.Dispose()}}
+        }
+    }
+
 }finally{
     if([IO.Directory]::Exists($root)){[IO.Directory]::Delete($root,$true)}
 }

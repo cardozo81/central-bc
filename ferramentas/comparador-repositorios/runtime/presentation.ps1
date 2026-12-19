@@ -1025,7 +1025,7 @@ function Get-BcFolderPresentationPage {
 function Get-BcConfirmedMatchRows {
     param($View,$Session,[ValidateRange(1,100)][int]$LimitPerSide=50,[ValidateRange(0,2147483647)][int]$SkipPerSide=0)
     $package=$View.detail.package
-    if($package.scanInvestigationDecision -cne 'Match' -and $package.scanVersion.change -cne 'Changed'){return}
+    if($package.scanInvestigationDecision -cne 'Match' -and -not $package.scanVersion){return}
     $scope=$Session.initial.scanScope.effective
     if($package.scanInvestigationDecision -ceq 'Match' -and $package.scanComment.decision -ceq 'Match'){
         foreach($member in $package.scanComment.members){
@@ -1041,10 +1041,19 @@ function Get-BcConfirmedMatchRows {
             }
         }
     }
-    if($SkipPerSide -eq 0 -and $package.scanVersion.decision -ceq 'Match'){
+    if($SkipPerSide -eq 0 -and $package.scanVersion){
         foreach($side in @('A','B')){
-            if(-not $package.scanVersion.('version'+$side)){continue}
-            [pscustomobject]@{side=$side;path=$package.('definition'+$side).entry;record='Product';field='skyeEditorVersion';value=[string]$package.scanVersion.('version'+$side);highlight=($package.scanVersion.change -ceq 'Changed' -or $scope.VersionMode -ceq 'NoCounterpart')}
+            $version=$package.scanVersion.('version'+$side)
+            $versionState=$package.scanVersion.('versionState'+$side)
+            $changed=$package.scanVersion.change -ceq 'Changed'
+            $matched=$package.scanVersion.decision -ceq 'Match' -and (
+                ($scope.VersionMode -ceq 'Specific' -and $scope.VersionSide -cin @('Any',$side) -and $versionState -ceq 'Present' -and [string]::Equals([string]$version,[string]$scope.VersionText,[StringComparison]::Ordinal)) -or
+                ($scope.VersionMode -ceq 'NoCounterpart' -and $versionState -ceq 'Present') -or
+                ($scope.VersionMode -ceq 'Unchanged' -and $versionState -ceq 'Present') -or
+                ($scope.VersionMode -ceq 'AttributeAbsent' -and $versionState -ceq 'AttributeAbsent') -or
+                ($scope.VersionMode -ceq 'Inconclusive' -and $versionState -cin @('Empty','Inconclusive')))
+            $label=switch -CaseSensitive ($versionState){'DefinitionAbsent'{'Lado inexistente'} 'AttributeAbsent'{'Atributo ausente'} 'Empty'{'Atributo vazio'} 'Inconclusive'{'Evidência inconclusiva'} default{[string]$version}}
+            [pscustomobject]@{side=$side;path=$package.('definition'+$side).entry;record='Product';field=$(if($versionState -ceq 'Present'){'skyeEditorVersion'}else{'Estado da versão'});value=$label;highlight=($matched -or $changed);versionChanged=$changed;versionMatch=$matched}
         }
     }
     if($package.scanInvestigationDecision -cne 'Match' -or $package.scanHistory.decision -cne 'Match'){return}
@@ -1145,7 +1154,7 @@ function Get-BcEvidenceOverview {
             $lines.Add('Histórico: '+$package.scanHistory.decision+' | '+$package.scanHistory.recordsMode+' | '+$package.scanHistory.comparisonBasis)
             foreach($side in $package.scanHistory.sides){$lines.Add('  '+$side.side+' | '+$side.state+' | Registros avaliados: '+$side.considered+' | Correspondências: '+@($side.matchedIndexes).Count+' | Indeterminados: '+$side.indeterminateRecords+$(if($package.scanHistory.periodOperator -ne 'All'){' | Datas não reconhecidas: '+[int]$side.periodUnrecognizedRecords}else{''}))}
         }
-        if($package.scanVersion){$lines.Add('Investigação de versão: A='+$package.scanVersion.versionA+' | B='+$package.scanVersion.versionB+' | '+$package.scanVersion.change+' | Exclusividade: '+$package.scanVersion.exclusive+' | Critério: '+$package.scanVersion.decision+' | '+$package.scanVersion.reason)}
+        if($package.scanVersion){$lines.Add('Investigação de versão: A='+$package.scanVersion.versionA+' ('+$package.scanVersion.versionStateA+') | B='+$package.scanVersion.versionB+' ('+$package.scanVersion.versionStateB+')'+' | '+$package.scanVersion.change+' | Exclusividade: '+$package.scanVersion.exclusive+' | Critério: '+$package.scanVersion.decision+' | '+$package.scanVersion.reason)}
         if($package.scanReview){
             $lines.Add('Relevância configurada: '+(Get-BcPresentationLabel $package.scanReview.priority)+' | Evidência física preservada.')
             foreach($member in $package.scanReview.cosmeticMembers){$lines.Add('  Cosmético comprovado: '+$member.path+' | Versão: '+$member.version+' | EOL: '+$member.eol)}

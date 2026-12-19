@@ -21,8 +21,8 @@ function Get-BcScanCorrespondenceSummary($Pair){
     }
     if($decision -ceq 'NoMatch'){return 'Sem correspondência confirmada'}
     if($decision -cne 'Match'){
-        if($package.scanVersion.change -ceq 'Changed'){
-            $summary='Versão A={0} · B={1}' -f $package.scanVersion.versionA,$package.scanVersion.versionB
+        if($package.scanVersion){
+            $summary='Versão A={0} ({1}) · B={2} ({3})' -f $package.scanVersion.versionA,$package.scanVersion.versionStateA,$package.scanVersion.versionB,$package.scanVersion.versionStateB
             if($summary.Length -gt 512){return $summary.Substring(0,511)+'…'}
             return $summary
         }
@@ -58,7 +58,7 @@ function Get-BcScanCorrespondenceSummary($Pair){
             if([string]::IsNullOrWhiteSpace($va)){$va='sem contraparte'}
             if([string]::IsNullOrWhiteSpace($vb)){$vb='sem contraparte'}
         }
-        $parts.Add(('Versão A={0} · B={1}' -f $va,$vb))
+        $parts.Add(('Versão A={0} ({1}) · B={2} ({3})' -f $va,$package.scanVersion.versionStateA,$vb,$package.scanVersion.versionStateB))
     }
     $summary=$parts -join ' | '
     if($summary.Length -gt 512){return $summary.Substring(0,511)+'…'}

@@ -329,3 +329,21 @@ $legacy=[pscustomobject]@{status='Recognized';entry='Definition_Synthetic.xml';d
 Set-BcScanRootVersionMetadata $legacy
 $legacyLiteral=Get-BcScanRootVersionLiteral $legacy $legacyMarkup ([Threading.CancellationToken]::None)
 Assert-BcScope ($legacyLiteral.value -ceq '11.0.1.0000') 'Legacy root attribute, not nested canonical lookalike.'
+
+# Exact version lookup is independent of physical existence and review policy.
+$lookup=Resolve-BcScanScope @{VersionMode='Specific';VersionText='11.0.1.0000';VersionSide='B';ExistenceMode='OnlyB';ReviewVersion='Disregard'}
+$evidence=[pscustomobject]@{change='NoCounterpart';exclusive='Disproven';versionStateA='DefinitionAbsent';versionStateB='Present';versionA=$null;versionB='11.0.1.0000'}
+Assert-BcScope ((Get-BcScanVersionInvestigationDecision $lookup $evidence) -ceq 'Match') 'Exact version on B without counterpart.'
+$lookup.VersionSide='A'
+Assert-BcScope ((Get-BcScanVersionInvestigationDecision $lookup $evidence) -ceq 'NoMatch') 'Missing side cannot match a version.'
+$lookup.VersionSide='Any'
+Assert-BcScope ((Get-BcScanVersionInvestigationDecision $lookup $evidence) -ceq 'Match') 'Any existing side matches.'
+Assert-BcScope ((Get-BcScanVersionInvestigationDecision (Resolve-BcScanScope @{VersionMode='Changed'}) $evidence) -ceq 'NoMatch') 'Unilateral is not changed.'
+$evidence.versionStateB='AttributeAbsent';$evidence.change='Indeterminate';$evidence.versionB=$null
+Assert-BcScope ((Get-BcScanVersionInvestigationDecision (Resolve-BcScanScope @{VersionMode='AttributeAbsent'}) $evidence) -ceq 'Match') 'Missing attribute is distinct from missing side.'
+$evidence.versionStateB='Inconclusive'
+Assert-BcScope ((Get-BcScanVersionInvestigationDecision (Resolve-BcScanScope @{VersionMode='Inconclusive'}) $evidence) -ceq 'Match') 'Explicit inconclusive evidence filter.'
+Assert-BcScopeThrows {Resolve-BcScanScope @{VersionMode='Specific'}} 'Specific version requires a value.'
+$shadow=[pscustomobject]@{status='Recognized';entry='Definition_Synthetic.xml';document=[xml]'<Product name="Synthetic" skyeEditorVersion="11.0.1.0000"><Attributes skyeEditorVersion="wrong"/></Product>';metadata=@{skyeEditorVersion=$null;metadata=@()}}
+Set-BcScanRootVersionMetadata $shadow
+Assert-BcScope ($shadow.metadata.skyeEditorVersion -ceq '11.0.1.0000') 'Read CLR root attributes even when XML contains an Attributes child.'

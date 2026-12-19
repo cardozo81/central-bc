@@ -93,9 +93,19 @@ function Set-BcScanRootVersionMetadata {
     param($Definition)
     if($Definition.status -cne 'Recognized' -or $null -eq $Definition.metadata){return}
     $metadata=$Definition.metadata
-    $candidates=@($metadata.metadata|Where-Object {
+    # Use CLR root attributes, never XML-adapter child properties.
+    $attributes=if($null -ne $Definition.document){
+        $root=$Definition.document.PSBase.DocumentElement
+        if($root.PSBase.LocalName -ceq 'Product'){
+            foreach($a in $root.PSBase.Attributes){[pscustomobject]@{name=$a.Name;namespaceUri=$a.NamespaceURI;value=$a.Value}}
+        }
+    }else{$metadata.metadata}
+    $candidates=@($attributes|Where-Object {
         $_.name -cin @('skyeEditorVersion','skyeEditorVerion') -and [string]::IsNullOrEmpty([string]$_.namespaceUri)
     })
+    $metadata['skyeEditorVersion']=$null
+    $metadata['skyeEditorVersionAttribute']=$null
+    $metadata['skyeEditorVersionAmbiguous']=$false
     if($candidates.Count -eq 1){
         $metadata['skyeEditorVersion']=[string]$candidates[0].value
         $metadata['skyeEditorVersionAttribute']=[string]$candidates[0].name
@@ -130,6 +140,7 @@ function Get-BcScanVersionFilterDecision {
           [ValidateSet('Proven','Disproven','Indeterminate')][string]$Exclusive='Indeterminate')
     if($Mode -eq 'All'){return 'Match'}
     if($Change -eq 'Indeterminate'){return 'Indeterminate'}
+    if($Mode -ceq 'Unchanged'){if($Change -ceq 'Unchanged'){'Match'}else{'NoMatch'};return}
     if($Mode -eq 'NoCounterpart'){if($Change -eq 'NoCounterpart'){'Match'}else{'NoMatch'};return}
     if($Change -eq 'NoCounterpart'){if($Mode -in @('ExceptChanged','ExceptOnlyVersion')){'Match'}else{'NoMatch'};return}
     switch($Mode){
@@ -144,6 +155,37 @@ function Get-BcScanVersionFilterDecision {
             elseif($Exclusive -eq 'Proven'){'NoMatch'}else{'Indeterminate'}
         }
         default{throw 'Critério de versão inválido.'}
+    }
+}
+
+# Independent investigation over captured states; no source reread.
+function Get-BcScanVersionInvestigationDecision {
+    param($Scope,$Evidence)
+    $mode=$Scope.VersionMode
+    $states=@($Evidence.versionStateA,$Evidence.versionStateB)
+    switch -CaseSensitive ($mode){
+        'Specific' {
+            $unknown=$false
+            foreach($side in @('A','B')){
+                if($Scope.VersionSide -cne 'Any' -and $Scope.VersionSide -cne $side){continue}
+                $state=$Evidence.('versionState'+$side)
+                if($state -ceq 'Present' -and [string]::Equals([string]$Evidence.('version'+$side),[string]$Scope.VersionText,[StringComparison]::Ordinal)){return 'Match'}
+                if($state -ceq 'Inconclusive'){$unknown=$true}
+            }
+            if($unknown){return 'Indeterminate'}
+            return 'NoMatch'
+        }
+        'AttributeAbsent' {
+            if('AttributeAbsent' -cin $states){return 'Match'}
+            if('Inconclusive' -cin $states){return 'Indeterminate'}
+            return 'NoMatch'
+        }
+        'Inconclusive' {
+            if('Inconclusive' -cin $states -or 'Empty' -cin $states){return 'Match'}
+            if($Evidence.change -ceq 'Indeterminate' -and $states[0] -ceq 'Present' -and $states[1] -ceq 'Present'){return 'Match'}
+            return 'NoMatch'
+        }
+        default {return (Get-BcScanVersionFilterDecision $mode $Evidence.change $Evidence.exclusive)}
     }
 }
 

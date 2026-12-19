@@ -51,7 +51,7 @@ function Show-BcScanScopeWindow {
       <ComboBox Name="ComponentOperator" HorizontalAlignment="Left" MinWidth="150" Margin="0,6,0,6" AutomationProperties.Name="Operador de componentes"/>
       <StackPanel Name="Components" Margin="0,0,0,12"/>
       <Expander Name="VersionSection" Header="Versão do editor" Margin="0,0,0,8">
-       <StackPanel Margin="12,8,0,4"><ComboBox Name="VersionMode" AutomationProperties.Name="Critério de versão do editor"/><TextBlock Text="A exclusividade exige evidência suficiente; o diff original não é modificado." TextWrapping="Wrap" Foreground="#57606a" Margin="0,6,0,0"/></StackPanel>
+       <StackPanel Name="VersionFields" Margin="12,8,0,4"><ComboBox Name="VersionMode" AutomationProperties.Name="Critério de versão do editor"/><TextBlock Text="A exclusividade exige evidência suficiente; o diff original não é modificado." TextWrapping="Wrap" Foreground="#57606a" Margin="0,6,0,0"/></StackPanel>
       </Expander>
       <Expander Name="CommentSection" Header="Comentários" Margin="0,0,0,8">
        <StackPanel Margin="12,8,0,4" Name="CommentFields"/>
@@ -85,12 +85,12 @@ function Show-BcScanScopeWindow {
     $window.MaxWidth=$workArea.Width
     $window.MaxHeight=$workArea.Height
     $controls=@{}
-    foreach($name in @('Tabs','FormatOperator','Search','Formats','ExtraExtensions','ExistenceMode','ReviewVersion','ReviewEol','Definitions','ComponentOperator','Components','VersionSection','VersionMode','CommentSection','CommentFields','HistorySection','HistoryFields','Summary','Validation','Reset','Apply','Cancel')){$controls[$name]=$window.FindName($name)}
+    foreach($name in @('Tabs','FormatOperator','Search','Formats','ExtraExtensions','ExistenceMode','ReviewVersion','ReviewEol','Definitions','ComponentOperator','Components','VersionSection','VersionFields','VersionMode','CommentSection','CommentFields','HistorySection','HistoryFields','Summary','Validation','Reset','Apply','Cancel')){$controls[$name]=$window.FindName($name)}
     [Windows.Controls.ToolTipService]::SetShowOnDisabled($controls.Definitions,$true)
     foreach($name in @('VersionSection','CommentSection','HistorySection')){[Windows.Controls.ToolTipService]::SetShowOnDisabled($controls[$name],$true)}
     $operators=[ordered]@{All='Tudo';Only='Apenas';Except='Exceto'}
     $sides=[ordered]@{Both='Ambos os lados';A='Lado A';B='Lado B'}
-    $versions=[ordered]@{All='Sem filtro de versão (inclui versões inconclusivas e arquivos exclusivos)';NoCounterpart='Sem contraparte e com versão disponível no lado existente';Changed='Versões diferentes confirmadas em A e B (com ou sem outras alterações)';OnlyVersion='Somente o valor da versão mudou; nenhuma outra alteração';ExceptChanged='Excluir pares com versão diferente confirmada';ExceptOnlyVersion='Excluir pares cuja única alteração seja o valor da versão'}
+    $versions=[ordered]@{All='Não restringir por versão';Unchanged='Somente versões iguais confirmadas em A e B';Specific='Pesquisar versão exata do editor no lado escolhido';AttributeAbsent='Somente atributo de versão ausente em um lado existente';Inconclusive='Somente evidência de versão inconclusiva';NoCounterpart='Sem contraparte e com versão disponível no lado existente';Changed='Versões diferentes confirmadas em A e B (com ou sem outras alterações)';OnlyVersion='Somente o valor da versão mudou; nenhuma outra alteração';ExceptChanged='Excluir pares com versão diferente confirmada';ExceptOnlyVersion='Excluir pares cuja única alteração seja o valor da versão'}
     $state=[pscustomobject]@{updating=$true;result=$null;effective=$null}
     $categoryNodes=@{};$categoryChecks=@{};$formatChecks=@{};$formatNodes=@{};$componentChecks=@{}
     $catalog=Get-BcScanFormatCatalog
@@ -132,6 +132,8 @@ function Show-BcScanScopeWindow {
     Add-BcScopeChoices $controls.FormatOperator $operators
     Add-BcScopeChoices $controls.ComponentOperator $operators
     Add-BcScopeChoices $controls.VersionMode $versions
+    Add-BcScopeText $controls.VersionFields 'VersionText' 'Versão exata (ex.: 11.0.1.0000)'
+    Add-BcScopeCombo $controls.VersionFields 'VersionSide' 'Pesquisar versão em' ([ordered]@{Any='Qualquer lado existente';A='Lado A';B='Lado B'})
     Add-BcScopeCriterion $controls.CommentFields 'CommentOperator' 'CommentText' 'Texto do comentário'
     Add-BcScopeCombo $controls.CommentFields 'CommentSide' 'Pesquisar comentários em' $sides
     Add-BcScopeCombo $controls.HistoryFields 'UserOperator' 'Usuário — operador' ([ordered]@{All='Tudo';Only='Igual a';Except='Diferente de'})
@@ -181,8 +183,8 @@ function Show-BcScanScopeWindow {
         $componentChecks[$key]=$check;[void]$controls.Components.Children.Add($check)
         $check.Add_Click({if(-not $state.updating){Update-BcScopeWindow}})
     }
-    $choiceFields=@('FormatOperator','ExistenceMode','ReviewVersion','ReviewEol','ComponentOperator','VersionMode','CommentOperator','CommentSide','UserOperator','AttributeOperator','HistoryTextOperator','PeriodOperator','HistorySide','HistoryRecords')
-    $textFields=@('ExtraExtensions','CommentText','UserText','AttributeText','HistoryText','DateFrom','DateTo')
+    $choiceFields=@('FormatOperator','ExistenceMode','ReviewVersion','ReviewEol','ComponentOperator','VersionMode','VersionSide','CommentOperator','CommentSide','UserOperator','AttributeOperator','HistoryTextOperator','PeriodOperator','HistorySide','HistoryRecords')
+    $textFields=@('ExtraExtensions','VersionText','CommentText','UserText','AttributeText','HistoryText','DateFrom','DateTo')
     function Get-BcScopeWindowDraft {
         $draft=New-BcScanScopeDraft
         foreach($key in $choiceFields){$draft[$key]=[string]$controls[$key].SelectedItem.Tag}
@@ -225,6 +227,8 @@ function Show-BcScanScopeWindow {
             $controls[$section[0]].IsEnabled=$applicable[$section[1]]
             $controls[$section[0]].ToolTip=if($applicable[$section[1]]){$null}else{'O componente necessário está fora do escopo.'}
         }
+        $controls.VersionText.IsEnabled=$applicable.Main -and $draft.VersionMode -ceq 'Specific'
+        $controls.VersionSide.IsEnabled=$controls.VersionText.IsEnabled
         $controls.CommentText.IsEnabled=$applicable.Comments -and $draft.CommentOperator -ne 'All'
         $controls.CommentSide.IsEnabled=$controls.CommentText.IsEnabled
         foreach($pair in @(@('UserOperator','UserText'),@('AttributeOperator','AttributeText'),@('HistoryTextOperator','HistoryText'))){$controls[$pair[1]].IsEnabled=$applicable.History -and $draft[$pair[0]] -ne 'All'}

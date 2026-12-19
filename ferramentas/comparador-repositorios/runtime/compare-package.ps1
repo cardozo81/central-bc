@@ -132,7 +132,7 @@ function Get-BcComparisonDefinition {
                 $root=$doc.DocumentElement
                 $metadata=[ordered]@{name=$null;modelType=$null;subModelType=$null;skyeEditorVersion=$null;lastChanged=$null;metadata=@()}
                 foreach($key in @('name','modelType','subModelType','skyeEditorVersion','lastChanged')){if($root.HasAttribute($key)){$metadata[$key]=$root.GetAttribute($key)}}
-                $metadata.metadata=@(foreach($attr in $root.Attributes){[pscustomobject]@{name=$attr.Name;namespaceUri=$attr.NamespaceURI;value=$attr.Value}})
+                $metadata.metadata=@(foreach($attr in $root.PSBase.Attributes){[pscustomobject]@{name=$attr.Name;namespaceUri=$attr.NamespaceURI;value=$attr.Value}})
                 $warnings=@('External DOCTYPE not resolved; original text retained; no DTD validation.')
                 foreach($key in @('name','modelType')){if([string]::IsNullOrWhiteSpace($metadata[$key])){$warnings+="Missing or empty Product/@$key"}}
                 return [pscustomobject]@{status='Recognized';metadata=$metadata;document=$doc;entry=$VerifiedMainPath;diagnostic=($warnings -join '; ');doctypeIgnored=$true}
@@ -643,11 +643,12 @@ function Compare-BcCapturedPackage {
             Set-BcScanRootVersionMetadata $db
             if($null -ne $ScanScope -and $ScanScope.VersionMode -ne 'All' -and $definitionCandidate){
                 $version=Get-BcScanVersionEvidence $da $db $result.entries $result.pathConflicts $mainBytesA $mainBytesB $MaxXmlBytes $CancellationToken
-                $version|Add-Member -NotePropertyName decision -NotePropertyValue (Get-BcScanVersionFilterDecision $ScanScope.VersionMode $version.change $version.exclusive)
+                $version|Add-Member -NotePropertyName decision -NotePropertyValue (Get-BcScanVersionInvestigationDecision $ScanScope $version)
                 $result['scanVersion']=$version
-            }elseif((Get-BcScanVersionChangeDecision $da $db) -ceq 'Changed'){
-                # Default review retains confirmed version evidence without a second decode.
-                $result['scanVersion']=[pscustomobject]@{change='Changed';exclusive='Indeterminate';versionA=$da.metadata.skyeEditorVersion;versionB=$db.metadata.skyeEditorVersion;versionStateA='Present';versionStateB='Present';decision='Match';reason='Divergência confirmada na raiz; sem filtro de versão.'}
+            }elseif($da.status -ceq 'Recognized' -or $db.status -ceq 'Recognized' -or $definitionCandidate){
+                # Preserve independent values and states even without a text diff.
+                $change=Get-BcScanVersionChangeDecision $da $db
+                $result['scanVersion']=[pscustomobject]@{change=$change;exclusive='Indeterminate';versionA=$da.metadata.skyeEditorVersion;versionB=$db.metadata.skyeEditorVersion;versionStateA=(Get-BcScanVersionState $da);versionStateB=(Get-BcScanVersionState $db);decision='Match';reason='Evidência estrutural da raiz; sem filtro de versão.'}
             }
             if($ScanScope.ReviewVersion -ceq 'Disregard' -and $definitionCandidate -and $mainDetailSelected){
                 $mainEntries=@($result.entries|Where-Object {$_.path -ceq $da.entry})

@@ -41,7 +41,7 @@ function Get-BcScanComponentCatalog {
 function New-BcScanScopeDraft {
     @{
         FormatOperator='All'; FormatKeys=@(); ExtraExtensions=@(); ExistenceMode='All'
-        ComponentOperator='All'; ComponentKeys=@(); VersionMode='All'
+        ComponentOperator='All'; ComponentKeys=@(); VersionMode='All'; VersionText=''; VersionSide='Any'
         ReviewVersion='Consider'; ReviewEol='Consider'
         CommentOperator='All'; CommentText=''; CommentSide='Both'
         UserOperator='All'; UserText=''; AttributeOperator='All'; AttributeText=''
@@ -135,7 +135,7 @@ function Resolve-BcScanScope {
         if($scope.ComponentOperator -eq 'Except' -and $scope.ComponentKeys.Count -eq $components.Count){throw 'A configuração exclui todos os componentes.'}
     }
     if(-not (Test-BcScanComponentApplicable $scope 'Main')){$scope.VersionMode='All';$scope.ReviewVersion='Consider'}
-    elseif($scope.VersionMode -notin @('All','Changed','OnlyVersion','ExceptChanged','ExceptOnlyVersion','NoCounterpart')){throw 'Critério de versão inválido.'}
+    elseif($scope.VersionMode -notin @('All','Changed','Unchanged','Specific','AttributeAbsent','Inconclusive','OnlyVersion','ExceptChanged','ExceptOnlyVersion','NoCounterpart')){throw 'Critério de versão inválido.'}
     if(-not (Test-BcScanComponentApplicable $scope 'Comments')){$scope.CommentOperator='All'}
     if(-not (Test-BcScanComponentApplicable $scope 'History')){
         foreach($key in @('UserOperator','AttributeOperator','HistoryTextOperator','PeriodOperator')){$scope[$key]='All'}
@@ -166,7 +166,13 @@ function Resolve-BcScanScope {
     foreach($key in @('ComponentOperator','CommentOperator','UserOperator','AttributeOperator','HistoryTextOperator','PeriodOperator')){
         $scope[$key]=@('All','Only','Except') -ieq $scope[$key] | Select-Object -First 1
     }
-    $scope.VersionMode=@('All','Changed','OnlyVersion','ExceptChanged','ExceptOnlyVersion','NoCounterpart') -ieq $scope.VersionMode | Select-Object -First 1
+    $scope.VersionMode=@('All','Changed','Unchanged','Specific','AttributeAbsent','Inconclusive','OnlyVersion','ExceptChanged','ExceptOnlyVersion','NoCounterpart') -ieq $scope.VersionMode | Select-Object -First 1
+    if($scope.VersionMode -ceq 'Specific'){
+        $scope.VersionText=([string]$scope.VersionText).Trim()
+        if(-not $scope.VersionText){throw 'Informe a versão exata do editor.'}
+        if($scope.VersionSide -notin @('Any','A','B')){throw 'Lado da pesquisa de versão inválido.'}
+        $scope.VersionSide=@('Any','A','B') -ieq $scope.VersionSide | Select-Object -First 1
+    }else{$scope.VersionText='';$scope.VersionSide='Any'}
     foreach($key in @('CommentSide','HistorySide')){$scope[$key]=@('A','B','Both') -ieq $scope[$key] | Select-Object -First 1}
     $scope.HistoryRecords=@('All','Different') -ieq $scope.HistoryRecords | Select-Object -First 1
     return $scope
@@ -237,7 +243,7 @@ function Get-BcScanScopeSummary($Scope) {
     }
     if($Scope.ExistenceMode -ne 'All'){$parts.Add('Existência: '+@{Both='A e B';OnlyA='Somente A';OnlyB='Somente B';Exclusive='Somente um lado'}[$Scope.ExistenceMode])}
     if($Scope.VersionMode -ne 'All'){
-        $versionLabels=@{NoCounterpart='Definitions sem contraparte (versão disponível)';Changed='Apenas alteração da versão';OnlyVersion='Apenas alteração exclusiva da versão';ExceptChanged='Exceto alteração da versão';ExceptOnlyVersion='Exceto alteração exclusiva da versão'}
+        $versionLabels=@{NoCounterpart='Definitions sem contraparte (versão disponível)';Changed='Apenas alteração da versão';Unchanged='Versões iguais';Specific=('Versão exata: '+$Scope.VersionText+' ('+$Scope.VersionSide+')');AttributeAbsent='Atributo de versão ausente';Inconclusive='Evidência de versão inconclusiva';OnlyVersion='Apenas alteração exclusiva da versão';ExceptChanged='Exceto alteração da versão';ExceptOnlyVersion='Exceto alteração exclusiva da versão'}
         $parts.Add($versionLabels[$Scope.VersionMode])
     }
     foreach($criterion in @(@('CommentOperator','CommentText','Comentários'),@('UserOperator','UserText','Usuário'),@('AttributeOperator','AttributeText','Atributo'),@('HistoryTextOperator','HistoryText','Texto do histórico'))){
