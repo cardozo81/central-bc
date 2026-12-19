@@ -9,10 +9,16 @@ function Get-BcPresentationLabel {
         'EolOnly' {'Somente EOL'}
         'Different' {'Diferente'}
         'PackagingOnly' {'Somente empacotamento'}
+        'IdenticalBytes' {'ZIP com bytes idênticos'}
         'InternalContentDifferent' {'Conteúdo interno diferente'}
         'NotEstablished' {'Não estabelecido'}
         'GenericZip' {'ZIP genérico (sem Definition reconhecida)'}
         'DefinitionZip' {'ZIP de Definition'}
+        'ReviewRelevant' {'Ocultar divergências desconsideradas'}
+        'ReviewDisregarded' {'Divergências desconsideradas'}
+        'ReviewRecommendedVersion' {'Revisão recomendada — versão do editor'}
+        'ReviewRecommendedEol' {'Revisão recomendada — EOL'}
+        'ReviewRecommendedVersionEol' {'Revisão recomendada — versão do editor e EOL'}
         'ReviewHigh' {'Revisão altamente necessária'}
         'ReviewIdeal' {'Revisão ideal'}
         'ReviewPoint' {'Revisão pontual'}
@@ -24,6 +30,11 @@ function Get-BcPresentationLabel {
         'TextOrStructured' {'Diff textual/estrutural disponível'}
         'MixedCoverage' {'Diff disponível e membros apenas binários/exclusivos'}
         'NoContentDifference' {'Sem diferença interna comprovada'}
+        'SelectedComponents' {'Detalhamento limitado aos componentes selecionados'}
+        'NotRequested' {'Fora do detalhamento solicitado'}
+        'Match' {'Correspondência comprovada'}
+        'NoMatch' {'Sem correspondência'}
+        'Indeterminate' {'Indeterminado'}
         'OnlyA' {'Somente A'}
         'OnlyB' {'Somente B'}
         'Directory' {'Diretório'}
@@ -98,12 +109,30 @@ function Get-BcPresentationPage {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Session,[string]$Category,[string]$ContentKind,[string]$Query,
           [ValidateRange(0,1000000)][int]$Offset=0,[ValidateRange(1,500)][int]$Limit=100,[switch]$IncompleteOnly,
-          [string]$PackageCondition,[string]$ReviewPriority,[switch]$FolderOnly,[string]$Directory='',[switch]$NameOnly,
+          [string]$PackageCondition,[string]$ReviewPriority,[ValidateSet('','Match','NoMatch','Indeterminate','NotApplicable')][string]$ScanInvestigation,[switch]$FolderOnly,[string]$Directory='',[switch]$NameOnly,
           [ValidateSet('Contains','Exact','Starts','Ends')][string]$SearchMode='Contains',[switch]$CaseSensitive)
     Assert-BcReadablePresentationSession $Session
-    $total=$Session.store.QueryCount($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$ReviewPriority)
+    $total=$Session.store.QueryCount($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$ReviewPriority,$ScanInvestigation)
     [pscustomobject]@{sessionId=$Session.id;total=$total;offset=$Offset;limit=$Limit;
-        rows=@($Session.store.QueryPage($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$Offset,$Limit,$ReviewPriority))}
+        rows=@($Session.store.QueryPage($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$Offset,$Limit,$ReviewPriority,$ScanInvestigation))}
+}
+# Shared coverage label; never imply that complete scope means a successful full analysis.
+function Get-BcExecutedScanCoverageText($Session){
+    $scope=$Session.initial.scanScope
+    if(!$scope){return}
+    $parts=[Collections.Generic.List[string]]::new()
+    if($scope.coverage -ceq 'FullWithReviewPolicy'){
+        $parts.Add($(if($Session.status -ceq 'ObservedStable'){'Cobertura integral; política de relevância configurada'}else{'Escopo integral solicitado; análise incompleta'}))
+    }else{$parts.Add('Cobertura limitada; para ampliar, execute nova varredura')}
+    $parts.Add('Registros retidos: '+$scope.selectedPairCount+'/'+$scope.originalPairCount)
+    $parts.Add('Fora do resultado: '+$scope.excludedPairs)
+    if($null -ne $scope.earlyExcludedPairs){
+        $parts.Add('Exclusões por formato: '+$scope.earlyExcludedPairs+'; por estrutura ZIP: '+$scope.structurallyExcludedPairs+'; por investigação: '+$scope.investigationExcludedPairs)
+    }
+    if($scope.coverage -ceq 'SelectedInvestigation'){
+        $parts.Add('Correspondências: '+$scope.investigationMatchedPairs+'; indeterminados: '+$scope.investigationIndeterminatePairs+'; sem correspondência retidos: '+$scope.investigationNoMatchRetainedPairs)
+    }
+    $parts -join ' | '
 }
 function Get-BcExportFilterSummary([hashtable]$Filter,[int]$Total){
     if($null -eq $Filter){return "Sessão completa: $Total registros."}
@@ -113,7 +142,8 @@ function Get-BcExportFilterSummary([hashtable]$Filter,[int]$Total){
     $review=if($Filter.ReviewPriority){Get-BcPresentationLabel $Filter.ReviewPriority}else{'Todos'}
     $folder=if($Filter.FolderOnly){if($Filter.Directory){$Filter.Directory}else{'Raiz'}}else{'Pesquisa global'}
     $search=if($Filter.Query){$mode=switch($Filter.SearchMode){'Exact'{'Exatamente'} 'Starts'{'Começa com'} 'Ends'{'Termina com'} default{'Contém'}}; $field=if($Filter.NameOnly){'Nome'}else{'Caminho'}; $field+' '+$mode+' "'+$Filter.Query+'"'+$(if($Filter.CaseSensitive){' (distingue caixa)'})}else{'Sem pesquisa'}
-    return ("Filtro aplicado: $Total registros (todas as páginas). Condição: $category; tipo: $kind; ZIP: $zip; prioridade de revisão: $review; local: $folder; $search; somente incompletos: "+$(if($Filter.IncompleteOnly){'Sim'}else{'Não'})+'.')
+    $investigation=if($Filter.ScanInvestigation){'; investigação: '+(Get-BcPresentationLabel $Filter.ScanInvestigation)}else{''}
+    return ("Filtro aplicado: $Total registros (todas as páginas). Condição: $category; tipo: $kind; ZIP: $zip; prioridade de revisão: $review; local: $folder; $search; somente incompletos: "+$(if($Filter.IncompleteOnly){'Sim'}else{'Não'})+$investigation+'.')
 }
 function Get-BcDisplaySegments {
     param([AllowEmptyString()][string]$Original,[int]$BodyLength,[object[]]$Spans,[string]$Kind)
@@ -135,6 +165,279 @@ function Get-BcDisplaySegments {
     }
     if($position -lt $BodyLength){
         [pscustomobject]@{text=$Original.Substring($position,$BodyLength-$position);changed=$false;tone='Equal'}
+    }
+}
+# Split visual segments only, preserving the exact original text and diff tone.
+# A positive comment criterion authorizes literal matches in this member/side.
+function Get-BcFilterHighlightSegments {
+    param([AllowEmptyCollection()][object[]]$Segments,[string]$Query)
+    if(-not $Query -or -not $Segments.Count){return $Segments}
+    $body=($Segments|ForEach-Object {[string]$_.text}) -join ''
+    $ranges=[Collections.Generic.List[object]]::new();$offset=0
+    while($offset -lt $body.Length -and $ranges.Count -lt 256){
+        $hit=$body.IndexOf($Query,$offset,[StringComparison]::OrdinalIgnoreCase)
+        if($hit -lt 0){break}
+        $ranges.Add(@{start=$hit;end=$hit+$Query.Length});$offset=$hit+$Query.Length
+    }
+    Set-BcFilterHighlightRanges $Segments $ranges
+}
+# Shared projection for literal queries and validated Timestamp attribute spans.
+function Set-BcFilterHighlightRanges {
+    param([AllowEmptyCollection()][object[]]$Segments,$Ranges)
+    if($Ranges.Count -eq 0){return $Segments}
+    $position=0;$rangeIndex=0
+    foreach($segment in $Segments){
+        $text=[string]$segment.text;$end=$position+$text.Length;$cursor=$position
+        while($cursor -lt $end){
+            while($rangeIndex -lt $ranges.Count -and $ranges[$rangeIndex].end -le $cursor){$rangeIndex++}
+            $range=if($rangeIndex -lt $ranges.Count){$ranges[$rangeIndex]}else{$null}
+            $matched=$null -ne $range -and $range.start -le $cursor
+            $next=if($null -eq $range){$end}elseif($matched){[Math]::Min($end,$range.end)}else{[Math]::Min($end,$range.start)}
+            [pscustomobject]@{text=$text.Substring($cursor-$position,$next-$cursor);tone=$segment.tone;changed=$segment.changed;filterHit=[bool]($matched -or $segment.filterHit)}
+            $cursor=$next
+        }
+        $position=$end
+    }
+}
+# Keep the selection, folding and rendering policies aligned; never inspect the
+# source file here. A positive literal is distinct from a confirmed record.
+function Get-BcVersionHighlightSides {
+    param($Section,$Package,$Scope)
+    if(-not $Section.memberPath -or $Scope.VersionMode -cne 'Specific' -or $Package.scanVersion.decision -cne 'Match'){return}
+    foreach($side in @('A','B')){
+        if($Scope.VersionSide -cin @('Any',$side) -and $Package.('definition'+$side).entry -ceq $Section.memberPath -and
+           $Package.scanVersion.('versionState'+$side) -ceq 'Present' -and
+           [string]::Equals([string]$Package.scanVersion.('version'+$side),[string]$Scope.VersionText,[StringComparison]::Ordinal)){ $side }
+    }
+}
+function Get-BcVersionHighlightRanges {
+    param([string]$Body,[string]$Version)
+    foreach($tag in [regex]::Matches($Body,'<(?:[\w.-]+:)?Product(?=\s|>)[^>]*>')){
+        foreach($hit in [regex]::Matches($tag.Value,'\s(?:skyeEditorVersion|skyeEditorVerion)\s*=\s*(["''])(?<value>.*?)\1')){
+            $value=$hit.Groups['value']
+            if($value.Value -ceq $Version){@{start=$tag.Index+$value.Index;end=$tag.Index+$value.Index+$value.Length}}
+        }
+    }
+}
+function Set-BcVersionHighlightRun {
+    param($Run,[string]$Body,[string]$Version)
+    $ranges=@(Get-BcVersionHighlightRanges $Body $Version)
+    foreach($item in $Run){
+        $local=@(foreach($range in $ranges){
+            $left=[Math]::Max($item.start,$range.start)
+            $right=[Math]::Min($item.start+$item.length,$range.end)
+            if($right -gt $left){@{start=$left-$item.start;end=$right-$item.start}}
+        })
+        if($local.Count){$row=$item.row;$name=$item.name;$row.$name=@(Set-BcFilterHighlightRanges $row.$name $local)}
+    }
+}
+function Set-BcVersionTextHighlights {
+    param($Page,$Section,$Package,$Scope,[bool]$Split)
+    foreach($side in @(Get-BcVersionHighlightSides $Section $Package $Scope)){
+        $name=if($Split){'segments'+$side}else{'segments'}
+        $lineName='line'+$side
+        $run=[Collections.Generic.List[object]]::new()
+        $body=[Text.StringBuilder]::new()
+        $previous=0
+        foreach($row in $Page.rows){
+            if(($side -ceq 'A' -and $row.kind -cin @('Add','LiteralB')) -or ($side -ceq 'B' -and $row.kind -cin @('Remove','LiteralA'))){continue}
+            $literal=($row.$name|ForEach-Object {[string]$_.text}) -join ''
+            $line=[int]$row.$lineName
+            if($run.Count -and ($line -le 0 -or $line -ne $previous+1 -or $body.Length+1+$literal.Length -gt 65536)){
+                Set-BcVersionHighlightRun $run ($body.ToString()) $Scope.VersionText
+                $run.Clear();[void]$body.Clear()
+            }
+            if(-not $row.$name){continue}
+            if($run.Count){[void]$body.Append([char]10)}
+            $run.Add(@{row=$row;name=$name;start=$body.Length;length=$literal.Length})
+            [void]$body.Append($literal);$previous=$line
+        }
+        Set-BcVersionHighlightRun $run ($body.ToString()) $Scope.VersionText
+    }
+}
+
+function Test-BcSectionHasPositiveInvestigation {
+    param($Section,$Package,$Scope)
+    if(-not $Section.memberPath -or $null -eq $Scope -or $Package.scanInvestigationDecision -cne 'Match'){return $false}
+    if(@(Get-BcVersionHighlightSides $Section $Package $Scope).Count){return $true}
+    if($Package.scanComment.decision -ceq 'Match' -and $Scope.CommentOperator -ceq 'Only'){
+        foreach($member in $Package.scanComment.members){
+            if($member.found -and $member.path -ceq $Section.memberPath){return $true}
+        }
+    }
+    if($Section.memberPath -ceq 'Editor/History.log' -and $Package.scanHistory.decision -ceq 'Match' -and
+       'Only' -cin @($Scope.UserOperator,$Scope.AttributeOperator,$Scope.HistoryTextOperator,$Scope.PeriodOperator)){
+        foreach($side in $Package.scanHistory.sides){if(@($side.matchedIndexes|Where-Object {$_ -gt 0}).Count){return $true}}
+    }
+    return $false
+}
+function Set-BcConfirmedCommentHighlights {
+    param($Page,$Section,$Package,$Scope,[bool]$Split)
+    if($Package.scanInvestigationDecision -cne 'Match' -or $Package.scanComment.decision -cne 'Match' -or $Scope.CommentOperator -cne 'Only' -or -not $Section.memberPath){return}
+    $sides=@($Package.scanComment.members|Where-Object {$_.found -and $_.path -ceq $Section.memberPath}|ForEach-Object {$_.side})
+    if(-not $sides.Count){return}
+    foreach($row in $Page.rows){
+        if($Split){
+            foreach($side in $sides){
+                $name='segments'+$side
+                if($row.$name){$row.$name=@(Get-BcFilterHighlightSegments $row.$name $Scope.CommentText)}
+            }
+        }elseif($row.segments -and (('A' -in $sides -and $row.kind -cnotin @('Add','LiteralB')) -or ('B' -in $sides -and $row.kind -cnotin @('Remove','LiteralA')))){
+            $row.segments=@(Get-BcFilterHighlightSegments $row.segments $Scope.CommentText)
+        }
+    }
+}
+# Return offsets in complete start tags only; the caller projects them onto
+# the original segments without modifying text, line endings or diff tones.
+function Get-BcHistoryStructuredHighlightRanges {
+    param([string]$Body,$Scope,$Bounds,[switch]$PeriodOnly)
+    if($body.IndexOf('<') -lt 0){return}
+    $ranges=[Collections.Generic.List[object]]::new()
+    # Consume quoted attributes as a unit, never interpreting their contents
+    # as a separate attribute.
+    $tagPattern='<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<(?<tag>[\w:.-]+)(?<attrs>(?:\s+[\w:.-]+\s*=\s*(?:"[^"<]*"|''[^''<]*''))*)\s*/?>'
+    $attrPattern='\s+(?<name>[\w:.-]+)\s*=\s*(?<q>["''])(?<value>[^<]*?)\k<q>'
+    $timeout=[TimeSpan]::FromMilliseconds(100)
+    try{
+        foreach($tag in [regex]::Matches($body,$tagPattern,[Text.RegularExpressions.RegexOptions]::Singleline,$timeout)){
+            $tagName=($tag.Groups['tag'].Value -split ':')[-1]
+            if($tagName -cnotin @('Entry','Parent')){continue}
+            $attrs=$tag.Groups['attrs']
+            foreach($attr in [regex]::Matches($attrs.Value,$attrPattern,[Text.RegularExpressions.RegexOptions]::None,$timeout)){
+                if($ranges.Count -ge 256){break}
+                $name=$attr.Groups['name'].Value
+                $isPeriod=$tagName -ceq 'Entry' -and $name -ceq 'Timestamp' -and $Scope.PeriodOperator -ceq 'Only'
+                $isUser=-not $PeriodOnly -and $tagName -ceq 'Entry' -and $name -ceq 'User' -and $Scope.UserOperator -ceq 'Only'
+                $isAttribute=-not $PeriodOnly -and $tagName -ceq 'Parent' -and $name -ceq 'Name' -and $Scope.AttributeOperator -ceq 'Only'
+                if(-not ($isPeriod -or $isUser -or $isAttribute)){continue}
+                $value=$attr.Groups['value'];$raw=$value.Value;$decoded=$raw
+                if($raw.Length -eq 0){continue}
+                if($raw.Contains('&') -or $raw.Contains([string][char]9) -or $raw.Contains([string][char]10) -or $raw.Contains([string][char]13)){
+                    # Fixed synthetic element: no source markup, DTD or
+                    # external resolution. Highlight the raw encoded span.
+                    if($raw.Length -gt 4096){continue}
+                    try{
+                        $doc=[Xml.XmlDocument]::new();$doc.XmlResolver=$null
+                        $quote=$attr.Groups['q'].Value
+                        $doc.LoadXml('<v a='+$quote+$raw+$quote+'/>')
+                        $decoded=$doc.DocumentElement.GetAttribute('a')
+                    }catch [System.Xml.XmlException]{continue}
+                }
+                $base=$attrs.Index+$value.Index
+                $hit=if($isPeriod){(Get-BcScanHistoryPeriodDecision $Scope $decoded $Bounds) -ceq 'Match'}
+                    elseif($isUser){[string]::Equals($decoded,$Scope.UserText,[StringComparison]::OrdinalIgnoreCase)}
+                    else{$decoded.IndexOf($Scope.AttributeText,[StringComparison]::OrdinalIgnoreCase) -ge 0}
+                if(-not $hit){continue}
+                if(-not $isAttribute -or $decoded -cne $raw){
+                    $ranges.Add(@{start=$base;end=$base+$raw.Length})
+                }elseif($Scope.AttributeText){
+                    $offset=0
+                    while($offset -lt $raw.Length -and $ranges.Count -lt 256){
+                        $pos=$raw.IndexOf($Scope.AttributeText,$offset,[StringComparison]::OrdinalIgnoreCase)
+                        if($pos -lt 0){break}
+                        $offset=$pos+$Scope.AttributeText.Length
+                        $ranges.Add(@{start=$base+$pos;end=$base+$offset})
+                    }
+                }
+            }
+            if($ranges.Count -ge 256){break}
+        }
+    }catch [System.Text.RegularExpressions.RegexMatchTimeoutException]{return}
+    foreach($range in $ranges){$range}
+}
+function Get-BcHistoryStructuredHighlightSegments {
+    param([AllowEmptyCollection()][object[]]$Segments,$Scope,$Bounds,[switch]$PeriodOnly)
+    if(-not $Segments.Count){return $Segments}
+    $body=($Segments|ForEach-Object {[string]$_.text}) -join ''
+    $ranges=@(Get-BcHistoryStructuredHighlightRanges $body $Scope $Bounds -PeriodOnly:$PeriodOnly)
+    Set-BcFilterHighlightRanges $Segments $ranges
+}
+# A visual page can contain alternating A/B rows and folded context. Group
+# only consecutive original line numbers from one confirmed side. Do not
+# join across omitted rows, page boundaries or a bounded projection window.
+function Set-BcHistoryStructuredHighlightRun {
+    param($Run,[string]$Body,$Scope,$Bounds)
+    if(-not $Run.Count){return}
+    $ranges=@(Get-BcHistoryStructuredHighlightRanges $Body $Scope $Bounds)
+    if(-not $ranges.Count){return}
+    $rangeIndex=0
+    foreach($item in $Run){
+        $start=$item.start;$end=$start+$item.length
+        while($rangeIndex -lt $ranges.Count -and $ranges[$rangeIndex].end -le $start){$rangeIndex++}
+        $local=@(for($i=$rangeIndex;$i -lt $ranges.Count -and $ranges[$i].start -lt $end;$i++){
+            $left=[Math]::Max($start,$ranges[$i].start)
+            $right=[Math]::Min($end,$ranges[$i].end)
+            if($right -gt $left){@{start=$left-$start;end=$right-$start}}
+        })
+        if($local.Count){
+            $row=$item.row;$name=$item.name
+            $row.$name=@(Set-BcFilterHighlightRanges $row.$name $local)
+        }
+    }
+}
+function Set-BcHistoryStructuredPageHighlights {
+    param($Page,$Scope,$Bounds,[string]$Side,[bool]$Split)
+    $name=if($Split){'segments'+$Side}else{'segments'}
+    $lineName='line'+$Side
+    $run=[Collections.Generic.List[object]]::new()
+    $body=[Text.StringBuilder]::new()
+    $previous=0
+    foreach($row in $Page.rows){
+        if(($Side -ceq 'A' -and $row.kind -cin @('Add','LiteralB')) -or
+           ($Side -ceq 'B' -and $row.kind -cin @('Remove','LiteralA'))){continue}
+        $line=[int]$row.$lineName
+        $segments=@($row.$name|Where-Object {$null -ne $_})
+        $literal=($segments|ForEach-Object {[string]$_.text}) -join ''
+        # Keep the original single-line behavior when coordinates are absent
+        # (legacy/synthetic rows), or the line exceeds the bounded window.
+        if($row.kind -ceq 'Context' -or $line -le 0 -or $literal.Length -gt 65536 -or
+           ($run.Count -and ($line -ne $previous+1 -or $body.Length+1+$literal.Length -gt 65536))){
+            Set-BcHistoryStructuredHighlightRun $run ($body.ToString()) $Scope $Bounds
+            $run.Clear();[void]$body.Clear();$previous=0
+        }
+        if($row.kind -ceq 'Context'){continue}
+        if($line -le 0 -or $literal.Length -gt 65536){
+            if($segments.Count){$row.$name=@(Get-BcHistoryStructuredHighlightSegments $segments $Scope $Bounds)}
+            continue
+        }
+        if($run.Count){[void]$body.Append([char]10)}
+        $run.Add(@{row=$row;name=$name;start=$body.Length;length=$literal.Length})
+        [void]$body.Append($literal);$previous=$line
+    }
+    Set-BcHistoryStructuredHighlightRun $run ($body.ToString()) $Scope $Bounds
+}
+function Get-BcHistoryPeriodHighlightSegments {
+    param([AllowEmptyCollection()][object[]]$Segments,$Scope,$Bounds)
+    if($Scope.PeriodOperator -cne 'Only'){return $Segments}
+    Get-BcHistoryStructuredHighlightSegments $Segments $Scope $Bounds -PeriodOnly
+}
+# Literal highlight on the history document, restricted to sides with confirmed
+# matching records. Other occurrences of the same literal are visual search hits,
+# not assertions that those records meet all structured criteria.
+function Set-BcHistoryTextHighlights {
+    param($Page,$Section,$Package,$Scope,[bool]$Split)
+    if($Section.memberPath -cne 'Editor/History.log' -or $Package.scanInvestigationDecision -cne 'Match' -or $Package.scanHistory.decision -cne 'Match'){return}
+    $queries=@(if($Scope.HistoryTextOperator -ceq 'Only' -and $Scope.HistoryText){[string]$Scope.HistoryText})
+    $periodActive=$Scope.PeriodOperator -ceq 'Only'
+    $structuredActive='Only' -cin @($Scope.UserOperator,$Scope.AttributeOperator,$Scope.PeriodOperator)
+    if(-not $queries.Count -and -not $structuredActive){return}
+    $periodBounds=if($periodActive){Get-BcScanHistoryPeriodBounds $Scope}else{$null}
+    $sides=@($Package.scanHistory.sides|Where-Object {@($_.matchedIndexes).Count -gt 0}|ForEach-Object {$_.side})
+    foreach($row in $Page.rows){
+        if($Split){
+            foreach($side in $sides){
+                $name='segments'+$side
+                if($row.$name){
+                    foreach($query in $queries){$row.$name=@(Get-BcFilterHighlightSegments $row.$name $query)}
+ 
+                }
+            }
+        }elseif($row.segments -and (('A' -in $sides -and $row.kind -cnotin @('Add','LiteralB')) -or ('B' -in $sides -and $row.kind -cnotin @('Remove','LiteralA')))){
+            foreach($query in $queries){$row.segments=@(Get-BcFilterHighlightSegments $row.segments $query)}
+        }
+    }
+    if($structuredActive){
+        foreach($side in $sides){Set-BcHistoryStructuredPageHighlights $Page $Scope $periodBounds $side $Split}
     }
 }
 function ConvertTo-BcDiffDisplayRow($Row,[int]$Index){
@@ -359,7 +662,7 @@ function Get-BcFilePathCopyOptions($Session,$Row){
         # materialize a dense record to copy its path; disable uncertain sides.
         $identity=$null
         if($Session.store.RecordLogicalBytes([int]$Row.Id) -le 4MB){
-            $identity=(ConvertFrom-Json -InputObject ($Session.store.Read([int]$Row.Id)) -ErrorAction Stop).identity
+            $identity=(ConvertFrom-BcPresentationJson ($Session.store.Read([int]$Row.Id))).identity
         }
         if($identity){
             $entriesA=@($identity.A|Where-Object {$_})
@@ -417,7 +720,7 @@ function Get-BcPresentationEvidenceSegment {
     if(-not $Session.store.HasSegment($Id,$Key)){return [pscustomobject]@{indexed=$false;key=$Key;value=$null}}
     $json=$Session.store.ReadSegment($Id,$Key,$CancellationToken)
     $CancellationToken.ThrowIfCancellationRequested()
-    $value=ConvertFrom-Json -InputObject $json -ErrorAction Stop
+    $value=ConvertFrom-BcPresentationJson $json
     [pscustomobject]@{indexed=$true;key=$Key;value=$value}
 }
 # Presentation-only annotations on omitted arrays. The canonical record and
@@ -457,12 +760,76 @@ function Get-BcEvidenceArrayCount($Owner,[string]$Name,[switch]$NonNull){
     if($NonNull){return @($Owner.$Name|Where-Object {$null -ne $_}).Count}
     return @($Owner.$Name).Count
 }
+# Older PowerShell Core uses Json.NET with automatic date conversion and
+# has no DateKind switch. Use the same bundled library with DateParseHandling
+# disabled; preserve PS object/array/null shapes. No added external dependency.
+# Read Json.NET tokens directly: dynamic JObject/JArray members are adapted
+# differently across PowerShell releases. A forward-only reader also avoids
+# materializing a second JSON object tree before constructing the PS objects.
+function Read-BcLiteralJsonValue {
+    param($Reader)
+    switch -CaseSensitive ([string]$Reader.TokenType){
+        'StartObject' {
+            $result=[pscustomobject]@{}
+            while($Reader.Read()){
+                if([string]$Reader.TokenType -ceq 'EndObject'){return ,$result}
+                if([string]$Reader.TokenType -cne 'PropertyName'){throw 'Expected JSON property.'}
+                $name=[string]$Reader.Value
+                if(!$Reader.Read()){throw 'Missing JSON property value.'}
+                $value=Read-BcLiteralJsonValue $Reader
+                $result.PSObject.Properties.Add([Management.Automation.PSNoteProperty]::new($name,$value))
+            }
+            throw 'Unterminated JSON object.'
+        }
+        'StartArray' {
+            $items=[Collections.Generic.List[object]]::new()
+            while($Reader.Read()){
+                if([string]$Reader.TokenType -ceq 'EndArray'){return ,($items.ToArray())}
+                $value=Read-BcLiteralJsonValue $Reader
+                $items.Add($value)
+            }
+            throw 'Unterminated JSON array.'
+        }
+        'Null' {return ,$null}
+        'String' {return ,$Reader.Value}
+        'Integer' {return ,$Reader.Value}
+        'Float' {return ,$Reader.Value}
+        'Boolean' {return ,$Reader.Value}
+        default {throw ('Unexpected JSON evidence token: '+$Reader.TokenType)}
+    }
+}
+function ConvertFrom-BcLegacyCoreLiteralJson {
+    param([Parameter(Mandatory)][string]$Json)
+    $inputReader=[IO.StringReader]::new($Json)
+    $reader=[Newtonsoft.Json.JsonTextReader]::new($inputReader)
+    try{
+        $reader.DateParseHandling=[Newtonsoft.Json.DateParseHandling]::None
+        $reader.MaxDepth=1024
+        if(!$reader.Read()){throw 'Empty JSON evidence.'}
+        $result=Read-BcLiteralJsonValue $reader
+        if($reader.Read()){throw 'Unexpected trailing JSON evidence.'}
+    }finally{$reader.Close();$inputReader.Dispose()}
+    # Mirror Core's normal top-level enumeration; internal callers requiring
+    # exact arrays already parse them inside the existing object envelope.
+    if($result -is [array]){foreach($item in $result){,$item}}else{,$result}
+}
+function ConvertFrom-BcPresentationJson {
+    param([Parameter(Mandatory)][string]$Json)
+    $argsJson=@{InputObject=$Json;ErrorAction='Stop'}
+    if((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')){
+        $argsJson.DateKind='String'
+    }elseif($PSVersionTable.PSEdition -ceq 'Core'){
+        ConvertFrom-BcLegacyCoreLiteralJson $Json
+        return
+    }
+    ConvertFrom-Json @argsJson
+}
 # Parse arrays in the same nested-object context as the canonical Pair.
 # Windows PowerShell 5.1 has different top-level array pipeline/wrapper
 # semantics; unwrapping after pipeline enumeration does not preserve shape.
 function ConvertFrom-BcEvidenceArrayJson {
     param([Parameter(Mandatory)][string]$Json,[int]$ExpectedCount)
-    $envelope=ConvertFrom-Json -InputObject ('{"items":'+$Json+'}') -ErrorAction Stop
+    $envelope=ConvertFrom-BcPresentationJson ('{"items":'+$Json+'}')
     if($envelope.items -isnot [array] -or $envelope.items.Length -ne $ExpectedCount){throw 'Indexed evidence array cardinality mismatch.'}
     return ,@($envelope.items)
 }
@@ -505,7 +872,7 @@ function Get-BcPresentationDetail {
     $json=if($LazySupplementary){$Session.store.ReadDetailProjection($Id,$true,$CancellationToken)}elseif($LazyMemberDiff){$Session.store.ReadMemberDiffProjection($Id,$CancellationToken)}else{$Session.store.Read($Id,$CancellationToken)}
     $readMs=$clock.Elapsed.TotalMilliseconds;$rawChars=$json.Length
     $CancellationToken.ThrowIfCancellationRequested()
-    $detail=ConvertFrom-Json -InputObject $json -ErrorAction Stop
+    $detail=ConvertFrom-BcPresentationJson $json
     $parseEnd=$clock.Elapsed.TotalMilliseconds
     if($LazySupplementary){Add-BcSupplementaryArrayIndex $Session $Id $detail}
     # WPF can release the raw string as soon as it has parsed the verified record.
@@ -535,6 +902,7 @@ function Get-BcPresentationDetail {
     $entryNumber=0
     foreach($entry in $entries){
         $entryNumber++
+        $sectionStart=$sections.Count
         if($entry.literalPreview){foreach($section in @(Get-BcLiteralPreviewSections $entry.literalPreview $entryNumber $entry.path)){$sections.Add($section)}}
         elseif($null -ne $entry.diff){
             $deferred=if($LazyMemberDiff -and $entry.evidenceSegmentKey){$Session.store.GetDiffSegment($Id,($entry.evidenceSegmentKey+'/diff/rows'))}else{$null}
@@ -547,6 +915,7 @@ function Get-BcPresentationDetail {
             $p=$entry.preview;$absent=if($p.side -ceq 'A'){'B'}else{'A'}
             $sections.Add([pscustomobject]@{id=$entryNumber;label=($entry.path+' — somente '+$p.side+'; '+$absent+' inexistente');status='Complete';inlineStatus='NotApplicable';rows=@([CentralBC.Comparator.ExactText]::ProjectExclusive([string]$p.text,[string]$p.side,[int]$p.maxLines))})
         }
+        for($j=$sectionStart;$j -lt $sections.Count;$j++){$sections[$j]|Add-Member -NotePropertyName memberPath -NotePropertyValue $entry.path}
     }
     $overview=Get-BcEvidenceOverview $detail -ProjectedEntries $entries
     $view=[pscustomobject]@{id=$Id;sessionId=$Session.id;detail=$detail;json=$json;diffSections=$sections.ToArray();overview=$overview;imageSections=@(Get-BcImagePreviewSections $detail $overview.entries);noTextDiffMessage=(Get-BcNoTextDiffMessage $detail)}
@@ -691,9 +1060,9 @@ function Get-BcNextDifference {
     param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows,
         [ValidateRange(-1,2000000)][int]$Index=-1,[switch]$Previous)
     if($Previous){
-        for($i=[Math]::Min($Index-1,$Rows.Count-1);$i -ge 0;$i--){if($Rows[$i].Kind -cne 'Equal'){return $i}}
+        for($i=[Math]::Min($Index-1,$Rows.Count-1);$i -ge 0;$i--){if($Rows[$i].Kind -cin @('Add','Remove')){return $i}}
     }else{
-        for($i=$Index+1;$i -lt $Rows.Count;$i++){if($Rows[$i].Kind -cne 'Equal'){return $i}}
+        for($i=$Index+1;$i -lt $Rows.Count;$i++){if($Rows[$i].Kind -cin @('Add','Remove')){return $i}}
     }
     return -1
 }
@@ -707,6 +1076,76 @@ function Get-BcFolderPresentationPage {
         total=$Session.store.DirectoryFolderCount($Directory);
         rows=@($Session.store.DirectoryFolderPage($Directory,$Offset,$Limit))}
 }
+# Selected-file evidence only; bounded reads of already authenticated history records.
+# No unverified literal search in arbitrary XML, and no highlighting of exclusions.
+function Get-BcConfirmedMatchRows {
+    param($View,$Session,[ValidateRange(1,100)][int]$LimitPerSide=50,[ValidateRange(0,2147483647)][int]$SkipPerSide=0)
+    $package=$View.detail.package
+    if($package.scanInvestigationDecision -cne 'Match' -and -not $package.scanVersion){return}
+    $scope=$Session.initial.scanScope.effective
+    if($package.scanInvestigationDecision -ceq 'Match' -and $package.scanComment.decision -ceq 'Match'){
+        foreach($member in $package.scanComment.members){
+            if($member.found -and $package.scanComment.operator -ceq 'Only'){
+                if($SkipPerSide -eq 0){
+                    $hits=@($member.occurrences|Where-Object {$null -ne $_})
+                    if(-not $hits.Count){$hits=@([pscustomobject]@{offset=$member.firstOffset;text=$member.matchedText})}
+                    foreach($hit in $hits){[pscustomobject]@{side=$member.side;path=$member.path;record='Offset '+$hit.offset;field='Comentário';value=$hit.text;highlight=$true}}
+                    if($member.occurrencesTruncated){[pscustomobject]@{side=$member.side;path=$member.path;record='—';field='Limite de apresentação';value='256 ocorrências indexadas; demais disponíveis no diff literal.';highlight=$false}}
+                }
+            }elseif($SkipPerSide -eq 0 -and $package.scanComment.operator -ceq 'Except'){
+                [pscustomobject]@{side=$member.side;path=$member.path;record='—';field='Exclusão de comentário';value=$member.state;highlight=$false}
+            }
+        }
+    }
+    if($SkipPerSide -eq 0 -and $package.scanVersion -and (($scope.VersionMode -and $scope.VersionMode -ne 'All') -or (-not $package.scanHistory -and -not $package.scanComment))){
+        foreach($side in @('A','B')){
+            $version=$package.scanVersion.('version'+$side)
+            $versionState=$package.scanVersion.('versionState'+$side)
+            $changed=$package.scanVersion.change -ceq 'Changed'
+            $matched=$package.scanVersion.decision -ceq 'Match' -and (
+                ($scope.VersionMode -ceq 'Specific' -and $scope.VersionSide -cin @('Any',$side) -and $versionState -ceq 'Present' -and [string]::Equals([string]$version,[string]$scope.VersionText,[StringComparison]::Ordinal)) -or
+                ($scope.VersionMode -ceq 'NoCounterpart' -and $versionState -ceq 'Present') -or
+                ($scope.VersionMode -ceq 'Unchanged' -and $versionState -ceq 'Present') -or
+                ($scope.VersionMode -ceq 'AttributeAbsent' -and $versionState -ceq 'AttributeAbsent') -or
+                ($scope.VersionMode -ceq 'Inconclusive' -and $versionState -cin @('Empty','Inconclusive')))
+            $label=switch -CaseSensitive ($versionState){'DefinitionAbsent'{'Definition ausente'} 'AttributeAbsent'{'Atributo ausente'} 'Empty'{'Atributo vazio'} 'Inconclusive'{'Evidência inconclusiva'} default{[string]$version}}
+            [pscustomobject]@{side=$side;path=$package.('definition'+$side).entry;record='Product';field=$(if($versionState -ceq 'Present'){'skyeEditorVersion'}else{'Estado da versão'});value=$label;highlight=($matched -or $changed);versionChanged=$changed;versionMatch=$matched}
+        }
+    }
+    if($package.scanInvestigationDecision -cne 'Match' -or $package.scanHistory.decision -cne 'Match'){return}
+    $entry=@($View.overview.entries|Where-Object {$_.path -ceq $package.scanHistory.path})|Select-Object -First 1
+    if($null -eq $entry){return}
+    foreach($side in $package.scanHistory.sides){
+        $history=$entry.('history'+$side.side);$chunk=-1;$items=@()
+        foreach($index in @($side.matchedIndexes|Select-Object -Skip $SkipPerSide -First $LimitPerSide)){
+            if($index -lt 1){continue}
+            $next=[int][Math]::Floor(($index-1)/256.0)
+            if($next -ne $chunk){$items=@(Get-BcEvidenceArrayItems $history 'records' $Session $View.id -Skip ($next*256) -Limit 256);$chunk=$next}
+            $record=$items[($index-1)%256]
+            if($null -eq $record -or $record.index -ne $index){continue}
+            foreach($criterion in @(@('UserOperator','user','Usuário'),@('AttributeOperator','parentName','Atributo (Parent/@Name)'),@('PeriodOperator','timestampLiteral','Timestamp original'))){
+                $operator=$scope.($criterion[0])
+                if($operator -eq 'All'){continue}
+                $value=[string]$record.($criterion[1])
+                [pscustomobject]@{side=$side.side;path=$entry.path;record='#'+$index;field=$criterion[2]+$(if($operator -eq 'Except'){' (exclusão)'}else{''});value=$(if($criterion[1] -ceq 'timestampLiteral'){$value}else{$value.Substring(0,[Math]::Min(512,$value.Length))});highlight=($operator -eq 'Only')}
+            }
+            if($scope.HistoryTextOperator -eq 'Only'){
+                foreach($hit in (Get-BcScanHistoryTextFields $record $scope.HistoryText)){
+                    $length=[Math]::Min($scope.HistoryText.Length,$hit.value.Length-$hit.offset)
+                    [pscustomobject]@{side=$side.side;path=$entry.path;record='#'+$index;field=('Texto: '+$hit.field+' @'+$hit.offset);value=$hit.value.Substring($hit.offset,[Math]::Min(512,$length));highlight=$true}
+                }
+            }elseif($scope.HistoryTextOperator -eq 'Except'){
+                [pscustomobject]@{side=$side.side;path=$entry.path;record='#'+$index;field='Texto livre (exclusão)';value='Ausência confirmada no registro';highlight=$false}
+            }
+            # Show original record context even when no textual diff is available.
+            foreach($context in @(@('user','Usuário','UserOperator'),@('parentName','Atributo (Parent/@Name)','AttributeOperator'),@('timestampLiteral','Timestamp original','PeriodOperator'),@('property','Propriedade',''),@('nodeName','Componente',''),@('nodeType','Tipo do componente',''),@('newValue','Valor / descrição',''))){
+                if($context[2] -and $scope.($context[2]) -ne 'All'){continue}
+                $value=[string]$record.($context[0])
+                if($value.Length -gt 0){[pscustomobject]@{side=$side.side;path=$entry.path;record='#'+$index;field=$context[1];value=$value;highlight=$false}}
+            }
+        }
+    }
+}
 function Get-BcEvidenceOverview {
     param([Parameter(Mandatory)]$Detail,[AllowEmptyCollection()][object[]]$ProjectedEntries)
     $lines=New-Object 'System.Collections.Generic.List[string]'
@@ -717,8 +1156,9 @@ function Get-BcEvidenceOverview {
         $lines.Add('Binário: '+(Get-BcFileConditionLabel $file.BinaryStatus)+' | Conteúdo: '+(Get-BcPresentationLabel $file.ContentKind)+' | Texto: '+(Get-BcPresentationLabel $file.TextStatus))
         $lines.Add('A bytes: '+$file.SizeA+' | SHA-256: '+$file.Sha256A)
         $lines.Add('B bytes: '+$file.SizeB+' | SHA-256: '+$file.Sha256B)
+        if($Detail.scanReview){$lines.Add('Relevância configurada: '+(Get-BcPresentationLabel $Detail.scanReview.priority)+' | Evidência física preservada.')}
         if($file.FileReview){
-            $lines.Add('Prioridade de revisão: '+(Get-BcPresentationLabel $file.FileReview))
+            $lines.Add($(if($Detail.scanReview){'Prioridade física original: '}else{'Prioridade de revisão: '})+(Get-BcPresentationLabel $file.FileReview))
             if($file.FileReview -ceq 'ReviewIdeal'){$lines.Add('Somente EOL: conteúdo, codificação e BOM preservados.')}
             else{$lines.Add('Diferença não comprovada como exclusivamente EOL.')}
         }
@@ -760,8 +1200,24 @@ function Get-BcEvidenceOverview {
         $package=$Detail.package
         $lines.Add('ZIP: '+(Get-BcPresentationLabel $package.packageCondition)+' | '+$package.status)
         $lines.Add('Cobertura dos membros: '+$package.memberCoverage)
+        if($package.scanDetailCoverage -ceq 'SelectedComponents'){$lines.Add('Detalhamento parcial por escopo: '+$package.scanSelectedDetailMembers+' membros selecionados; '+$package.scanExcludedDetailMembers+' membros somente com integridade/hash. Não equivale a análise integral.')}
+        if($package.scanInvestigationDecision){$lines.Add('Correspondência da investigação: '+$package.scanInvestigationDecision)}
+        if($package.scanComment){
+            $lines.Add('Comentários: '+$package.scanComment.decision+' | '+$package.scanComment.state)
+            foreach($comment in $package.scanComment.members){$lines.Add('  '+$comment.side+' | '+$comment.path+' | '+$comment.state+' | Encontrado: '+$comment.found)}
+        }
+        if($package.scanHistory){
+            $lines.Add('Histórico: '+$package.scanHistory.decision+' | '+$package.scanHistory.recordsMode+' | '+$package.scanHistory.comparisonBasis)
+            foreach($side in $package.scanHistory.sides){$lines.Add('  '+$side.side+' | '+$side.state+' | Registros avaliados: '+$side.considered+' | Correspondências: '+@($side.matchedIndexes).Count+' | Indeterminados: '+$side.indeterminateRecords+$(if($package.scanHistory.periodOperator -ne 'All'){' | Datas não reconhecidas: '+[int]$side.periodUnrecognizedRecords}else{''}))}
+        }
+        if($package.scanVersion){$lines.Add('Investigação de versão: A='+$package.scanVersion.versionA+' ('+$package.scanVersion.versionStateA+') | B='+$package.scanVersion.versionB+' ('+$package.scanVersion.versionStateB+')'+' | '+$package.scanVersion.change+' | Exclusividade: '+$package.scanVersion.exclusive+' | Critério: '+$package.scanVersion.decision+' | '+$package.scanVersion.reason)}
+        if($package.scanReview){
+            $lines.Add('Relevância configurada: '+(Get-BcPresentationLabel $package.scanReview.priority)+' | Evidência física preservada.')
+            foreach($member in $package.scanReview.cosmeticMembers){$lines.Add('  Cosmético comprovado: '+$member.path+' | Versão: '+$member.version+' | EOL: '+$member.eol)}
+            foreach($member in $package.scanReview.remainingMembers){$lines.Add('  Divergência restante: '+$member.path+' | '+(Get-BcPresentationLabel $member.condition))}
+        }
         if($package.definitionReview){
-            $lines.Add('Revisão da Definition: '+(Get-BcPresentationLabel $package.definitionReview.priority))
+            $lines.Add($(if($package.scanReview){'Revisão física original da Definition: '}else{'Revisão da Definition: '})+(Get-BcPresentationLabel $package.definitionReview.priority))
             foreach($trigger in @($package.definitionReview.triggers|Where-Object {$null -ne $_})){
                 $lines.Add('Gatilho: '+$trigger.path+' | '+(Get-BcPresentationLabel $trigger.condition))
             }
@@ -815,7 +1271,7 @@ function Get-BcEvidenceOverview {
 }
 # Human-readable view of confirmed history fields, no guessed prior values.
 function Format-BcEntryEvidence {
-    param([Parameter(Mandatory)]$Entry,$Session,[int]$Id)
+    param([Parameter(Mandatory)]$Entry,$Session,[int]$Id,$ScanHistory)
     $lines=New-Object 'System.Collections.Generic.List[string]'
     $lines.Add('Entrada: '+$Entry.path+' | '+(Get-BcPresentationLabel $Entry.condition)+' | '+(Get-BcPresentationLabel $Entry.role))
     $lines.Add('A bytes: '+$Entry.sizeA+' | SHA-256: '+$Entry.sha256A)
@@ -847,7 +1303,24 @@ function Format-BcEntryEvidence {
         $history=$Entry.('history'+$side)
         if($null -eq $history){continue}
         $recordCount=Get-BcEvidenceArrayCount $history 'records' -NonNull
-        $records=@(Get-BcEvidenceArrayItems $history 'records' $Session $Id -Limit 100 | Where-Object {$null -ne $_})
+        $matched=$null
+        if($ScanHistory -and $Entry.path -ceq $ScanHistory.path){
+            $matched=@($ScanHistory.sides|Where-Object {$_.side -ceq $side})|Select-Object -First 1
+        }
+        if($null -ne $matched){
+            $indices=@($matched.matchedIndexes|Where-Object {$_ -gt 0})
+            $lines.Add('Investigação '+$side+': '+$indices.Count+' correspondências | '+$matched.indeterminateRecords+' indeterminados. Exibindo até 100 correspondências; JSON mantém os índices integrais.')
+            # Bounded reads from authenticated chunks, grouped by ordinal.
+            $records=@(
+                $chunk=-1;$items=@()
+                foreach($index in ($indices|Select-Object -First 100)){
+                    $next=[int][Math]::Floor(($index-1)/256.0)
+                    if($next -ne $chunk){$items=@(Get-BcEvidenceArrayItems $history 'records' $Session $Id -Skip ($next*256) -Limit 256);$chunk=$next}
+                    $record=$items[($index-1)%256]
+                    if($null -ne $record -and $record.index -eq $index){$record}
+                }
+            )
+        }else{$records=@(Get-BcEvidenceArrayItems $history 'records' $Session $Id -Limit 100 | Where-Object {$null -ne $_})}
         if($history.status -ceq 'PartialKnownFields'){$lines.Add('Projeção semântica parcial; XML literal integral preservado no JSON, sem inferência de significado.')}
         if($history.bcLiteralSegment){$lines.Add(('Texto literal integral preservado ({0} bytes JSON). Consulte Evidência JSON e selecione {1}.' -f $history.bcLiteralSegment.jsonBytes,$history.bcLiteralSegment.key))}
         $lines.Add('Histórico '+$side+': '+$history.status+' | Registros: '+$recordCount)
@@ -859,7 +1332,7 @@ function Format-BcEntryEvidence {
             if($Session -and $literal.Length -gt 2048){$literal=$literal.Substring(0,2048)+' … [resumo de '+$literal.Length+' unidades UTF-16; conteúdo integral no diff/exportação]'}
             $lines.Add(('#{0} | {1} | {2} | {3} | {4}/{5} | {6} | Novo valor: {7}' -f $record.index,$record.timestampLiteral,$record.user,$record.property,$record.parentName,$record.nodeName,$record.nodeType,$literal))
         }
-        if($recordCount -gt 100){$lines.Add('Resumo limitado aos primeiros 100 registros; consulte Evidência JSON para todos os campos capturados.')}
+        if($null -eq $matched -and $recordCount -gt 100){$lines.Add('Resumo limitado aos primeiros 100 registros; consulte Evidência JSON para todos os campos capturados.')}
     }
     if($null -ne $Entry.xmlStructure){$lines.Add('XML: '+$Entry.xmlStructure.status+' | Diferenças: '+(Get-BcEvidenceArrayCount $Entry.xmlStructure 'differences'));if($Entry.xmlStructure.doctypeIgnored){$lines.Add('DOCTYPE externo não resolvido; comparação estrutural sem validação DTD. Original preservado no diff.')}}
     if($Session -and $Entry.evidenceSegmentKey){
@@ -1055,9 +1528,9 @@ function Get-BcProjectedDifference {
     if($Index.Count -eq 0){return -1}
     $current=Find-BcProjectedIndex -Index $Index -OriginalIndex $OriginalIndex
     if($Previous){
-        for($i=$current-1;$i -ge 0;$i--){if($Index[$i].kind -cne 'Context' -and $Rows[$Index[$i].start].Kind -cne 'Equal'){return $Index[$i].start}}
+        for($i=$current-1;$i -ge 0;$i--){if($Index[$i].kind -cne 'Context' -and $Rows[$Index[$i].start].Kind -cin @('Add','Remove')){return $Index[$i].start}}
     }else{
-        for($i=$current+1;$i -lt $Index.Count;$i++){if($Index[$i].kind -cne 'Context' -and $Rows[$Index[$i].start].Kind -cne 'Equal'){return $Index[$i].start}}
+        for($i=$current+1;$i -lt $Index.Count;$i++){if($Index[$i].kind -cne 'Context' -and $Rows[$Index[$i].start].Kind -cin @('Add','Remove')){return $Index[$i].start}}
     }
     return -1
 }
@@ -1352,7 +1825,7 @@ function Get-BcIncompleteSummary {
 
 # Explicit technical log for a stable or retained diagnostic session, never a certified comparison or full source payload.
 function Export-BcIncompleteDiagnosticLog {
-    param([Parameter(Mandatory)]$Session,[Parameter(Mandatory)][string]$Directory,$PresentationMetrics)
+    param([Parameter(Mandatory)]$Session,[Parameter(Mandatory)][string]$Directory,$PresentationMetrics,[hashtable]$AppliedFilter)
     Assert-BcReadablePresentationSession $Session
     $summary=Get-BcIncompleteSummary $Session
     $staging=[CentralBC.Comparator.TemporaryWorkspace]::Open($Session.initial.rootA,$Session.initial.rootB,$Directory,$Session.initial.rootIdentityA,$Session.initial.rootIdentityB)
@@ -1368,6 +1841,12 @@ function Export-BcIncompleteDiagnosticLog {
         $writer.WriteLine('CPU lógica: '+$Session.initial.processorCount+' | memória física disponível no início (bytes; -1 indisponível): '+$Session.initial.availablePhysicalBytes)
         $writer.WriteLine('Itens analisados: '+$Session.observedCount+' | pares revalidados: '+$Session.final.revalidatedPairs+' | arquivos revalidados: '+$Session.final.revalidatedFiles)
         $writer.WriteLine('Contagens: '+(ConvertTo-Json -InputObject $Session.counts -Compress -Depth 4))
+        if($Session.initial.scanScope){$writer.WriteLine('Escopo executado e cobertura: '+(ConvertTo-Json -InputObject $Session.initial.scanScope -Compress -Depth 10))}
+        if($null -ne $AppliedFilter){
+            $writer.WriteLine('Filtro posterior aplicado: '+(ConvertTo-Json -InputObject $AppliedFilter -Compress -Depth 5))
+            $filteredCount=(Get-BcPresentationPage $Session @AppliedFilter -Limit 1).total
+            $writer.WriteLine('Registros do filtro posterior: '+$filteredCount)
+        }
         $writer.WriteLine('Limites efetivos: '+(ConvertTo-Json -InputObject $Session.initial.parameters -Compress -Depth 10))
         $writer.WriteLine('Armazenamento: '+$Session.storageMode+' | bytes físicos: '+$Session.payloadBytes+' | bytes lógicos: '+$Session.logicalPayloadBytes+' | quota: '+$Session.maxEvidenceBytes)
         $writer.WriteLine('Workers iniciais: '+$Session.initial.initialWorkerLimit+' | serialização em worker: '+$Session.initial.serializationInWorker)
@@ -1380,7 +1859,10 @@ function Export-BcIncompleteDiagnosticLog {
         foreach($issue in @($Session.allIncompleteDiagnostics|Where-Object {$_})){
             $writer.WriteLine((ConvertTo-Json -InputObject $issue -Compress -Depth 12))
         }
-        $notices=@($Session.supplementaryDiagnostics|Where-Object {$_})
+        $investigationNotices=@($Session.supplementaryDiagnostics|Where-Object {$_.kind -ceq 'InvestigationCoverageIncomplete'})
+        $writer.WriteLine('=== Incompletudes da investigação (independentes da condição física): '+$investigationNotices.Count+' ===')
+        foreach($notice in $investigationNotices){$writer.WriteLine((ConvertTo-Json -InputObject $notice -Compress -Depth 6))}
+        $notices=@($Session.supplementaryDiagnostics|Where-Object {$_ -and $_.kind -cne 'InvestigationCoverageIncomplete'})
         $writer.WriteLine('=== Limitações complementares e avisos (não são incompletudes): '+$notices.Count+' ===')
         foreach($notice in $notices){$writer.WriteLine((ConvertTo-Json -InputObject $notice -Compress -Depth 4))}
         $writer.Flush();$writer.Dispose();$writer=$null

@@ -14,9 +14,18 @@ function Invoke-BcRepositoryObservation {
         [ValidateRange(1,32000000)][long]$MaxCells=8000000,
         [ValidateRange(1,8)][int]$MaxWorkers=1,[hashtable]$PackageLimits=@{},
         [System.Threading.CancellationToken]$CancellationToken=[System.Threading.CancellationToken]::None,
-        [switch]$ShowProgress,[switch]$SerializePairs,[string]$SpoolDirectory,[switch]$RecoverMemoryDiagnostic,[ValidateSet('InProcess','IsolatedZip','RetryZip')][string]$IsolationMode='InProcess'
+        [switch]$ShowProgress,[switch]$SerializePairs,[string]$SpoolDirectory,[switch]$RecoverMemoryDiagnostic,[ValidateSet('InProcess','IsolatedZip','RetryZip')][string]$IsolationMode='InProcess',
+        [Collections.IDictionary]$ScanScope
     )
     $ErrorActionPreference='Stop'
+    $scopeEffective=$null;$scopeSelection=$null;$packageScope=$null;$scopeRequested=$null
+    if($null -ne $ScanScope){
+        . (Join-Path $PSScriptRoot 'scan-plan.ps1')
+        $scopeEffective=Resolve-BcScanScope $ScanScope
+        $scopeRequested=[ordered]@{};foreach($key in $ScanScope.Keys){$scopeRequested[$key]=$ScanScope[$key]}
+        if(Test-BcScanScopeComplete $scopeEffective){$scopeEffective=$null}
+
+    }
     $PackageLimits=Resolve-BcPackageLimits $PackageLimits
     $isolateZip=$IsolationMode -ceq 'IsolatedZip'
     $retryZip=$IsolationMode -ceq 'RetryZip'
@@ -48,6 +57,11 @@ function Invoke-BcRepositoryObservation {
     $inventoryMs=$clock.Elapsed.TotalMilliseconds
     $plan=[CentralBC.Comparator.Pairing]::Plan($ia,$ib)
     $summary=[CentralBC.Comparator.Pairing]::Summarize($ia,$ib,$plan)
+    if($null -ne $scopeEffective){
+        $scopeSelection=Select-BcScanEarlyPlan $plan $scopeEffective $CancellationToken
+        if($scopeEffective.ReviewVersion -ceq 'Disregard' -or $scopeEffective.ReviewEol -ceq 'Disregard' -or $scopeSelection.pendingZipClassification -gt 0 -or $scopeEffective.ComponentOperator -ne 'All' -or (Test-BcScanInvestigationActive $scopeEffective)){$packageScope=$scopeEffective}
+        $plan=$scopeSelection.plan
+    }
     $pairingEnd=$clock.Elapsed.TotalMilliseconds
     $workerLimit=[Math]::Min([Math]::Max(1,$plan.Length),[CentralBC.Comparator.WorkerCapacity]::Recommend($MaxWorkers,1)) # Light-task ceiling; actual admission is weighted.
     $outstandingLimit=[Math]::Min([Math]::Max(1,$plan.Length),2*$workerLimit)
@@ -59,12 +73,16 @@ function Invoke-BcRepositoryObservation {
         $runtimeIdentity|Add-Member -NotePropertyName assemblySha256 -NotePropertyValue $pinned[1]
         $runtimeIdentity.identityPolicy='PinnedAssemblyBytesObservedNotSignature'
     }
-    [pscustomobject]@{contractVersion=1;event='Initial';rootA=$ia.Root;rootB=$ib.Root;rootIdentityA=$ia.RootIdentity;rootIdentityB=$ib.RootIdentity;startedUtc=$start;policyVersion=2;runtimeIdentity=$runtimeIdentity;hostVersion=$PSVersionTable.PSVersion.ToString();processorCount=[Environment]::ProcessorCount;availablePhysicalBytes=[CentralBC.Comparator.WorkerCapacity]::AvailablePhysicalBytes();memoryAtStart=[CentralBC.Comparator.WorkerCapacity]::SampleMemory();parameters=[pscustomobject]@{maxEntries=$MaxEntries;maxCaptureBytes=$MaxCaptureBytes;maxLines=$MaxLines;maxCells=$MaxCells;maxWorkers=$MaxWorkers;isolationMode=$IsolationMode;packageLimits=[pscustomobject]$PackageLimits;workerMemoryBasisBytes=$memoryBasis};initialWorkerLimit=$workerLimit;workerPolicy='BoundedOrdinalWeightedAdmissionWithPhysicalAndCommitHeadroom';outstandingLimit=$outstandingLimit;complexTaskMemoryBasisBytes=$memoryBasis;serializationInWorker=[bool]$SerializePairs;inventorySummary=$summary;coverageA=$ia.Status;coverageB=$ib.Status;diagnosticsA=$ia.Diagnostics;diagnosticsB=$ib.Diagnostics;pairCount=$plan.Length}
+    $initial=[pscustomobject]@{contractVersion=1;event='Initial';rootA=$ia.Root;rootB=$ib.Root;rootIdentityA=$ia.RootIdentity;rootIdentityB=$ib.RootIdentity;startedUtc=$start;policyVersion=2;runtimeIdentity=$runtimeIdentity;hostVersion=$PSVersionTable.PSVersion.ToString();processorCount=[Environment]::ProcessorCount;availablePhysicalBytes=[CentralBC.Comparator.WorkerCapacity]::AvailablePhysicalBytes();memoryAtStart=[CentralBC.Comparator.WorkerCapacity]::SampleMemory();parameters=[pscustomobject]@{maxEntries=$MaxEntries;maxCaptureBytes=$MaxCaptureBytes;maxLines=$MaxLines;maxCells=$MaxCells;maxWorkers=$MaxWorkers;isolationMode=$IsolationMode;packageLimits=[pscustomobject]$PackageLimits;workerMemoryBasisBytes=$memoryBasis};initialWorkerLimit=$workerLimit;workerPolicy='BoundedOrdinalWeightedAdmissionWithPhysicalAndCommitHeadroom';outstandingLimit=$outstandingLimit;complexTaskMemoryBasisBytes=$memoryBasis;serializationInWorker=[bool]$SerializePairs;inventorySummary=$summary;coverageA=$ia.Status;coverageB=$ib.Status;diagnosticsA=$ia.Diagnostics;diagnosticsB=$ib.Diagnostics;pairCount=$plan.Length}
+    if($null -ne $scopeSelection){
+        $initial|Add-Member -NotePropertyName scanScope -NotePropertyValue ([pscustomobject]@{requested=$scopeRequested;effective=$scopeEffective;summary=(Get-BcScanScopeSummary $scopeEffective);coverage=(Get-BcScanCoverageKind $scopeEffective);candidatePairCount=$plan.Length;pendingZipClassification=$scopeSelection.pendingZipClassification;selectedCommonPairs=($summary.commonPairs-$scopeSelection.excludedCommonPairs);originalPairCount=$scopeSelection.originalCount;excludedPairs=$scopeSelection.excludedPairs;excludedCommonPairs=$scopeSelection.excludedCommonPairs;excludedFilesA=$scopeSelection.excludedFilesA;excludedFilesB=$scopeSelection.excludedFilesB;excludedBytesA=$scopeSelection.excludedBytesA;excludedBytesB=$scopeSelection.excludedBytesB})
+    }
+    $initial
     $spoolContext=$null
     if($SpoolDirectory){$spoolContext=[pscustomobject]@{A=$ia.Root;B=$ib.Root;Directory=$SpoolDirectory;IdentityA=$ia.RootIdentity;IdentityB=$ib.RootIdentity}}
     $inconclusive=0
     $observed=New-Object 'System.Collections.Generic.List[object]'
-    $processed=0;$pairedObserved=0;$exclusiveObserved=0;$conflictObserved=0
+    $processed=0;$scopeExcluded=0;$scopeExcludedCommon=0;$scopeExcludedA=0;$scopeExcludedB=0;[long]$scopeExcludedBytesA=0;[long]$scopeExcludedBytesB=0;$scopeIndeterminate=0;$pairedObserved=0;$exclusiveObserved=0;$conflictObserved=0;$scopeInvestigationExcluded=0;$scopeInvestigationMatched=0;$scopeInvestigationUnknown=0;$scopeInvestigationNoMatchRetained=0
     $lastProgressMs=-1000
     $etaModel=[CentralBC.Comparator.PairProgressEstimate]::new($plan)
     $etaSampleMs=$pairingEnd;$etaSmoothedMs=$null
@@ -126,6 +144,7 @@ function Invoke-BcRepositoryObservation {
                         # Reuse deterministic reservation across polls, not the RAM reading.
                         if($lastEstimatedOrdinal -ne $next){
                             $nextEstimate=[CentralBC.Comparator.WorkerCapacity]::EstimatePairBytes($plan[$next],$MaxCaptureBytes,$MaxLines,$MaxCells,$memoryBasis)
+                            if($null -ne $packageScope){$nextEstimate=Get-BcScanScopedReservation $plan[$next] $packageScope $nextEstimate $memoryBasis}
                             $lastEstimatedOrdinal=$next
                         }
                         # Prepare at most one next ordinal package, within a
@@ -150,7 +169,7 @@ function Invoke-BcRepositoryObservation {
                             if($lastDeferredOrdinal -ne $next){$distinctDeferredItems++;$lastDeferredOrdinal=$next}
                             break
                         }
-                        $task=Start-BcPlanItemTask $pool (Join-Path $PSScriptRoot 'pair-observation.ps1') $ia $ib $plan[$next] $MaxCaptureBytes $MaxLines $MaxCells $linked.Token $activity $PackageLimits ([bool]$SerializePairs) $prepared $spoolContext ([bool]$RecoverMemoryDiagnostic) $isolateZip $retryZip
+                        $task=Start-BcPlanItemTask $pool (Join-Path $PSScriptRoot 'pair-observation.ps1') $ia $ib $plan[$next] $MaxCaptureBytes $MaxLines $MaxCells $linked.Token $activity $PackageLimits ([bool]$SerializePairs) $prepared $spoolContext ([bool]$RecoverMemoryDiagnostic) $isolateZip $retryZip $packageScope
                         $prepared=$null;$preparedReserve=0L
                         $task|Add-Member -NotePropertyName reservationBytes -NotePropertyValue $estimate
                         $task|Add-Member -NotePropertyName completedSpoolBytes -NotePropertyValue 0L
@@ -180,9 +199,11 @@ function Invoke-BcRepositoryObservation {
                 foreach($key in $result.stageTimings.Keys){$stageTimings[$key]+=$result.stageTimings[$key]}
             }else{
                 $peakInFlight=1
-                $peakReservedBytes=[Math]::Max($peakReservedBytes,[CentralBC.Comparator.WorkerCapacity]::EstimatePairBytes($plan[$index],$MaxCaptureBytes,$MaxLines,$MaxCells,$memoryBasis))
+                $estimate=[CentralBC.Comparator.WorkerCapacity]::EstimatePairBytes($plan[$index],$MaxCaptureBytes,$MaxLines,$MaxCells,$memoryBasis)
+                if($null -ne $packageScope){$estimate=Get-BcScanScopedReservation $plan[$index] $packageScope $estimate $memoryBasis}
+                $peakReservedBytes=[Math]::Max($peakReservedBytes,$estimate)
                 $activity.Enter()
-                try{$result=Get-BcPlanItemObservation $ia $ib $plan[$index] $MaxCaptureBytes $MaxLines $MaxCells $CancellationToken $stageTimings $PackageLimits ([bool]$SerializePairs) $null $spoolContext ([bool]$RecoverMemoryDiagnostic) $isolateZip $retryZip}finally{$activity.Exit()}
+                try{$result=Get-BcPlanItemObservation $ia $ib $plan[$index] $MaxCaptureBytes $MaxLines $MaxCells $CancellationToken $stageTimings $PackageLimits ([bool]$SerializePairs) $null $spoolContext ([bool]$RecoverMemoryDiagnostic) $isolateZip $retryZip $packageScope}finally{$activity.Exit()}
                 if($CancellationToken.IsCancellationRequested){break}
             }
             if($null -eq $result -or $null -eq $result.pair){throw 'Missing observation for planned item.'}
@@ -190,7 +211,22 @@ function Invoke-BcRepositoryObservation {
             $pairedObserved+=$result.pairedObserved;$exclusiveObserved+=$result.exclusiveObserved
             $conflictObserved+=$result.conflictObserved;$inconclusive+=$result.inconclusive
             $etaModel.Record($index,[double]$result.elapsedItemMs)
-            try{$result.pair}finally{if($result.pair.spool){$result.pair.spool.Dispose()}}
+            if($result.scanInvestigationDecision -ceq 'Match'){$scopeInvestigationMatched++}
+            elseif($result.scanInvestigationDecision -ceq 'Indeterminate'){$scopeInvestigationUnknown++}
+            elseif($result.scanInvestigationDecision -ceq 'NoMatch' -and $result.scanSelection -cne 'ExcludedByInvestigation'){$scopeInvestigationNoMatchRetained++}
+            try{
+                if($result.scanSelection -cin @('Excluded','ExcludedByInvestigation')){
+                    $scopeExcluded++
+                    if($result.scanSelection -ceq 'ExcludedByInvestigation'){$scopeInvestigationExcluded++}
+                    $excludedItem=$plan[$index]
+                    if($excludedItem.Condition -ceq 'PairedFile'){$scopeExcludedCommon++}
+                    foreach($entry in $excludedItem.A){$scopeExcludedA++;$scopeExcludedBytesA+=[long]$entry.Size}
+                    foreach($entry in $excludedItem.B){$scopeExcludedB++;$scopeExcludedBytesB+=[long]$entry.Size}
+                }else{
+                    if($result.scanSelection -ceq 'Indeterminate'){$scopeIndeterminate++}
+                    $result.pair
+                }
+            }finally{if($result.pair.spool){$result.pair.spool.Dispose()}}
             $processed++
             $result=$null
             if($pool){
@@ -293,11 +329,24 @@ function Invoke-BcRepositoryObservation {
     $finalEnd=$clock.Elapsed.TotalMilliseconds
     if($ShowProgress){Write-Progress -Id 4 -Activity 'Revalidando inventario' -Completed}
     $status=if($CancellationToken.IsCancellationRequested){'Cancelled'}elseif($ra.Status -ne 'ObservedStable' -or $rb.Status -ne 'ObservedStable' -or $contentChanges.Count -gt 0){'Inconclusive'}elseif($inconclusive -gt 0){'Partial'}else{'ObservedStable'}
-    [pscustomobject]@{
+    $final=[pscustomobject]@{
         contractVersion=1;event='Final';status=$status;publishable=$false
         revalidationA=$ra;revalidationB=$rb;contentRevalidationChanges=$contentChanges.ToArray();revalidatedPairs=$pairedObserved;revalidatedExclusiveFiles=$exclusiveObserved;revalidatedConflictFiles=$conflictObserved;revalidatedFiles=$checked;finishedUtc=[DateTime]::UtcNow;inconclusivePairs=$inconclusive
         diagnosticsA=$fa.Diagnostics;diagnosticsB=$fb.Diagnostics
         timings=[pscustomobject]@{inventoryMs=$inventoryMs;pairingMs=($pairingEnd-$inventoryMs);comparisonAndConsumerMs=($comparisonEnd-$pairingEnd);rehashMs=($rehashEnd-$comparisonEnd);finalInventoryMs=($finalEnd-$rehashEnd);totalMs=$finalEnd;workerStageTotalsMs=[pscustomobject]$stageTimings;initialWorkerLimit=$workerLimit;peakInFlight=$peakInFlight;outstandingLimit=$outstandingLimit;peakCompletedWaiting=$peakReady;completedInvocationsCollectedEarly=$earlyCollected;ordinalHeadWaitMs=$headWaitMs;peakActiveWorkers=$activity.Peak;peakEstimatedReservationBytes=$peakReservedBytes;profiledPackagePairs=$profiledPairs;reducedPackageReservations=$reducedProfiles;estimatedReservationReductionBytes=$profileReductionBytes;reducedCompletedSpoolReservations=$reducedCompletedSpoolReservations;completedSpoolReservationReductionBytes=$completedSpoolReservationReduction;peakCompletedSpoolLogicalBytes=$peakCompletedSpoolBytes;completedSpoolBacklogDeferrals=$completedSpoolDeferrals;memoryAdmissionDeferrals=$memoryAdmissionDeferrals;distinctMemoryDeferredItems=$distinctDeferredItems;observedSourceBytes=$observedBytes;revalidatedSourceBytes=$revalidatedBytes;rehashWorkerLimit=$rehashWorkerLimit;timingPolicy='Worker stage elapsed totals may overlap; packageTotal includes package sub-stages; comparisonAndConsumer is wall time including pipeline consumer. Do not sum inclusive groups.'}
         limitation='Experimental observation only. Final observed-file hashes and inventory metadata are separate observations, not an atomic snapshot.'
     }
+    if($null -ne $scopeSelection){
+        $coverage=[pscustomobject]@{
+            requested=$scopeRequested;effective=$scopeEffective;summary=(Get-BcScanScopeSummary $scopeEffective);coverage=(Get-BcScanCoverageKind $scopeEffective)
+            originalPairCount=$scopeSelection.originalCount;candidatePairCount=$plan.Length;selectedPairCount=($plan.Length-$scopeExcluded)
+            selectedCommonPairs=($summary.commonPairs-$scopeSelection.excludedCommonPairs-$scopeExcludedCommon)
+            excludedPairs=($scopeSelection.excludedPairs+$scopeExcluded);excludedCommonPairs=($scopeSelection.excludedCommonPairs+$scopeExcludedCommon)
+            excludedFilesA=($scopeSelection.excludedFilesA+$scopeExcludedA);excludedFilesB=($scopeSelection.excludedFilesB+$scopeExcludedB)
+            excludedBytesA=($scopeSelection.excludedBytesA+$scopeExcludedBytesA);excludedBytesB=($scopeSelection.excludedBytesB+$scopeExcludedBytesB)
+            earlyExcludedPairs=$scopeSelection.excludedPairs;observedCandidatePairs=$processed;retainedPairs=($plan.Length-$scopeExcluded);pendingZipClassification=0;structurallyExcludedPairs=($scopeExcluded-$scopeInvestigationExcluded);investigationExcludedPairs=$scopeInvestigationExcluded;investigationMatchedPairs=$scopeInvestigationMatched;investigationIndeterminatePairs=$scopeInvestigationUnknown;investigationNoMatchRetainedPairs=$scopeInvestigationNoMatchRetained;indeterminateZipPairs=$scopeIndeterminate
+        }
+        $final|Add-Member -NotePropertyName scanScope -NotePropertyValue $coverage
+    }
+    $final
 }

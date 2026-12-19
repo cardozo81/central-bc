@@ -6,7 +6,7 @@ function ConvertTo-BcHtmlText([AllowNull()][object]$Value){
 function New-BcBundleHtml([string]$Title,[string]$Body){
     $safe=ConvertTo-BcHtmlText $Title
     $head='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src ''none''; img-src data:; style-src ''unsafe-inline''; base-uri ''none''; form-action ''none''"><title>'
-    $style='</title><style>body{font:14px system-ui,sans-serif;color:#1f2328;background:#fff;margin:24px}main{max-width:1200px;margin:auto}a{color:#0969da}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #d0d7de;padding:6px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#f6f8fa}pre,code{font:13px Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.add{background:#dafbe1}.remove{background:#ffebe9}.note{padding:12px;background:#fff8c5;border:1px solid #d4a72c}.num{width:56px;color:#57606a}mark{background:#f2cc60;color:#1f2328}details{margin:12px 0}nav{margin:12px 0}</style></head><body><main><h1>'
+    $style='</title><style>body{font:14px system-ui,sans-serif;color:#1f2328;background:#fff;margin:24px}main{max-width:1200px;margin:auto}a{color:#0969da}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #d0d7de;padding:6px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#f6f8fa}pre,code{font:13px Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.add{background:#dafbe1}.remove{background:#ffebe9}.note{padding:12px;background:#fff8c5;border:1px solid #d4a72c}.num{width:56px;color:#57606a}mark{background:#f2cc60;color:#1f2328}mark.filter-hit{background:#67E8F9;color:#000000;font-weight:bold;text-decoration:underline}mark.filter-hit.changed{box-shadow:inset 0 -2px #825000}mark.version-change{background:#ffebe9;color:#82071e;font-weight:bold}details{margin:12px 0}nav{margin:12px 0}</style></head><body><main><h1>'
     $head+$safe+$style+$safe+'</h1>'+$Body+'</main></body></html>'
 }
 function ConvertTo-BcCsvField([AllowNull()][object]$Value){
@@ -56,14 +56,19 @@ function Format-BcBundleWorkbookSide($Row,[string]$Side){
     if(-not [string]::IsNullOrEmpty([string]$details)){[void]$sb.Append([Environment]::NewLine+$details)}
     $sb.ToString()
 }
-function Format-BcBundleDiffText($Row){
+function Format-BcBundleDiffText($Row,[ValidateSet('','A','B')][string]$Side=''){
     $sb=[Text.StringBuilder]::new()
-    foreach($segment in @($Row.segments)){
+    $segments=if($Side){$Row.('segments'+$Side)}else{$Row.segments}
+    $ending=if($Side){$Row.('ending'+$Side)}else{$Row.ending}
+    foreach($segment in @($segments)){
         $safe=ConvertTo-BcHtmlText $segment.text
-        if($segment.changed){[void]$sb.Append('<mark>'+$safe+'</mark>')}
+        if($segment.filterHit){
+            $class=if($segment.changed){'filter-hit changed'}else{'filter-hit'}
+            [void]$sb.Append('<mark class="'+$class+'">'+$safe+'</mark>')
+        }elseif($segment.changed){[void]$sb.Append('<mark>'+$safe+'</mark>')}
         else{[void]$sb.Append($safe)}
     }
-    [void]$sb.Append(' <small>['+(ConvertTo-BcHtmlText $Row.ending)+']</small>')
+    [void]$sb.Append(' <small>['+(ConvertTo-BcHtmlText $ending)+']</small>')
     $sb.ToString()
 }
 function New-BcBundleDiffHtml($Page,$SplitPage){
@@ -78,7 +83,7 @@ function New-BcBundleDiffHtml($Page,$SplitPage){
         $i=[int]$row.index
         $a=ConvertTo-BcHtmlText $row.lineA;$b=ConvertTo-BcHtmlText $row.lineB
         $text=Format-BcBundleDiffText $row
-        $class=switch -CaseSensitive ($row.kind){'Remove'{'remove'} 'Add'{'add'} 'Equal'{''} default{throw 'Unknown official diff row.'}}
+        $class=switch -CaseSensitive ($row.kind){'Remove'{'remove'} 'Add'{'add'} 'Equal'{''} 'LiteralA'{''} 'LiteralB'{''} default{throw 'Unknown official diff row.'}}
         $symbol=switch -CaseSensitive ($row.kind){'Remove'{'-'} 'Add'{'+'} default{' '}}
         $rendered.Add($i,$text);$kinds.Add($i,[string]$row.kind)
         [void]$unified.Append('<tr class="'+$class+'"><td>'+$a+'</td><td>'+$b+'</td><td><pre>'+$symbol+' '+$text+'</pre></td></tr>')
@@ -96,9 +101,12 @@ function New-BcBundleDiffHtml($Page,$SplitPage){
             else{throw 'Invalid official aligned projection kinds.'}
         }else{
             if($kinds[$i] -cne $row.kind){throw 'Invalid official split projection kind.'}
-            if($row.kind -cne 'Add'){$left='<pre>'+$rendered[$i]+'</pre>'}
-            if($row.kind -cne 'Remove'){$right='<pre>'+$rendered[$i]+'</pre>'}
+            if($row.kind -cnotin @('Add','LiteralB')){$left='<pre>'+$rendered[$i]+'</pre>'}
+            if($row.kind -cnotin @('Remove','LiteralA')){$right='<pre>'+$rendered[$i]+'</pre>'}
         }
+        # A shared Equal row can match on only one side. Do not reuse its unified highlight for both columns.
+        if($left -and $row.segmentsA){$left='<pre>'+(Format-BcBundleDiffText $row 'A')+'</pre>'}
+        if($right -and $row.segmentsB){$right='<pre>'+(Format-BcBundleDiffText $row 'B')+'</pre>'}
         $lc=if($row.toneA -ceq 'Remove'){'remove'}else{''};$rc=if($row.toneB -ceq 'Add'){'add'}else{''}
         $attr=if($row.kind -ceq 'Aligned'){' data-alignment="official"'}else{''}
         if($row.eolOnly){$left=$left.Replace('</pre>',' <small>(Somente EOL)</small></pre>');$right=$right.Replace('</pre>',' <small>(Somente EOL)</small></pre>')}
@@ -131,11 +139,19 @@ function Export-BcComparisonBundleToStream {
         $recordIds=New-Object 'System.Collections.Generic.List[int]'
         $selectedCounts=@{}
         $index=[Text.StringBuilder]::new();$csv=[Text.StringBuilder]::new()
-        [void]$csv.AppendLine('"id","path","alternatePath","category","contentKind","sizeA","sizeB","sha256A","sha256B"')
+        $scopedExport=$null -ne $Session.initial.scanScope
+        $csvHeader='"id","path","alternatePath","category","contentKind","sizeA","sizeB","sha256A","sha256B"'
+        if($scopedExport){$csvHeader+=',"packageCondition","reviewPriority","scanInvestigation","incomplete","investigationIncomplete","originalReviewPriority","memberCoverage","detailCoverage","scanCorrespondence"'}
+        [void]$csv.AppendLine($csvHeader)
         $csvBytes=[long]$state.encoding.GetByteCount($csv.ToString())
         $newlineBytes=$state.encoding.GetByteCount([Environment]::NewLine)
         [void]$index.Append('<p class="note">Evidência local experimental. Pode conter informações internas. Não é snapshot simultâneo, prova de autoria ou homologação. Não contém uma cópia integral dos repositórios; pode incluir evidências originais capturadas nos limites de prévia.</p>')
         [void]$index.Append('<p>A: '+(ConvertTo-BcHtmlText $Session.initial.rootA)+'</p><p>B: '+(ConvertTo-BcHtmlText $Session.initial.rootB)+'</p>')
+        if($Session.initial.scanScope){
+            $scope=$Session.initial.scanScope
+            [void]$index.Append('<p class="note">Escopo executado: '+(ConvertTo-BcHtmlText $scope.summary)+' | '+(ConvertTo-BcHtmlText (Get-BcExecutedScanCoverageText $Session))+'</p>')
+            [void]$index.Append('<details><summary>Parâmetros solicitados e efetivos, cobertura e limites</summary><pre>'+(ConvertTo-BcHtmlText (ConvertTo-Json -InputObject $scope -Depth 10))+'</pre><pre>'+(ConvertTo-BcHtmlText (ConvertTo-Json -InputObject $Session.initial.parameters -Depth 10))+'</pre></details>')
+        }
         [void]$index.Append('<p>Sessão: '+(ConvertTo-BcHtmlText $Session.id)+' | '+$total+' registros</p><p><a href="manifest.json">Manifesto</a> · <a href="inventory.csv">Inventário CSV</a></p><ul>')
         [void]$index.Append('<li>'+(ConvertTo-BcHtmlText (Get-BcExportFilterSummary $(if($filtered){$criteria}) $total))+'</li>')
         for($offset=0;$offset -lt $total;$offset+=$PageSize){
@@ -144,7 +160,7 @@ function Export-BcComparisonBundleToStream {
             $pageNumber=[int]($offset/$PageSize)+1
             [void]$index.Append('<li><a href="list-'+$pageNumber+'.html">Registros '+($offset+1)+'–'+($offset+$page.rows.Count)+'</a></li>')
             $list=[Text.StringBuilder]::new()
-            [void]$list.Append('<nav><a href="index.html">Índice</a></nav><table><thead><tr><th>Caminho</th><th>Condição binária</th><th>Tipo</th><th>Conteúdo ZIP</th><th>Prioridade de revisão</th></tr></thead><tbody>')
+            [void]$list.Append('<nav><a href="index.html">Índice</a></nav><table><thead><tr><th>Caminho</th><th>Condição binária</th><th>Tipo</th><th>Conteúdo ZIP</th><th>Prioridade de revisão</th>'+$(if($scopedExport){'<th>Investigação</th><th>Análise física incompleta</th><th>Investigação incompleta</th><th>Prioridade original</th><th>Cobertura interna</th><th>Correspondências</th>'})+'</tr></thead><tbody>')
             foreach($row in $page.rows){
                 $CancellationToken.ThrowIfCancellationRequested()
                 $id=$row.Id;$recordIds.Add([int]$id);$selectedCounts[$row.Category]=1+[int]$selectedCounts[$row.Category]
@@ -160,16 +176,41 @@ function Export-BcComparisonBundleToStream {
                     else{$sizeB=$record.conflictFile.size;$hashB=$record.conflictFile.sha256}
                 }
                 $fields=@($id,$row.Path,$row.AlternatePath,$row.Category,$row.ContentKind,$sizeA,$sizeB,$hashA,$hashB)
+                if($scopedExport){
+                    $package=if($record.package){$record.package}else{$record.exclusiveFile.packagePreview}
+                    $originalReview=if($package.definitionReview){$package.definitionReview.priority}else{$record.file.FileReview}
+                    $memberCoverage=$package.memberCoverage
+                    $detailCoverage=$package.scanDetailCoverage
+                    $fields+=@($row.PackageCondition,$row.ReviewPriority,$row.ScanInvestigation,$row.Incomplete,$row.InvestigationIncomplete,$originalReview,$memberCoverage,$detailCoverage,$row.ScanCorrespondence)
+                }
                 $csvLine=(@(foreach($field in $fields){ConvertTo-BcCsvField $field}) -join ',')
                 $nextCsvBytes=[long]$state.encoding.GetByteCount($csvLine)+$newlineBytes
                 if(($csvBytes+$nextCsvBytes) -gt ($state.maxBytes-$state.bytes)){throw ('MaxExportBytes: expanded export budget exceeded. Used={0}; Next={1}; Limit={2}; Entry=inventory.csv.' -f ($state.bytes+$csvBytes),$nextCsvBytes,$state.maxBytes)}
                 $csvBytes+=$nextCsvBytes
                 [void]$csv.AppendLine($csvLine)
-                [void]$list.Append('<tr><td><a href="pair-'+$id+'.html">'+(ConvertTo-BcHtmlText $row.Path)+'</a></td><td>'+(ConvertTo-BcHtmlText (Get-BcFileConditionLabel $row.Category))+'</td><td>'+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $row.ContentKind))+'</td><td>'+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $row.PackageCondition))+'</td><td>'+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $row.ReviewPriority))+'</td></tr>')
+                [void]$list.Append('<tr><td><a href="pair-'+$id+'.html">'+(ConvertTo-BcHtmlText $row.Path)+'</a></td><td>'+(ConvertTo-BcHtmlText (Get-BcFileConditionLabel $row.Category))+'</td><td>'+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $row.ContentKind))+'</td><td>'+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $row.PackageCondition))+'</td><td>'+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $row.ReviewPriority))+'</td>'+$(if($scopedExport){'<td>'+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $row.ScanInvestigation))+'</td><td>'+(ConvertTo-BcHtmlText $(if($row.Incomplete){'Sim'}else{'Não'}))+'</td><td>'+(ConvertTo-BcHtmlText $(if($row.InvestigationIncomplete){'Sim'}else{'Não'}))+'</td><td>'+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $originalReview))+'</td><td>'+(ConvertTo-BcHtmlText (($memberCoverage,$detailCoverage|Where-Object {$_}) -join ' / '))+'</td><td>'+(ConvertTo-BcHtmlText $row.ScanCorrespondence)+'</td>'})+'</tr>')
                 Add-BcBundleEvidenceEntry $archive $state $Session $id ('pair-'+$id+'.json')
                 $body=[Text.StringBuilder]::new()
                 [void]$body.Append('<nav><a href="list-'+$pageNumber+'.html">Lista</a> · <a href="pair-'+$id+'.json">Evidência JSON integral</a></nav><p>'+(ConvertTo-BcHtmlText (Get-BcFileConditionLabel $row.Category))+' · '+(ConvertTo-BcHtmlText (Get-BcPresentationLabel $row.ContentKind))+'</p>')
                 [void]$body.Append('<table><tr><th></th><th>A</th><th>B</th></tr><tr><th>Bytes</th><td>'+(ConvertTo-BcHtmlText $sizeA)+'</td><td>'+(ConvertTo-BcHtmlText $sizeB)+'</td></tr><tr><th>SHA-256</th><td><code>'+(ConvertTo-BcHtmlText $hashA)+'</code></td><td><code>'+(ConvertTo-BcHtmlText $hashB)+'</code></td></tr></table>')
+                if(($scopedExport -and $row.ScanInvestigation) -or $view.detail.package.scanVersion){
+                    $evidenceLabel=if($row.ScanInvestigation){Get-BcPresentationLabel $row.ScanInvestigation}else{if($view.detail.package.scanVersion.change -ceq 'Changed'){'Divergência de versão confirmada'}else{'Evidência de versão'}}
+                    [void]$body.Append('<h2>Investigação / evidência</h2><p>'+(ConvertTo-BcHtmlText $evidenceLabel)+' · '+(ConvertTo-BcHtmlText $row.ScanCorrespondence)+'</p>')
+                    if($row.ScanInvestigation -ceq 'Match' -or $view.detail.package.scanVersion){
+                        $matches=@(Get-BcConfirmedMatchRows $view $Session -LimitPerSide 50)
+                        if($matches.Count){
+                            [void]$body.Append('<p>Campos confirmados: até 50 registros por lado; índices e conteúdo integral na evidência JSON. Realce literal no diff não comprova a combinação dos critérios.</p><table><thead><tr><th>Lado</th><th>Documento</th><th>Registro</th><th>Campo</th><th>Evidência</th></tr></thead><tbody>')
+                            foreach($match in $matches){
+                                $CancellationToken.ThrowIfCancellationRequested()
+                                $value=ConvertTo-BcHtmlText $match.value
+                                if($match.versionChanged -and -not $match.versionMatch){$value='<mark class="version-change">'+$value+'</mark>'}
+                                elseif($match.highlight){$value='<mark class="filter-hit">'+$value+'</mark>'}
+                                [void]$body.Append('<tr><td>'+(ConvertTo-BcHtmlText $match.side)+'</td><td>'+(ConvertTo-BcHtmlText $match.path)+'</td><td>'+(ConvertTo-BcHtmlText $match.record)+'</td><td>'+(ConvertTo-BcHtmlText $match.field)+'</td><td><pre>'+$value+'</pre></td></tr>')
+                            }
+                            [void]$body.Append('</tbody></table>')
+                        }
+                    }
+                }
                 if($view.diffSections.Count -eq 0){[void]$body.Append('<p>'+(ConvertTo-BcHtmlText $view.noTextDiffMessage)+'</p>')}
                 foreach($section in $view.diffSections){
                     $CancellationToken.ThrowIfCancellationRequested()
@@ -190,6 +231,13 @@ function Export-BcComparisonBundleToStream {
                         # Both views consume the same bounded projection of the official rows.
                         $splitPage=Get-BcSplitPresentationPage -Rows $section.rows -Index $splitIndex -Offset $diffOffset -Limit $PageSize -ProjectedRows $originalRows -ProjectedStart $first
                         $diffPage=[pscustomobject]@{rows=$originalRows}
+                        if($scopedExport -and $row.ScanInvestigation -ceq 'Match'){
+                            $scope=$Session.initial.scanScope.effective
+                            Set-BcConfirmedCommentHighlights $diffPage $section $view.detail.package $scope $false
+                            Set-BcHistoryTextHighlights $diffPage $section $view.detail.package $scope $false;Set-BcVersionTextHighlights $diffPage $section $view.detail.package $scope $false
+                            Set-BcConfirmedCommentHighlights $splitPage $section $view.detail.package $scope $true
+                            Set-BcHistoryTextHighlights $splitPage $section $view.detail.package $scope $true;Set-BcVersionTextHighlights $splitPage $section $view.detail.package $scope $true
+                        }
                         $number=[int]($diffOffset/$PageSize)+1
                         $name='diff-'+$id+'-'+$section.id+'-'+$number+'.html'
                         [void]$body.Append('<li><a href="'+$name+'">Linhas de evidência '+($first+1)+'–'+$end+'</a></li>')
@@ -336,7 +384,7 @@ function Test-BcComparisonBundleStream {
         $total=[long]0
         foreach($entry in $archive.Entries){
             $CancellationToken.ThrowIfCancellationRequested()
-            if($entry.FullName -cnotmatch '^(index\.html|inventory\.csv|manifest\.json|list-[1-9][0-9]*\.html|pair-[1-9][0-9]*\.(html|json)|diff-[1-9][0-9]*-[0-9]+-[1-9][0-9]*\.html|workbook-(?:content-)?[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*\.html|members-[1-9][0-9]*-[1-9][0-9]*\.html)$' -or $index.ContainsKey($entry.FullName)){throw 'Invalid bundle member identity.'}
+            if($entry.FullName -cnotmatch '^(index\.html|inventory\.csv|manifest\.json|list-[1-9][0-9]*\.html|pair-[1-9][0-9]*\.(html|json)|diff-[1-9][0-9]*-(?:[0-9]+|-[1-9][0-9]*)-[1-9][0-9]*\.html|workbook-(?:content-)?[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*\.html|members-[1-9][0-9]*-[1-9][0-9]*\.html)$' -or $index.ContainsKey($entry.FullName)){throw 'Invalid bundle member identity.'}
             if($entry.Length -gt $MaxUncompressedBytes-$total){throw 'Bundle expansion limit exceeded.'}
             $total+=$entry.Length;$index.Add($entry.FullName,$entry)
         }
@@ -457,11 +505,18 @@ function Export-BcChangedFileList {
     try{
         $writer=[IO.StreamWriter]::new($staging,[Text.UTF8Encoding]::new($true,$true),65536,$true)
         if($Session.status -ceq 'Partial'){$writer.WriteLine('[DIAGNOSTICO PARCIAL - apenas registros completos observados; nao representa comparacao integral]')}
+        if($Session.initial.scanScope){
+            if($Session.initial.scanScope.coverage -ceq 'FullWithReviewPolicy'){$writer.WriteLine('[VARREDURA INTEGRAL - politica de relevancia configurada]')}else{$writer.WriteLine('[VARREDURA PERSONALIZADA - lista restrita aos arquivos analisados; nao representa comparacao integral]')}
+            $writer.WriteLine('[Escopo: '+$Session.initial.scanScope.summary+']')
+            $writer.WriteLine('['+(Get-BcExecutedScanCoverageText $Session)+']')
+            $writer.WriteLine('[Cobertura: '+(ConvertTo-Json -InputObject $Session.initial.scanScope -Compress -Depth 10)+']')
+            $writer.WriteLine('[Filtro posterior: '+(ConvertTo-Json -InputObject $Filter -Compress -Depth 5)+']')
+        }
         $total=0
         foreach($target in @('Different','OnlyA','OnlyB')){
             $CancellationToken.ThrowIfCancellationRequested()
             $mode=if($Filter.SearchMode){[string]$Filter.SearchMode}else{'Contains'}
-            $paths=$Session.store.ChangedPaths($target,[string]$Filter.Category,[string]$Filter.Query,[string]$Filter.ContentKind,[bool]$Filter.IncompleteOnly,[string]$Filter.PackageCondition,[bool]$Filter.FolderOnly,[string]$Filter.Directory,[bool]$Filter.NameOnly,$mode,[bool]$Filter.CaseSensitive,[string]$Filter.ReviewPriority)
+            $paths=$Session.store.ChangedPaths($target,[string]$Filter.Category,[string]$Filter.Query,[string]$Filter.ContentKind,[bool]$Filter.IncompleteOnly,[string]$Filter.PackageCondition,[bool]$Filter.FolderOnly,[string]$Filter.Directory,[bool]$Filter.NameOnly,$mode,[bool]$Filter.CaseSensitive,[string]$Filter.ReviewPriority,[string]$Filter.ScanInvestigation)
             foreach($path in $paths){$CancellationToken.ThrowIfCancellationRequested();$writer.WriteLine($path);$total++}
         }
         $writer.Dispose();$writer=$null

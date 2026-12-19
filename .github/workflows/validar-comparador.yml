@@ -1,7 +1,9 @@
 name: Validar Comparador de Repositorios
+# Capacity certification is opt-in via the existing commit markers or dispatch inputs.
+# A successful standard run does not certify skipped capacity jobs.
 on:
   push:
-    branches: [main, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes]
+    branches: [main, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes, feat/comparador-varredura-personalizada]
   workflow_dispatch:
     inputs:
       reference_benchmark:
@@ -23,8 +25,29 @@ on:
 permissions:
   contents: read
 jobs:
+  scan-scope:
+    if: github.ref_name == 'feat/comparador-varredura-personalizada'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+        fixture: [Test-ScanScope, Test-ScanEarlyObservation, Test-ScanScopeWindow]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Independent scan scope fixture
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hostExe = (Get-Process -Id $PID).Path
+          & $hostExe -NoProfile -STA -File ".\ferramentas\comparador-repositorios\tests\${{ matrix.fixture }}.ps1"
+          if ($LASTEXITCODE -ne 0) { throw 'Scan scope fixture failed' }
   precision:
-    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes')
+    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada')
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -146,7 +169,7 @@ jobs:
         run: .\ferramentas\verificador-mock\tests\Test-AuditoriaEndpoints.ps1
 
   reference:
-    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-repositorios') && ((github.event_name == 'workflow_dispatch' && inputs.reference_benchmark) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[reference-benchmark]')))
+    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/comparador-varredura-personalizada') && ((github.event_name == 'workflow_dispatch' && inputs.reference_benchmark) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[reference-benchmark]')))
     runs-on: windows-latest
     needs: precision
     timeout-minutes: 90
@@ -158,7 +181,7 @@ jobs:
         shell: pwsh
         run: .\ferramentas\comparador-repositorios\tests\Measure-RepositoryComparison.ps1 -Profile Reference -Storage Both -Repetitions 1 | ConvertTo-Json -Depth 12
   zip563:
-    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/diagnostico-incompletudes') && ((github.event_name == 'workflow_dispatch' && inputs.zip563_benchmark) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[zip563-benchmark]')))
+    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada') && ((github.event_name == 'workflow_dispatch' && inputs.zip563_benchmark) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[zip563-benchmark]')))
     needs: [precision, portal]
     runs-on: windows-latest
     timeout-minutes: 90
@@ -177,7 +200,7 @@ jobs:
       - name: Synthetic Zip563 controlled load
         run: .\ferramentas\comparador-repositorios\tests\Measure-RepositoryComparison.ps1 -Profile Zip563 -Storage TemporaryFile -Repetitions 1 -MaxWorkers ${{ matrix.workers }} -DiskEvidenceBytes 8589934592 | ConvertTo-Json -Depth 12
   limit_recovery:
-    if: (github.ref_name == 'main' || github.ref_name == 'feat/diagnostico-incompletudes') && ((github.event_name == 'workflow_dispatch' && inputs.limit_recovery) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[limit-recovery]')))
+    if: (github.ref_name == 'main' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada') && ((github.event_name == 'workflow_dispatch' && inputs.limit_recovery) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[limit-recovery]')))
     needs: [precision, portal]
     runs-on: windows-latest
     timeout-minutes: 60
@@ -198,7 +221,7 @@ jobs:
           & $exe -NoProfile -STA -File .\ferramentas\comparador-repositorios\tests\Test-LimitRecovery.ps1 -MaxWorkers 4 -SerializationMode Workers -IncludeViewer
           if ($LASTEXITCODE -ne 0) { throw 'Capacity and WPF navigation regression failed' }
   zip563_dense:
-    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/diagnostico-incompletudes') && github.event_name == 'push' && contains(github.event.head_commit.message, '[zip563-dense]')
+    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada') && github.event_name == 'push' && contains(github.event.head_commit.message, '[zip563-dense]')
     needs: [precision, portal]
     runs-on: windows-latest
     timeout-minutes: 90
@@ -248,7 +271,7 @@ jobs:
         run: .\ferramentas\comparador-repositorios\tests\Test-OfflineBundleBrowser.ps1
 
   residual_capacity:
-    if: (github.ref_name == 'main' || github.ref_name == 'feat/diagnostico-incompletudes') && ((github.event_name == 'workflow_dispatch' && inputs.residual_capacity) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[residual-capacity]')))
+    if: (github.ref_name == 'main' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada') && ((github.event_name == 'workflow_dispatch' && inputs.residual_capacity) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[residual-capacity]')))
     needs: [precision, portal]
     runs-on: windows-latest
     timeout-minutes: 90

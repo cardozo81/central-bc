@@ -14,7 +14,7 @@ function New-BcComparisonSession {
         [ValidateRange(1,32000000)][long]$MaxCells=8000000,[ValidateRange(1,8)][int]$MaxWorkers=1,[ValidateSet('Coordinator','Workers')][string]$SerializationMode='Coordinator',[ValidateSet('InProcess','IsolatedZip','RetryZip')][string]$IsolationMode='InProcess',[hashtable]$PackageLimits=@{},
         [System.Threading.CancellationToken]$CancellationToken=[System.Threading.CancellationToken]::None,
         [switch]$ShowProgress,
-        [switch]$RetainDiagnosticPartial
+        [switch]$RetainDiagnosticPartial,[Collections.IDictionary]$ScanScope
     )
     $ErrorActionPreference='Stop'
     $id=[guid]::NewGuid().ToString('N')
@@ -41,7 +41,7 @@ function New-BcComparisonSession {
         }
         $store=[CentralBC.Comparator.IndexedEvidenceStore]::new($backing,$MaxEvidenceBytes,1000000,($storageMode -ceq 'TemporaryFile'))
         $backing=$null
-        Invoke-BcRepositoryObservation -A $A -B $B -MaxEntries $MaxEntries -MaxCaptureBytes $MaxCaptureBytes -MaxLines $MaxLines -MaxCells $MaxCells -MaxWorkers $MaxWorkers -PackageLimits $PackageLimits -CancellationToken $CancellationToken -ShowProgress:$ShowProgress -SerializePairs:($SerializationMode -ceq 'Workers') -SpoolDirectory $workspacePath -IsolationMode $IsolationMode -RecoverMemoryDiagnostic:($RetainDiagnosticPartial -and $storageMode -ceq 'TemporaryFile') | ForEach-Object {
+        Invoke-BcRepositoryObservation -ScanScope $ScanScope -A $A -B $B -MaxEntries $MaxEntries -MaxCaptureBytes $MaxCaptureBytes -MaxLines $MaxLines -MaxCells $MaxCells -MaxWorkers $MaxWorkers -PackageLimits $PackageLimits -CancellationToken $CancellationToken -ShowProgress:$ShowProgress -SerializePairs:($SerializationMode -ceq 'Workers') -SpoolDirectory $workspacePath -IsolationMode $IsolationMode -RecoverMemoryDiagnostic:($RetainDiagnosticPartial -and $storageMode -ceq 'TemporaryFile') | ForEach-Object {
             # switch sets $_ to the selector; preserve the pipeline object explicitly.
             $observationEvent=$_
             switch -CaseSensitive ($observationEvent.event){
@@ -115,6 +115,12 @@ function New-BcComparisonSession {
                         try{$store.AppendSpool($index.path,$index.alternatePath,$index.category,$index.contentKind,$index.incomplete,$spool,$index.sizeA,$index.sizeB,$index.hasDirectory,$observationEvent.packageCondition,$index.definitionReview,$CancellationToken)}
                         finally{$spool.Dispose()}
                     }else{$store.Append($index.path,$index.alternatePath,$index.category,$index.contentKind,$index.incomplete,$json,$index.sizeA,$index.sizeB,$index.hasDirectory,$observationEvent.packageCondition,$index.definitionReview,$CancellationToken)}
+                    if($state.initial.scanScope.coverage -ceq 'SelectedInvestigation'){
+                        $decision=if($index.scanInvestigation){[string]$index.scanInvestigation}elseif($index.incomplete -and $index.contentKind -ceq 'Zip'){'Indeterminate'}else{'NotApplicable'}
+                        $store.SetLastScanInvestigation($state.count+1,$decision,[string]$index.scanCorrespondence,[bool]$index.investigationIncomplete)
+                    }elseif(-not [string]::IsNullOrEmpty([string]$index.scanCorrespondence)){
+                        $store.SetLastVersionCorrespondence($state.count+1,[string]$index.scanCorrespondence)
+                    }
                     $state.storeAppendMs+=$clock.Elapsed.TotalMilliseconds-$mark
                     foreach($notice in @($observationEvent.supplementary)){if($null -ne $notice){$state.supplementary.Add($notice)}}
                     $state.count++;$state.currentPhase='Observation';$state.currentPath=$null
@@ -147,7 +153,8 @@ function New-BcComparisonSession {
                         }
                         $warning=if($store.PayloadBytes -ge ($MaxEvidenceBytes*0.8)){' | atenção: 80% ou mais da quota'}else{''}
                         Write-Progress -Id 5 -Activity 'Evidências armazenadas' -Status ('{0}/{1} itens | {2}/{3} MiB | incompletos {4}{5}{6}' -f $state.count,$state.initial.pairCount,$used,$limit,$state.incomplete,$freeText,$warning) -PercentComplete $percent
-                        Write-Progress -Id 7 -Activity 'Pares físicos' -Status ('{0}/{1} pares processados | restantes {2} | iguais {3} | diferentes {4}' -f $state.pairsProcessed,$state.initial.inventorySummary.commonPairs,($state.initial.inventorySummary.commonPairs-$state.pairsProcessed),$state.equal,$state.different) -PercentComplete -1
+                        $commonCount=if($state.initial.scanScope){$state.initial.scanScope.selectedCommonPairs}else{$state.initial.inventorySummary.commonPairs}
+                        Write-Progress -Id 7 -Activity 'Pares físicos' -Status ('{0}/{1} pares processados | restantes {2} | iguais {3} | diferentes {4}' -f $state.pairsProcessed,$commonCount,($commonCount-$state.pairsProcessed),$state.equal,$state.different) -PercentComplete -1
                         $state.lastProgressMs=$clock.ElapsedMilliseconds
                     }
                 }
@@ -159,6 +166,10 @@ function New-BcComparisonSession {
             }
         }
         if($null -eq $state.final){throw 'Missing Final event.'}
+        if($state.final.scanScope -and $state.initial){
+            $state.initial.scanScope=$state.final.scanScope
+            $state.initial.pairCount=$state.final.scanScope.selectedPairCount
+        }
         if($coordinatorNewIncomplete -gt 0 -and $state.final.status -cin @('ObservedStable','Partial')){
             $state.final.status='Partial'
             $state.final.inconclusivePairs+=$coordinatorNewIncomplete
@@ -237,10 +248,15 @@ function New-BcComparisonSession {
 }
 function Get-BcComparisonSessionPage {
     param([Parameter(Mandatory)]$Session,[string]$Category,[string]$Query,[switch]$IncompleteOnly,
-          [string]$ContentKind,
+          [string]$ContentKind,[string]$PackageCondition,[string]$ReviewPriority,
+          [ValidateSet('','Match','NoMatch','Indeterminate','NotApplicable')][string]$ScanInvestigation,
+          [switch]$FolderOnly,[string]$Directory='',[switch]$NameOnly,
+          [ValidateSet('Contains','Exact','Starts','Ends')][string]$SearchMode='Contains',[switch]$CaseSensitive,
           [ValidateRange(0,1000000)][int]$Offset=0,[ValidateRange(1,500)][int]$Limit=100)
     if($Session.status -cne 'ObservedStable' -or $null -eq $Session.store -or -not $Session.store.IsSealed){throw 'No sealed session.'}
-    $Session.store.Page($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$Offset,$Limit)
+    $Session.store.QueryPage($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,
+        [bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,
+        $Offset,$Limit,$ReviewPriority,$ScanInvestigation)
 }
 function Get-BcComparisonSessionDetail {
     param([Parameter(Mandatory)]$Session,[Parameter(Mandatory)][ValidateRange(1,1000000)][int]$Id)

@@ -11,9 +11,16 @@ param(
     [ValidateRange(1,268435456)][int]$MaxCaptureBytes=67108864,
     [ValidateRange(1,1000000)][int]$MaxLines=250000,
     [ValidateRange(1,32000000)][long]$MaxCells=8000000,[ValidateRange(1,8)][int]$MaxWorkers=1,[ValidateSet('Coordinator','Workers')][string]$SerializationMode='Coordinator',[ValidateSet('InProcess','IsolatedZip','RetryZip')][string]$IsolationMode='InProcess',[hashtable]$PackageLimits=@{},
-    [ValidateSet('Equal','Different','OnlyA','OnlyB','Directory','TypeConflict','Inconclusive')][string]$Category,
+    [ValidateSet('Equal','ExceptEqual','Different','OnlyA','OnlyB','Directory','TypeConflict','Inconclusive')][string]$Category,
     [ValidateSet('BinaryImage','SvgXml','BinaryDocument','Zip','DeclaredText','ExtensionlessCandidate','UnclassifiedBinary','Directory','Unclassified')][string]$ContentKind,
     [string]$Query,
+    [ValidateSet('PackagingOnly','InternalContentDifferent','NotEstablished')][string]$PackageCondition,
+    [ValidateSet('ReviewRelevant','ReviewDisregarded','ReviewHigh','ReviewIdeal','ReviewPoint','ReviewRecommendedVersion','ReviewRecommendedEol','ReviewRecommendedVersionEol','ReviewUndetermined','NoReviewTrigger')][string]$ReviewPriority,
+    [ValidateSet('','Match','NoMatch','Indeterminate','NotApplicable')][string]$ScanInvestigation,
+    [string]$Directory,
+    [switch]$FolderOnly,[switch]$NameOnly,[switch]$CaseSensitive,
+    [ValidateSet('Contains','Exact','Starts','Ends')][string]$SearchMode='Contains',
+    [Collections.IDictionary]$ScanScope,
     [ValidateRange(0,1000000)][int]$Offset=0,
     [ValidateRange(1,500)][int]$Limit=100,
     [ValidateRange(1,1000000)][int]$DetailId,
@@ -41,13 +48,21 @@ try{
     foreach($key in @('WorkspaceDirectory','MaxEvidenceBytes')){
         if($PSBoundParameters.ContainsKey($key)){$params[$key]=$PSBoundParameters[$key]}
     }
+    if($PSBoundParameters.ContainsKey('ScanScope')){$params.ScanScope=$ScanScope}
     $attempt=Invoke-BcCurrentComparison @params
     if(-not $attempt.replaced){
         $code=if($attempt.attempt.status -ceq 'Cancelled'){3}else{2}
         return [pscustomobject]@{contractVersion=1;code=$code;status=$attempt.attempt.status;id=$attempt.attempt.id;publishable=$false;diagnostic=$attempt.attempt.diagnostic;failureKind=$attempt.attempt.failureKind;failurePath=$attempt.attempt.failurePath;failurePhase=$attempt.attempt.failurePhase;parameters=$attempt.attempt.parameters;payloadBytes=$attempt.attempt.payloadBytes;maxEvidenceBytes=$attempt.attempt.maxEvidenceBytes;storageMode=$attempt.attempt.storageMode;incompleteCount=$attempt.attempt.incompleteCount;incompleteDiagnostics=$attempt.attempt.incompleteDiagnostics;diagnosticsTruncated=$attempt.attempt.diagnosticsTruncated;final=$attempt.attempt.final;rows=@()}
     }
     $session=$controller.current
-    $rows=@(Get-BcComparisonSessionPage -Session $session -Category $Category -ContentKind $ContentKind -Query $Query -Offset $Offset -Limit $Limit)
+    $pageParams=@{Session=$session;Offset=$Offset;Limit=$Limit}
+    foreach($key in @('Category','ContentKind','Query','PackageCondition','ReviewPriority','ScanInvestigation','Directory','SearchMode')){
+        if($PSBoundParameters.ContainsKey($key)){$pageParams[$key]=$PSBoundParameters[$key]}
+    }
+    if($FolderOnly){$pageParams.FolderOnly=$true}
+    if($NameOnly){$pageParams.NameOnly=$true}
+    if($CaseSensitive){$pageParams.CaseSensitive=$true}
+    $rows=@(Get-BcComparisonSessionPage @pageParams)
     $detail=$null
     if($PSBoundParameters.ContainsKey('DetailId')){
         $detail=Get-BcComparisonSessionDetail -Session $session -Id $DetailId | ConvertFrom-Json

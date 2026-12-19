@@ -22,7 +22,7 @@ Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System
 . (Join-Path $PSScriptRoot 'viewer.ps1')
 . (Join-Path $PSScriptRoot 'worker-progress.ps1')
 $controller=New-BcCurrentComparisonController
-$lastSelection=$null
+$lastSelection=Read-BcComparatorPreferences
 $lockLimit=$PSBoundParameters.ContainsKey('MaxEvidenceBytes')
 try{
     do{
@@ -34,7 +34,11 @@ try{
         foreach($key in $selection.Keys){$params[$key]=$selection[$key]}
         $phase='Iniciar ou concluir varredura'
         try{
-        $attempt=Show-BcWorkerProgress (Start-BcComparisonWorker @params)
+        $worker=Start-BcComparisonWorker @params
+        try{Save-BcComparatorPreferences $selection}catch{
+            [void][Windows.MessageBox]::Show(('A comparação foi iniciada, mas não foi possível salvar as preferências locais: '+$_.Exception.Message),'Central BC','OK','Warning')
+        }
+        $attempt=Show-BcWorkerProgress $worker
         if($attempt.replaced){
             $phase='Exibir resultado da varredura concluída'
             Show-BcComparisonViewer $controller.current -ExportLimits $exportLimits
@@ -53,6 +57,7 @@ try{
             if($failure.failurePath){[void]$diagnostic.AppendLine('Arquivo: '+$failure.failurePath)}
             if($failure.failureMemoryBefore){[void]$diagnostic.AppendLine('Memória do processo antes da serialização (amostra em bytes): '+(ConvertTo-Json $failure.failureMemoryBefore -Compress -Depth 3))}
             if($failure.failureMemoryAfter){[void]$diagnostic.AppendLine('Memória do processo após falha (amostra em bytes): '+(ConvertTo-Json $failure.failureMemoryAfter -Compress -Depth 3))}
+            if($failure.scanScope){[void]$diagnostic.AppendLine('Escopo executado: '+$failure.scanScope.summary)}
             if($failure.parameters){[void]$diagnostic.AppendLine('Limites efetivos: '+(ConvertTo-Json $failure.parameters -Compress -Depth 5))}
             if($null -ne $failure.plannedCount){[void]$diagnostic.AppendLine(('Itens armazenados: {0}/{1}' -f $failure.observedCount,$failure.plannedCount))}
             if($null -ne $failure.maxEvidenceBytes){
