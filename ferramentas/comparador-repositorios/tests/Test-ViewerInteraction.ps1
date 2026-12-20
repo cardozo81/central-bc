@@ -259,9 +259,18 @@ try{
     $session=New-BcComparisonSession -A $a -B $b
     Assert-True ($session.status -ceq 'ObservedStable') 'WPF fixture stable'
     $capturedCopies=[Collections.Generic.List[string]]::new()
+    $clipboardProbe=@{blocked=1;attempts=0}
     $logDirectory=Join-Path $root 'session logs'
     [void][IO.Directory]::CreateDirectory($logDirectory)
-    Show-BcComparisonViewer $session -EngineeringClipboard {param($value) $capturedCopies.Add($value)} -EngineeringExportSelection {param($scope) @{Directory=$logDirectory}} -EngineeringInteractionTest {
+    Show-BcComparisonViewer $session -EngineeringClipboard {
+        param($value)
+        $clipboardProbe.attempts++
+        if($clipboardProbe.blocked){
+            $clipboardProbe.blocked--
+            throw [Runtime.InteropServices.COMException]::new('Synthetic clipboard contention',-2147221040)
+        }
+        $capturedCopies.Add($value)
+    } -EngineeringExportSelection {param($scope) @{Directory=$logDirectory}} -EngineeringInteractionTest {
         param($window,$controls)
         Assert-True ($controls.Category.SelectedItem.Key -ceq 'ExceptEqual' -and $controls.Category.SelectedItem.Label -ceq 'Todas as divergências e pendências' -and $controls.Files.Items.Count -eq 1) 'Default ExceptEqual applied before initial display'
         Assert-True ($controls.Category.Items[1].Key -ceq 'Different' -and $controls.Category.Items[1].Label -ceq 'Arquivos diferentes') 'Translated filter label retains contract key'
@@ -332,7 +341,7 @@ try{
         $window.FindName('ToggleSessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($window.FindName('SessionDetailsPopup').PlacementTarget -eq $window.FindName('ToggleSessionDetails')) 'Session details follow the header trigger'
         $window.FindName('CopySessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
-        Assert-True ($capturedCopies[0] -ceq $controls.Roots.Text) 'Session details copy selectable captured information'
+        Assert-True ($capturedCopies[0] -ceq $controls.Roots.Text -and $clipboardProbe.attempts -eq 2) 'Session details copy selectable captured information'
         Assert-True ($controls.ExportPanel.Visibility -eq 'Collapsed' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed') 'Opening session details leaves both optional panels closed'
         $window.FindName('SessionDetails').IsExpanded=$false
         if($env:BC_VIEWER_CAPTURE_DIRECTORY){
@@ -411,6 +420,12 @@ try{
         $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[0],$controls.Split.Columns[4]))
         $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($capturedCopies.Count -eq 2 -and $controls.Status.Text.Contains('único lado')) 'Mixed A/B selection is rejected without changing clipboard'
+        $copyRowsB=@($controls.Split.Items | Where-Object {$null -ne $_.lineB} | Select-Object -First 2)
+        $controls.Split.SelectedCells.Clear()
+        foreach($row in $copyRowsB){$controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($row,$controls.Split.Columns[4]))}
+        $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $literalB=($copyRowsB|ForEach-Object {Get-BcSplitCapturedLineForCopy $_ -Side B}) -join ''
+        Assert-True ($capturedCopies.Count -eq 3 -and $capturedCopies[2] -ceq $literalB -and $controls.CopyLine.Content.Contains('B')) 'Multiple captured lines from B retain the displayed order and side'
         $controls.FoldContext.IsChecked=$true
         $controls.FoldContext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $controls.Mode.SelectedIndex=1
@@ -426,12 +441,27 @@ try{
         foreach($row in $unifiedCopyRows){[void]$controls.Unified.SelectedItems.Add($row)}
         $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $literalUnified=($unifiedCopyRows|ForEach-Object {Get-BcCapturedLineForCopy $_}) -join ''
-        Assert-True ($capturedCopies.Count -eq 3 -and $capturedCopies[2] -ceq $literalUnified) ('Unified mode preserves multiline selection: '+$controls.Status.Text)
+        Assert-True ($capturedCopies.Count -eq 4 -and $capturedCopies[3] -ceq $literalUnified) ('Unified mode preserves multiline selection: '+$controls.Status.Text)
         $controls.FoldContext.IsChecked=$true
         $controls.FoldContext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True (@($controls.Unified.ItemsSource|Where-Object {$_.kind -ceq 'Context'}).Count -eq 2) 'Refold context event'
         $controls.Files.SelectedIndex=-1;$controls.Files.SelectedIndex=0
         Assert-True ($controls.Mode.SelectedIndex -eq 1 -and $controls.Unified.ItemsSource.Count -gt 0) 'User diff mode survives reselection'
+        $human=$window.FindName('HumanReviewFilter')
+        $mark=$window.FindName('MarkFileReviewed')
+        $reviewClick=[Windows.Controls.Primitives.ButtonBase]::ClickEvent
+        $mark.RaiseEvent([Windows.RoutedEventArgs]::new($reviewClick))
+        Assert-True ($controls.Files.SelectedItem.HumanReviewLabel -ceq 'Revisado' -and $controls.Files.SelectedItem.ReviewPriority -ceq 'ReviewHigh') 'Human review is independent of automatic priority'
+        $human.SelectedValue='Pending'
+        Assert-True ($controls.Files.Items.Count -eq 0) 'Reviewed file leaves the pending recorte'
+        $human.SelectedValue='Reviewed'
+        Assert-True ($controls.Files.Items.Count -eq 1 -and $controls.Files.Items[0].HumanReviewLabel -ceq 'Revisado') 'Reviewed filter restores the recorded status'
+        $controls.Files.SelectedIndex=0
+        $mark.RaiseEvent([Windows.RoutedEventArgs]::new($reviewClick))
+        Assert-True ($controls.Files.Items.Count -eq 0) 'Undo removes the reviewed row'
+        $human.SelectedValue='Pending'
+        Assert-True ($controls.Files.Items.Count -eq 1) 'Undone review returns to pending'
+        $human.SelectedIndex=0
         $performanceReport=New-BcPerformanceReport $session
         $window.Show()
         Show-BcPerformanceReportWindow $session $window $performanceReport {param($value) $capturedCopies.Add($value)} {param($scope) @{Directory=$logDirectory}} {

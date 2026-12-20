@@ -84,7 +84,7 @@ for($i=0;$i -lt $xamlBlocks.Count;$i++){
             if($window.WindowState -ne [Windows.WindowState]::Maximized){throw 'Viewer does not start maximized.'}
             $files=$window.FindName('Files')
             if(-not $files.EnableRowVirtualization -or -not $files.EnableColumnVirtualization){throw 'Lost file-list virtualization.'}
-            if($files.Columns.Count -ne 10){throw 'File column inventory changed.'}
+            if($files.Columns.Count -ne 11){throw 'File column inventory changed.'}
             foreach($g in @($files,$window.FindName('Members'))){
                 foreach($side in @('A','B')){
                     $column=@($g.Columns|Where-Object Header -ceq ('Tamanho '+$side))[0]
