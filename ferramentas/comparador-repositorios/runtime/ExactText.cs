@@ -1644,9 +1644,44 @@ namespace CentralBC.Comparator {
                 }
             }
         }
-        // Only a single removed/added line within an edit block is aligned.
-        // Multi-line blocks are intentionally not guessed: entire rows remain
-        // changed, with explicit unaligned status. No semantic line matching.
+        private static HashSet<string> InlineTokens(string text) {
+            var set=new HashSet<string>(StringComparer.Ordinal);
+            var token=new StringBuilder();
+            foreach(char c in text) {
+                if(Char.IsLetterOrDigit(c)||c=='_') token.Append(Char.ToUpperInvariant(c));
+                else { if(token.Length>=3)set.Add(token.ToString()); token.Clear(); }
+            }
+            if(token.Length>=3)set.Add(token.ToString());
+            return set;
+        }
+        private static int InlineScore(HashSet<string> a,HashSet<string> b) {
+            if(a.Count==0||b.Count==0)return 0;
+            int common=0;foreach(string word in a)if(b.Contains(word))common++;
+            // A shared identifier/value label is meaningful evidence; punctuation,
+            // whitespace and short generic fragments never create a candidate.
+            return common==0?0:(common*1000)/(a.Count+b.Count-common);
+        }
+        private static void ApplyInlinePair(DiffRow a,DiffRow b,long cost,CancellationToken token) {
+            int prefix,lengthA,lengthB;
+            long budget=cost;
+            if(!InlineMiddle(a.Text,b.Text,ref budget,token,out prefix,out lengthA,out lengthB,out cost)) {
+                a.InlineStatus=b.InlineStatus="Inconclusive";return;
+            }
+            DiffResult script=CompareUnits(Scalars(a.Text.Substring(prefix,lengthA)),Scalars(b.Text.Substring(prefix,lengthB)),cost,token);
+            if(script.Status!="Complete"){a.InlineStatus=b.InlineStatus="Inconclusive";return;}
+            var left=new List<TextSpan>();var right=new List<TextSpan>();int offsetA=prefix,offsetB=prefix;
+            foreach(DiffRow part in script.Rows) {
+                if(part.Kind=="Remove")AppendSpan(left,offsetA,part.Text.Length);
+                if(part.Kind=="Add")AppendSpan(right,offsetB,part.Text.Length);
+                if(part.Kind!="Add")offsetA+=part.Text.Length;
+                if(part.Kind!="Remove")offsetB+=part.Text.Length;
+            }
+            a.ChangedSpans=left.ToArray();b.ChangedSpans=right.ToArray();
+            a.AlignedLine=b.LineB;b.AlignedLine=a.LineA;a.InlineStatus=b.InlineStatus="Complete";
+        }
+        // Multi-line blocks are paired only when a significant token gives each
+        // endpoint a unique mutual best match. Small bounded blocks keep this
+        // contextual pass deterministic; ambiguous/large blocks retain safe rows.
         private static void AddInline(DiffResult result,long maxCells,CancellationToken token) {
             long remaining=Math.Min(maxCells,4000000);
             bool limited=false,unaligned=false;
@@ -1663,30 +1698,44 @@ namespace CentralBC.Comparator {
                     else { b=rows[i]; additions++; }
                     i++;
                 }
-                if(removals!=1 || additions!=1) {
-                    bool mixed=removals>0 && additions>0;
-                    if(mixed) unaligned=true;
-                    for(int j=start;j<i;j++) rows[j].InlineStatus=mixed?"UnalignedBlock":"WholeLine";
+                if(removals==1 && additions==1) {
+                    long cost;
+                    ApplyInlinePair(a,b,remaining,token);
+                    if(a.InlineStatus=="Inconclusive")limited=true;
+                    else {
+                        // InlineMiddle already charged its bounded work; preserve
+                        // a conservative remaining budget across subsequent rows.
+                        cost=(long)Math.Max(1,Math.Max(a.Text.Length,b.Text.Length));
+                        remaining=Math.Max(0,remaining-cost);
+                    }
                     continue;
                 }
-                int prefix,lengthA,lengthB;long cost;
-                if(!InlineMiddle(a.Text,b.Text,ref remaining,token,out prefix,out lengthA,out lengthB,out cost)) {
-                    a.InlineStatus=b.InlineStatus="Inconclusive"; limited=true; continue;
+                bool mixed=removals>0&&additions>0;
+                if(mixed&&removals<=32&&additions<=32&&(long)removals*additions<=512) {
+                    var leftRows=new List<DiffRow>();var rightRows=new List<DiffRow>();
+                    for(int j=start;j<i;j++)if(rows[j].Kind=="Remove")leftRows.Add(rows[j]);else rightRows.Add(rows[j]);
+                    var lt=leftRows.ConvertAll(x=>InlineTokens(x.Text));var rt=rightRows.ConvertAll(x=>InlineTokens(x.Text));
+                    var scores=new int[leftRows.Count,rightRows.Count];
+                    for(int x=0;x<leftRows.Count;x++)for(int y=0;y<rightRows.Count;y++)scores[x,y]=InlineScore(lt[x],rt[y]);
+                    var pairs=new List<Tuple<int,int>>();int last=-1;
+                    for(int x=0;x<leftRows.Count;x++) {
+                        int best=0,bestY=-1,ties=0;
+                        for(int y=last+1;y<rightRows.Count;y++)if(scores[x,y]>best){best=scores[x,y];bestY=y;ties=1;}else if(scores[x,y]==best&&best>0)ties++;
+                        if(bestY<0||ties!=1)continue;
+                        int reverse=0,reverseX=-1,reverseTies=0;
+                        for(int q=0;q<leftRows.Count;q++)if(scores[q,bestY]>reverse){reverse=scores[q,bestY];reverseX=q;reverseTies=1;}else if(scores[q,bestY]==reverse&&reverse>0)reverseTies++;
+                        if(reverseX!=x||reverseTies!=1)continue;
+                        pairs.Add(Tuple.Create(x,bestY));last=bestY;
+                    }
+                    foreach(var pair in pairs) {
+                        if(remaining<=0){limited=true;break;}
+                        DiffRow x=leftRows[pair.Item1],y=rightRows[pair.Item2];
+                        ApplyInlinePair(x,y,remaining,token);
+                        if(x.InlineStatus=="Inconclusive")limited=true;else remaining=Math.Max(0,remaining-Math.Max(1,Math.Max(x.Text.Length,y.Text.Length)));
+                    }
                 }
-                DiffResult script=CompareUnits(Scalars(a.Text.Substring(prefix,lengthA)),
-                    Scalars(b.Text.Substring(prefix,lengthB)),cost,token);
-                if(script.Status!="Complete") { a.InlineStatus=b.InlineStatus="Inconclusive"; limited=true; continue; }
-                var left=new List<TextSpan>(); var right=new List<TextSpan>();
-                int offsetA=prefix,offsetB=prefix;
-                foreach(DiffRow part in script.Rows) {
-                    if(part.Kind=="Remove") AppendSpan(left,offsetA,part.Text.Length);
-                    if(part.Kind=="Add") AppendSpan(right,offsetB,part.Text.Length);
-                    if(part.Kind!="Add") offsetA+=part.Text.Length;
-                    if(part.Kind!="Remove") offsetB+=part.Text.Length;
-                }
-                a.ChangedSpans=left.ToArray(); b.ChangedSpans=right.ToArray();
-                a.AlignedLine=b.LineB; b.AlignedLine=a.LineA;
-                a.InlineStatus=b.InlineStatus="Complete";
+                if(mixed)unaligned=true;
+                for(int j=start;j<i;j++)if(rows[j].InlineStatus!="Complete")rows[j].InlineStatus=mixed?"UnalignedBlock":"WholeLine";
             }
             result.InlineStatus=limited?"Inconclusive":unaligned?"UnalignedBlocks":"Complete";
             result.InlineDiagnostic=limited?"Inline work/length budget exceeded; original line diff retained.":

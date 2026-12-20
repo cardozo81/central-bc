@@ -1480,7 +1480,7 @@ $a=if($pair[0].kind -ceq 'Remove'){$pair[0]}else{$pair[1]}
             [pscustomobject]@{kind='Aligned';index=$Index;lineA=$a.lineA;lineB=$b.lineB;
                 textA=$a.textA;textB=$b.textB;endingA=$a.endingA;endingB=$b.endingB;
                 segmentsA=$a.segmentsA;segmentsB=$b.segmentsB;originalA=$a.original;originalB=$b.original;
-                eolOnly=($a.eolOnly -and $b.eolOnly);toneA=$(if($a.eolOnly -and $b.eolOnly){'Equal'}else{'Remove'});toneB=$(if($a.eolOnly -and $b.eolOnly){'Equal'}else{'Add'})}
+                eolOnly=($a.eolOnly -and $b.eolOnly);changeLabel=$(if($a.eolOnly -and $b.eolOnly){'EOL alterado'}else{'Linha alterada'});toneA=$(if($a.eolOnly -and $b.eolOnly){'Equal'}else{'Changed'});toneB=$(if($a.eolOnly -and $b.eolOnly){'Equal'}else{'Changed'})}
 }
 function ConvertTo-BcSplitSingleDisplayRow($row){
 $row|Add-Member -NotePropertyName toneA -NotePropertyValue $(if($row.kind -ceq 'Remove'){'Remove'}else{'Equal'})
