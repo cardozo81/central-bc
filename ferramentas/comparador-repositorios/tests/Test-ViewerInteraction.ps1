@@ -313,7 +313,11 @@ try{
         $aligned=@($controls.Split.ItemsSource|Where-Object {$_.kind -ceq 'Aligned'})
         Assert-True ($aligned.Count -eq 1 -and $aligned[0].textA -ceq 'before' -and $aligned[0].textB -ceq 'after') 'Native split official aligned pair'
         Assert-True (-not $controls.Split.CanUserReorderColumns) 'Split columns fixed to preserve side identity'
-        Assert-True ($window.FindName('SideMetadataA').Text.Contains('sample.skye') -and $window.FindName('SideMetadataB').Text.Contains('SHA-256:')) 'Bilateral fields display sealed paths and hashes'
+        $metadataA=$window.FindName('SideMetadataA')
+        $metadataB=$window.FindName('SideMetadataB')
+        $textA=[Windows.Documents.TextRange]::new($metadataA.Document.ContentStart,$metadataA.Document.ContentEnd).Text
+        $textB=[Windows.Documents.TextRange]::new($metadataB.Document.ContentStart,$metadataB.Document.ContentEnd).Text
+        Assert-True ($textA.Contains('sample.skye') -and $textB.Contains('SHA-256:')) 'Bilateral fields display sealed paths and hashes'
         $themeClick=[Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)
         $preserved=$controls.Files.SelectedItem
         $controls.ThemeToggle.RaiseEvent($themeClick)
@@ -353,7 +357,7 @@ try{
             $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Set-BcViewerTheme $window $true
             Save-BcViewerRender $window 'escuro-filtros' 1366 768 1.5
-            Assert-True ($window.FindName('Header').ActualHeight -gt 0 -and $controls.Split.ActualHeight -gt 0 -and $controls.AdvancedPanel.ActualHeight -gt 0) "Advanced panel remains reachable at effective 150% scale: header=$($window.FindName('Header').ActualHeight), filters=$($controls.AdvancedPanel.ActualHeight), diff=$($controls.Split.ActualHeight)"
+            Assert-True ($window.FindName('Header').ActualHeight -gt 0 -and $controls.Split.ActualHeight -gt 0 -and $window.FindName('AdvancedPopup').PlacementTarget -eq $controls.ShowAdvanced) "Advanced panel remains reachable at effective 150% scale: header=$($window.FindName('Header').ActualHeight), filters=$($controls.AdvancedPanel.ActualHeight), diff=$($controls.Split.ActualHeight)"
             $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Set-BcViewerTheme $window $false
         }
@@ -370,7 +374,18 @@ try{
         $controls.WrapLines.IsChecked=$true;$controls.WrapLines.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Split.Tag -ceq 'Wrap' -and $controls.Split.Columns[1].Width.IsStar -and [object]::ReferenceEquals($source,$controls.Split.ItemsSource)) 'Visual wrapping does not reproject evidence'
         $controls.WrapLines.IsChecked=$false;$controls.WrapLines.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
-        Assert-True ($controls.Split.Columns[1].Width.IsSizeToCells -and $controls.Split.Tag -ceq 'Scroll') 'Long line mode uses content width with local scrolling'
+        $horizontalA=$window.FindName('SplitScrollA')
+        $horizontalB=$window.FindName('SplitScrollB')
+        Assert-True ($controls.Split.Columns[1].Width.IsStar -and $controls.Split.Tag -ceq 'Scroll' -and $horizontalA.Visibility -eq 'Visible') 'Independent horizontal scrolling retains bounded split columns'
+        $horizontalA.Maximum=100;$horizontalB.Maximum=200
+        $horizontalA.Value=25
+        Assert-True ($horizontalB.Value -eq 0) 'Side B remains unchanged while synchronization is off'
+        $window.FindName('SyncSplitScroll').IsChecked=$true
+        $horizontalA.Value=50
+        Assert-True ($horizontalB.Value -eq 100) 'A to B proportional alignment'
+        $horizontalB.Value=150
+        Assert-True ($horizontalA.Value -eq 75) 'B to A proportional alignment'
+        $window.FindName('SyncSplitScroll').IsChecked=$false
         $controls.ZoomIn.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Split.FontSize -eq 14 -and $controls.WorkbookRows.FontSize -eq 14 -and $controls.ConfirmedMatches.FontSize -eq 14) 'Evidence zoom applies across tabs'
         $controls.ZoomReset.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))

@@ -95,12 +95,15 @@ for($i=0;$i -lt $xamlBlocks.Count;$i++){
                 }
             }
             if(-not $window.Resources.Contains('BcEvidenceCell')){throw 'Missing shared accessible cell style.'}
-            foreach($name in @('Selected','MemberContext','ImagePropertiesA','ImagePropertiesB','SideMetadataA','SideMetadataB','Roots')){
+            foreach($name in @('Selected','MemberContext','ImagePropertiesA','ImagePropertiesB','Roots')){
                 $field=$window.FindName($name)
                 if($field -isnot [Windows.Controls.TextBox] -or -not $field.IsReadOnly -or -not $field.Focusable){throw "Integral context not keyboard accessible: $name"}
             }
             foreach($name in @('MemberOpenWorkbook','MemberOpenImage','MemberBackPackage')){
                 if($window.FindName($name).IsEnabled){throw "Member action available without selection: $name"}
+            }
+            foreach($name in @('SideMetadataA','SideMetadataB')){
+                if($window.FindName($name) -isnot [Windows.Controls.RichTextBox] -or -not $window.FindName($name).IsReadOnly){throw "Selectable metadata missing: $name"}
             }
             if($window.FindName('AdvancedPanel').Visibility -ne [Windows.Visibility]::Collapsed){throw 'Advanced filters not collapsed initially.'}
             if($window.FindName('Split').Columns.Count -ne 6){throw 'Split diff contract changed.'}
