@@ -1581,7 +1581,7 @@ function Show-BcComparisonViewer {
     })
     foreach($item in $memberPathMenu.Items){$item.Add_Click({param($sender,$e)
         try{
-            $target=$sender.Parent.PlacementTarget
+            $target=$memberPathMenu.PlacementTarget
             $entry=if($target -is [Windows.Controls.DataGridRow]){$target.DataContext}else{$controls.Members.SelectedItem}
             if($null -eq $entry){throw 'Selecione um membro ZIP.'}
             $index=$memberPathMenu.Items.IndexOf($sender)
