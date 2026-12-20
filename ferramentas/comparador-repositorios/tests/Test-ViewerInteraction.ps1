@@ -325,13 +325,15 @@ try{
         Assert-True ($controls.AdvancedPanel.Visibility -eq 'Visible') 'Advanced filters are visible on request'
         $controls.ShowExports.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.ExportPanel.Visibility -eq 'Visible' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed' -and $window.FindName('ExportPopup').PlacementTarget -eq $controls.ShowExports) 'Export panel follows its trigger and replaces advanced filters'
-        $window.FindName('ShowSessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
-        Assert-True ($window.FindName('SessionDetailsPopup').PlacementTarget -eq $window.FindName('ShowSessionDetails')) 'Session details follow the rail trigger'
+        $window.FindName('ToggleSessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        Assert-True ($window.FindName('SessionDetailsPopup').PlacementTarget -eq $window.FindName('ToggleSessionDetails')) 'Session details follow the header trigger'
         $window.FindName('CopySessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($capturedCopies[0] -ceq $controls.Roots.Text) 'Session details copy selectable captured information'
         Assert-True ($controls.ExportPanel.Visibility -eq 'Collapsed' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed') 'Opening session details leaves both optional panels closed'
         $window.FindName('SessionDetails').IsExpanded=$false
         if($env:BC_VIEWER_CAPTURE_DIRECTORY){
+            [void][IO.Directory]::CreateDirectory($env:BC_VIEWER_CAPTURE_DIRECTORY)
+            [IO.File]::WriteAllText((Join-Path $env:BC_VIEWER_CAPTURE_DIRECTORY 'desempenho-volumetria.txt'),(New-BcPerformanceReport $session),[Text.UTF8Encoding]::new($false))
             $captures=@(
                 @{name='claro-1366';width=1366;height=768;scale=1.0;dark=$false},
                 @{name='escuro-1366';width=1366;height=768;scale=1.25;dark=$true},
@@ -415,6 +417,17 @@ try{
         Assert-True (@($controls.Unified.ItemsSource|Where-Object {$_.kind -ceq 'Context'}).Count -eq 2) 'Refold context event'
         $controls.Files.SelectedIndex=-1;$controls.Files.SelectedIndex=0
         Assert-True ($controls.Mode.SelectedIndex -eq 1 -and $controls.Unified.ItemsSource.Count -gt 0) 'User diff mode survives reselection'
+        $performanceReport=New-BcPerformanceReport $session
+        Show-BcPerformanceReportWindow $session $window $performanceReport {param($value) $capturedCopies.Add($value)} {param($scope) @{Directory=$logDirectory}} {
+            param($reportWindow)
+            $click=[Windows.Controls.Primitives.ButtonBase]::ClickEvent
+            $reportWindow.FindName('CopyReport').RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($capturedCopies[$capturedCopies.Count-1] -ceq $performanceReport) 'Performance report copies the full session text'
+            $reportWindow.FindName('ExportReport').RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $status=$reportWindow.FindName('ReportStatus').Text
+            $reports=@(Get-ChildItem -LiteralPath $logDirectory -File | Where-Object {$status.EndsWith($_.FullName)})
+            Assert-True ($reports.Count -eq 1 -and [IO.File]::ReadAllText($reports[0].FullName) -ceq $performanceReport) "Performance report exports exact text: $status"
+        }
     }
     # Isolated metadata and actual context-menu actions, without touching
     # the runner clipboard. A right-click target is intentionally not selected.

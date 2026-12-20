@@ -238,6 +238,13 @@ function Compare-BcCapturedPackage {
     $ErrorActionPreference='Stop'
     if($MaxHistoryXmlCharacters -eq 0){$MaxHistoryXmlCharacters=$MaxXmlCharacters}
     if($null -eq $StageTimings){$StageTimings=@{}}
+    if(-not $StageTimings.Contains('zipPackagesA')){
+        foreach($origin in @('A','B')){
+            foreach($counter in @('zipPackages','zipIdentified','zipMembers','zipMemberBytes','zipExtraBytes')){
+                $StageTimings[$counter+$origin]=0L
+            }
+        }
+    }
     if($null -eq $Budget){$Budget=@{entriesA=$MaxEntries;entriesB=$MaxEntries;bytesA=$MaxTotalBytes;bytesB=$MaxTotalBytes;remainingRows=$MaxResultRows}}
     # Only the maximum configured legacy cardinalities enable the independent
     # equal-context reserve. Smaller operator limits and RAM contracts remain
@@ -287,7 +294,15 @@ function Compare-BcCapturedPackage {
             # Absent side has no archive, no hash and no Definition.
             $missing=[pscustomobject]@{archive=$null;index=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal);paths=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)}
             $left=if($ExclusiveSide -ceq 'B'){$missing}else{Open-BcComparisonPackage $Captured.Left.Bytes $MaxEntries $MaxEntryBytes $MaxTotalBytes $Budget 'A' $CancellationToken}
+            if($left.archive){
+                $StageTimings['zipPackagesA']++
+                $StageTimings['zipIdentifiedA']+=[long]$left.index.Count
+            }
             $right=if($ExclusiveSide -ceq 'A'){$missing}else{Open-BcComparisonPackage $Captured.Right.Bytes $MaxEntries $MaxEntryBytes $MaxTotalBytes $Budget 'B' $CancellationToken}
+            if($right.archive){
+                $StageTimings['zipPackagesB']++
+                $StageTimings['zipIdentifiedB']+=[long]$right.index.Count
+            }
         }finally{$StageTimings['zipOpenAndValidateMs']+=$stageClock.Elapsed.TotalMilliseconds-$mark}
         $conflicts=New-Object 'System.Collections.Generic.List[object]'
         [string[]]$pathKeys=@($left.paths.Keys);[Array]::Sort($pathKeys,[StringComparer]::Ordinal)
@@ -310,6 +325,8 @@ function Compare-BcCapturedPackage {
                         foreach($member in $package.index.Values){
                             $CancellationToken.ThrowIfCancellationRequested()
                             $verified=Read-BcVerifiedPackageEntry $member $MaxEntryBytes $CancellationToken $false
+                            $StageTimings['zipMembers'+$package.side]++
+                            $StageTimings['zipMemberBytes'+$package.side]+=[long]$verified.size
                             $StageTimings['zipReadAndDecompressMs']+=$verified.readAndDecompressMs
                             $StageTimings['zipCrcMs']+=$verified.crcMs
                             $StageTimings['zipShaMs']+=$verified.shaMs
@@ -372,12 +389,16 @@ function Compare-BcCapturedPackage {
                     if($commentMember -and $detailSelected -and $left.index[$key].record.Length -le $MaxXmlBytes){$capture=$true}
                     if($exclusiveWorkbookCandidate -and $left.index[$key].record.Length -le [Math]::Min([Math]::Min(8388608,$MaxCaptureBytes),$previewTreeBudget.previewBytes) -and $previewTreeBudget.remainingRows -gt 0){$capture=$true}
                     $x=Read-BcVerifiedPackageEntry $left.index[$key] $MaxEntryBytes $CancellationToken ($capture -and -not $deferCapture)
+                    $StageTimings['zipMembersA']++
+                    $StageTimings['zipMemberBytesA']+=[long]$x.size
                 }
                 if($right.index.ContainsKey($key)){
                     $capture=$needsStructure -or $needsPairCapture -or ($textCandidate -and $right.index[$key].record.Length -le $Budget.previewBytes -and $Budget.previewLines -gt 0) -or ($needsExclusiveZipCapture -and $right.index[$key].record.Length -le [Math]::Min($MaxCaptureBytes,$previewTreeBudget.previewBytes)) -or ($imageCandidate -and $imageLimit -gt 0 -and $right.index[$key].record.Length -le $imageLimit)
                     if($commentMember -and $detailSelected -and $right.index[$key].record.Length -le $MaxXmlBytes){$capture=$true}
                     if($exclusiveWorkbookCandidate -and $right.index[$key].record.Length -le [Math]::Min([Math]::Min(8388608,$MaxCaptureBytes),$previewTreeBudget.previewBytes) -and $previewTreeBudget.remainingRows -gt 0){$capture=$true}
                     $y=Read-BcVerifiedPackageEntry $right.index[$key] $MaxEntryBytes $CancellationToken ($capture -and -not $deferCapture)
+                    $StageTimings['zipMembersB']++
+                    $StageTimings['zipMemberBytesB']+=[long]$y.size
                 }
             }finally{$StageTimings['zipMemberReadCrcShaMs']+=$stageClock.Elapsed.TotalMilliseconds-$mark}
             foreach($verified in @($x,$y)){
@@ -399,6 +420,8 @@ function Compare-BcCapturedPackage {
                         $oldA=$x.sha256;$oldB=$y.sha256
                         $x=Read-BcVerifiedPackageEntry $left.index[$key] $MaxEntryBytes $CancellationToken $true
                         $y=Read-BcVerifiedPackageEntry $right.index[$key] $MaxEntryBytes $CancellationToken $true
+                        $StageTimings['zipExtraBytesA']+=[long]$x.size
+                        $StageTimings['zipExtraBytesB']+=[long]$y.size
                         if($x.sha256 -cne $oldA -or $y.sha256 -cne $oldB){throw 'ZIP member hash changed between verified reads.'}
                         foreach($verified in @($x,$y)){
                             $StageTimings['zipReadAndDecompressMs']+=$verified.readAndDecompressMs

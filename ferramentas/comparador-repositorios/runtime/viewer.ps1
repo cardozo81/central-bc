@@ -1,5 +1,6 @@
 ﻿# Native WPF candidate. Sealed evidence; only explicit raster previews may reread hash-verified local sources.
 . (Join-Path $PSScriptRoot 'presentation.ps1')
+. (Join-Path $PSScriptRoot 'performance-report.ps1')
 . (Join-Path $PSScriptRoot 'svg-preview.ps1')
 . (Join-Path $PSScriptRoot 'bundle-export.ps1')
 . (Join-Path $PSScriptRoot 'comparison-worker.ps1')
@@ -407,7 +408,7 @@ function Show-BcComparisonViewer {
           <TextBlock Text="Resultados" Foreground="{DynamicResource BcNavigationText}" FontWeight="SemiBold"/>
         </StackPanel></Border>
         <Button Style="{StaticResource BcRailButton}" Name="IncompleteDiagnostics" Tag="{StaticResource BcIconClock}" Content="Diagnóstico" IsEnabled="False" ToolTip="Consolidar causas dos arquivos incompletos da sessão atual" AutomationProperties.Name="Diagnóstico de incompletudes"/>
-        <Button Name="ShowSessionDetails" Style="{StaticResource BcRailButton}" Tag="{StaticResource BcIconSettings}" Content="Configuração" ToolTip="Consultar a configuração usada nesta sessão" AutomationProperties.Name="Consultar a configuração usada nesta sessão"/>
+        <Button Name="ShowPerformanceReport" Style="{StaticResource BcRailButton}" Tag="{StaticResource BcIconSettings}" Content="Desempenho e Volumetria" ToolTip="Abrir indicadores da execução" AutomationProperties.Name="Desempenho e Volumetria"/>
         <Button Name="ViewerHelp" Style="{StaticResource BcRailButton}" Tag="{StaticResource BcIconHelp}" Content="Ajuda" ToolTip="Abrir o manual local do comparador" AutomationProperties.Name="Abrir o manual local do comparador"/>
       </StackPanel>
     </DockPanel>
@@ -651,15 +652,17 @@ function Show-BcComparisonViewer {
     $toggleSessionDetails={
         param($sender,$e)
         if($state.focusMode){$state.focusMode=$false;Update-BcEvidenceLayout}
-        $fromRail=$sender -eq $window.FindName('ShowSessionDetails')
         $sessionPopup.PlacementTarget=$sender
-        $sessionPopup.Placement=if($fromRail){'Right'}else{'Bottom'}
-        $window.FindName('SessionDetailsTitle').Text=if($fromRail){'Configuração da sessão'}else{'Detalhes da sessão'}
         $sessionDetails.IsExpanded=-not $sessionDetails.IsExpanded
         if($sessionDetails.IsExpanded){[void]$controls.Roots.Focus()}
     }
-    $window.FindName('ShowSessionDetails').Add_Click($toggleSessionDetails)
     $window.FindName('ToggleSessionDetails').Add_Click($toggleSessionDetails)
+    $window.FindName('ShowPerformanceReport').Add_Click({
+        try{
+            $report=New-BcPerformanceReport $Session
+            Show-BcPerformanceReportWindow $Session $window $report $EngineeringClipboard $EngineeringExportSelection
+        }catch{$controls.Status.Text='Falha ao apresentar relatório de desempenho: '+$_.Exception.Message}
+    })
     $manualPath=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../manuais/comparador-repositorios/index.html'))
     $window.FindName('ViewerHelp').Add_Click({
         try{Start-Process -FilePath $manualPath -ErrorAction Stop}
@@ -2145,4 +2148,57 @@ function Show-BcIncompleteDiagnostics {
     if($EngineeringInteractionTest){try{& $EngineeringInteractionTest $dialog $dc $summary}finally{$dialog.Close()}}
     else{[void]$dialog.ShowDialog()}
     return $selection.Path
+}
+
+
+function Show-BcPerformanceReportWindow($Session,$Owner,[string]$Report,[scriptblock]$Clipboard,[scriptblock]$SelectDestination,[scriptblock]$EngineeringInteractionTest){
+    $markup=@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Desempenho e Volumetria — Central BC" Width="1020" Height="700" MinWidth="450" MinHeight="320"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource BcWindow}" Foreground="{DynamicResource BcText}" FontFamily="Segoe UI">
+  <Window.Resources><!-- BcSharedStyles --></Window.Resources>
+  <DockPanel Margin="12">
+    <StackPanel DockPanel.Dock="Bottom">
+      <WrapPanel HorizontalAlignment="Right" Margin="0,6,0,0">
+        <Button Name="CopyReport" Content="Copiar relatório completo"/>
+        <Button Name="ExportReport" Content="Exportar TXT"/>
+        <Button Name="CloseReport" Content="Fechar" IsCancel="True"/>
+      </WrapPanel>
+      <TextBox Name="ReportStatus" IsReadOnly="True" TextWrapping="Wrap" AutomationProperties.Name="Resultado da ação"/>
+    </StackPanel>
+    <TextBox Name="Report" FontFamily="Consolas" FontSize="13" IsReadOnly="True" TextWrapping="NoWrap"
+             HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Relatório de desempenho e volumetria"/>
+  </DockPanel>
+</Window>
+'@
+    $reader=[Xml.XmlReader]::Create([IO.StringReader]::new((Expand-BcViewerXaml $markup)))
+    try{$dialog=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Dispose()}
+    $dialog.Owner=$Owner
+    Set-BcViewerTheme $dialog ($Owner.Tag -eq 'Dark')
+    $reportBox=$dialog.FindName('Report')
+    $status=$dialog.FindName('ReportStatus')
+    $reportBox.Text=$Report
+    $dialog.FindName('CopyReport').Add_Click({
+        try{
+            if($Clipboard){& $Clipboard $Report}
+            else{[Windows.Clipboard]::SetText($Report,[Windows.TextDataFormat]::UnicodeText)}
+            $status.Text='Relatório copiado.'
+        }catch{$status.Text='Falha ao copiar: '+$_.Exception.Message}
+    })
+    $dialog.FindName('ExportReport').Add_Click({
+        try{
+            $description='Relatório operacional de desempenho, com caminhos de origem omitidos.'
+            $choice=if($SelectDestination){& $SelectDestination $description}else{
+                Show-BcDirectorySelection -Mode Export -ExportFormat TXT -ExportSummary $description -RootA $Session.initial.rootA -RootB $Session.initial.rootB -Owner $dialog
+            }
+            if(-not $choice){$status.Text='Exportação cancelada.';return}
+            $published=Export-BcPerformanceReport $Session $choice.Directory $Report
+            $status.Text='Relatório salvo em: '+$published.Path
+        }catch{$status.Text='Falha ao exportar: '+$_.Exception.Message}
+    })
+    $dialog.FindName('CloseReport').Add_Click({$dialog.Close()})
+    if($EngineeringInteractionTest){
+        try{& $EngineeringInteractionTest $dialog}
+        finally{$dialog.Close()}
+    }else{[void]$dialog.ShowDialog()}
 }

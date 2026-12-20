@@ -104,7 +104,7 @@ try{
         }elseif(@($data.observed|Where-Object {$_}).Count -ne 0 -or $index.category -cne 'Inconclusive'){throw 'Missing isolated revalidation scope.'}
         foreach($key in @($StageTimings.Keys)){
             if($null -ne $data.stageTimings.PSObject.Properties[$key]){
-                $value=[double]$data.stageTimings.$key
+                $value=if($key -cmatch '^zip(?:Packages|Identified|Members|MemberBytes|ExtraBytes)[AB]$'){[long]$data.stageTimings.$key}else{[double]$data.stageTimings.$key}
                 if([double]::IsNaN($value) -or [double]::IsInfinity($value) -or $value -lt 0){throw 'Invalid isolated timing.'}
                 $StageTimings[$key]+=$value
             }
