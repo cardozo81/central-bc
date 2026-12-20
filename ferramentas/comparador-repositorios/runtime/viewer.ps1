@@ -1580,8 +1580,15 @@ function Show-BcComparisonViewer {
         try{$physical=Get-BcFilePathCopyOptions $Session $controls.Files.SelectedItem;$sender.Items[1].Tag=$physical.A;$sender.Items[2].Tag=$physical.B;$sender.Items[3].Tag=$physical.Both;for($n=1;$n -lt 4;$n++){$sender.Items[$n].IsEnabled=-not [string]::IsNullOrWhiteSpace([string]$sender.Items[$n].Tag)}}catch{}
     })
     foreach($item in $memberPathMenu.Items){$item.Add_Click({param($sender,$e)
-        if(-not $sender.IsEnabled){return}
-        try{Write-BcViewerClipboard ([string]$sender.Tag);$controls.Status.Text='Localização copiada para a área de transferência.'}catch{$controls.Status.Text='Falha ao copiar localização: '+$_.Exception.Message}
+        try{
+            $target=$sender.Parent.PlacementTarget
+            $entry=if($target -is [Windows.Controls.DataGridRow]){$target.DataContext}else{$controls.Members.SelectedItem}
+            if($null -eq $entry){throw 'Selecione um membro ZIP.'}
+            $index=$memberPathMenu.Items.IndexOf($sender)
+            if($index -eq 0){$value=[string]$entry.path;if($state.memberParent -and -not $value.StartsWith([string]$state.memberParent+' > ',[StringComparison]::Ordinal)){$value=[string]$state.memberParent+' > '+$value}}
+            else{$paths=Get-BcFilePathCopyOptions $Session $controls.Files.SelectedItem;$value=if($index -eq 1){$paths.A}elseif($index -eq 2){$paths.B}else{$paths.Both}}
+            Write-BcViewerClipboard ([string]$value);$controls.Status.Text='Localização copiada para a área de transferência.'
+        }catch{$controls.Status.Text='Falha ao copiar localização: '+$_.Exception.Message}
     })}
     foreach($item in $controls.FilePathMenu.Items){
         if($item -isnot [Windows.Controls.MenuItem]){continue}
