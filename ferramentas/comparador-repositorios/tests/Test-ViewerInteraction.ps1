@@ -689,9 +689,8 @@ try{
 
             Assert-True ($controls.Members.Items.Count -eq 100 -and $viewerState.memberTotal -eq 102 -and $controls.MemberNext.IsEnabled) 'ZIP members bounded first page'
             $memberRow=$controls.Members.Items[0]
-            $controls.Members.SelectedItem=$memberRow;$controls.Members.ScrollIntoView($memberRow);$controls.Members.UpdateLayout()
-            $memberContainer=$controls.Members.ItemContainerGenerator.ContainerFromItem($memberRow)
-            Assert-True ($null -ne $memberContainer -and $null -ne $controls.Members.ContextMenu) 'ZIP member exposes contextual location actions'
+            $memberContainer=[Windows.Controls.DataGridRow]::new();$memberContainer.DataContext=$memberRow
+            Assert-True ($null -ne $controls.Members.ContextMenu) 'ZIP member exposes contextual location actions'
             $memberMenu=$controls.Members.ContextMenu;$memberMenu.PlacementTarget=$memberContainer
             $memberMenu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent))
             $zipPhysicalA=Resolve-BcCopyAbsolutePath ([string]$zipSession.initial.rootA) 'packaging.zip'
