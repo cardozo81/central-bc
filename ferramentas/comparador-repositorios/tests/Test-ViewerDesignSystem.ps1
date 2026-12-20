@@ -30,7 +30,7 @@ function Get-ViewerContrast($First,$Second){
 }
 function Assert-ViewerContrast($Window){
     if([Windows.SystemParameters]::HighContrast){return}
-    foreach($pair in @(@('BcText','BcSurface'),@('BcText','BcHeader'),@('BcSecondary','BcSurface'),@('BcSelectionText','BcSelection'),@('BcRemoveText','BcRemove'),@('BcAddText','BcAdd'),@('BcAttentionText','BcAttention'),@('BcMatchText','BcMatch'),@('BcUnknownText','BcUnknown'))){
+    foreach($pair in @(@('BcText','BcSurface'),@('BcText','BcHeader'),@('BcSecondary','BcSurface'),@('BcSelectionText','BcSelection'),@('BcRemoveText','BcRemove'),@('BcAddText','BcAdd'),@('BcAttentionText','BcAttention'),@('BcMatchText','BcMatch'),@('BcUnknownText','BcUnknown'),@('BcText','BcHover'),@('BcNavigationText','BcNavigation'),@('BcNavigationText','BcNavigationActive'),@('BcAccentText','BcAccent'),@('BcSideAText','BcSideA'),@('BcSideBText','BcSideB'))){
         if((Get-ViewerContrast $Window.Resources[$pair[0]] $Window.Resources[$pair[1]]) -lt 4.5){throw "Text contrast: $($pair -join '/')"}
     }
     foreach($pair in @(@('BcDivider','BcSurface'),@('BcAction','BcSurface'))){
@@ -63,6 +63,21 @@ for($i=0;$i -lt $xamlBlocks.Count;$i++){
         Assert-ViewerContrast $window
         $after=$window.Resources['BcWindow'].Color.ToString()
         if(-not [Windows.SystemParameters]::HighContrast -and ($before -ceq $after -or $after -cne '#FF0F172A')){throw 'Dark palette not applied.'}
+        if($i -eq 0){
+            $combo=$window.FindName('Category')
+            $combo.ApplyTemplate() | Out-Null
+            foreach($part in @('PART_Popup','DropSurface','DropToggle','PART_EditableTextBox')){
+                if(-not $combo.Template.FindName($part,$combo)){throw "Missing combo template part: $part"}
+            }
+            $popupBorder=$combo.Template.FindName('DropSurface',$combo)
+            if($popupBorder.Background.Color -ne $window.Resources['BcSurface'].Color){throw 'Popup chrome did not resolve the active palette.'}
+            $tab=$window.FindName('DiffTab')
+            $tab.ApplyTemplate() | Out-Null
+            if(-not $tab.Template.FindName('Tab',$tab)){throw 'Missing themed tab template.'}
+            $toggle=$window.FindName('WrapLines')
+            $toggle.ApplyTemplate() | Out-Null
+            if(-not $toggle.Template.FindName('Mark',$toggle)){throw 'Missing native checkbox visual.'}
+        }
         Set-BcViewerTheme $window $false
         if($window.Resources['BcWindow'].Color.ToString() -cne $before){throw 'Light palette not restored.'}
         if($i -eq 0){
@@ -80,7 +95,7 @@ for($i=0;$i -lt $xamlBlocks.Count;$i++){
                 }
             }
             if(-not $window.Resources.Contains('BcEvidenceCell')){throw 'Missing shared accessible cell style.'}
-            foreach($name in @('Selected','MemberContext','ImagePropertiesA','ImagePropertiesB')){
+            foreach($name in @('Selected','MemberContext','ImagePropertiesA','ImagePropertiesB','SideMetadataA','SideMetadataB','Roots')){
                 $field=$window.FindName($name)
                 if($field -isnot [Windows.Controls.TextBox] -or -not $field.IsReadOnly -or -not $field.Focusable){throw "Integral context not keyboard accessible: $name"}
             }

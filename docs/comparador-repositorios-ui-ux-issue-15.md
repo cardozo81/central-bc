@@ -23,6 +23,29 @@ A matriz relaciona os controles e as projeções em `runtime/viewer.ps1` e `runt
 
 R02 abrange o layout adaptável e a leitura bilateral. R03 requer acesso a cada recurso inventariado, inclusive por teclado. R04 reúne os recursos cromáticos locais, a navegação de pacotes a partir da evidência capturada e o resumo compacto da sessão.
 
+## R05 — Janela de resultados
+
+| ID | Implementação | Verificação |
+|---|---|---|
+| R05.01 | Recursos de superfície, navegação, interação e evidências compartilhados pelas janelas de resultados e diagnóstico | Construção XAML nos dois hosts |
+| R05.02 | Paletas claro/escuro, seleção, item ativo, popup e estados desabilitados | Pares de contraste e resolução do fundo no template do seletor |
+| R05.03 | Templates próprios nos controles de entrada e navegação. Tabelas, árvores e itens de menu preservam os apresentadores e operações nativas com estilos do viewer | Testes de componentes e de interação |
+| R05.04 | Faixa institucional, estado, início, término, tempo total e exportações | Dados da sessão e renderizações |
+| R05.05 | Navegação recolhível para resultados, execução, sessão e tema | Conferência de acesso e layout |
+| R05.06 | Superfície de filtros e barras locais, campo de pesquisa identificado e avançados recolhíveis | Regressões de filtro e aplicação dos termos |
+| R05.07 | Geometrias vetoriais para navegação, tipos e abas | Renderizações |
+| R05.08 | Caminho com ícone, paginação e colunas preservadas | Seleção e virtualização |
+| R05.09 | Etiquetas com texto e cores semânticas de condição e revisão | Regressão das classificações existentes |
+| R05.10 | Azul para A, verde para B, identificação textual nos cabeçalhos de evidência | Contraste e renderizações |
+| R05.11 | Campos selecionáveis de metadados A/B, a partir da evidência disponível | Caminho, SHA-256 e estados ausentes |
+| R05.12 | Abas com ícones e seleção contrastante. Os controles locais do diff ficam na própria aba | Interação e disponibilidade das abas |
+| R05.13 | Grelha bilateral com numeração, divisor, EOL, alinhamento e realces originais | Regressão de alinhamento, busca, cópia e paginação |
+| R05.14 | Segoe UI, Consolas, superfícies delimitadas e espaçamento compacto | Renderizações com altura e escala variáveis |
+| R05.15 | Diagnóstico e detalhes com os mesmos recursos de cores, botões, foco e tabelas | Construção e captura do diagnóstico |
+| R05.16 | Renderização do WPF com dados sintéticos nos temas claro e escuro | Artefato do workflow e conferência de homologação |
+
+A janela mantém a barra de título nativa, o scroll sincronizado do diff e os mecanismos de redimensionamento das colunas. Limites do protótipo sem equivalente no fluxo existente incluem ações de configuração e ajuda no viewer, contagens de correspondências por linha e escolha de tamanho de página. A disponibilidade de versão, hashes, tamanho e data depende do material observado na sessão. Escalas simuladas de rasterização exercitam o layout em DIP. A homologação no monitor real inclui teclado, menus e alto contraste do Windows.
+
 ## Inventário nominal
 
 138/138 controles nomeados de baseline preservados; 74/74 registros diretos de handlers controls/dc preservados. Este inventário é evidência de rastreabilidade nominal, não demonstra equivalência funcional. O aceite precisa comparar filtros, IDs, resultados, hashes, alinhamento oficial e exportação entre baseline e branch. Nenhuma leitura adicional de A/B foi introduzida pelas ações visuais.

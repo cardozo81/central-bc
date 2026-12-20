@@ -8,6 +8,21 @@ $runtime=Join-Path $PSScriptRoot '../runtime'
 . (Join-Path $runtime 'comparison-worker.ps1')
 . (Join-Path $runtime 'worker-progress.ps1')
 function Assert-True($condition,[string]$message){if(-not $condition){throw $message}}
+function Save-BcViewerRender($Window,[string]$Name,[int]$Width,[int]$Height,[double]$Scale){
+    if(-not $env:BC_VIEWER_CAPTURE_DIRECTORY){return}
+    [void][IO.Directory]::CreateDirectory($env:BC_VIEWER_CAPTURE_DIRECTORY)
+    $surface=$Window.Content
+    $surface.Measure([Windows.Size]::new($Width/$Scale,$Height/$Scale))
+    $surface.Arrange([Windows.Rect]::new(0,0,$Width/$Scale,$Height/$Scale))
+    $surface.UpdateLayout()
+    $bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new($Width,$Height,96*$Scale,96*$Scale,[Windows.Media.PixelFormats]::Pbgra32)
+    $bitmap.Render($surface)
+    $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new()
+    $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
+    $destination=Join-Path $env:BC_VIEWER_CAPTURE_DIRECTORY ($Name+'.png')
+    $stream=[IO.File]::Create($destination)
+    try{$encoder.Save($stream)}finally{$stream.Dispose()}
+}
 # Drive the actual owned ShowDialog from the directory selection button.
 function Invoke-BcScopeModalFixture($ParentWindow,$ConfigureButton,[string]$Action){
     $modalFixture=[pscustomobject]@{Seen=$false;Error=$null}
@@ -275,27 +290,34 @@ try{
         $aligned=@($controls.Split.ItemsSource|Where-Object {$_.kind -ceq 'Aligned'})
         Assert-True ($aligned.Count -eq 1 -and $aligned[0].textA -ceq 'before' -and $aligned[0].textB -ceq 'after') 'Native split official aligned pair'
         Assert-True (-not $controls.Split.CanUserReorderColumns) 'Split columns fixed to preserve side identity'
-        # Exercise the native layout at effective DIP sizes. Raster DPI models
-        # the target scale without changing the hosted runner's monitor settings.
+        Assert-True ($window.FindName('SideMetadataA').Text.Contains('sample.skye') -and $window.FindName('SideMetadataB').Text.Contains('SHA-256:')) 'Bilateral fields display sealed paths and hashes'
+        $themeClick=[Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+        $preserved=$controls.Files.SelectedItem
+        $controls.ThemeToggle.RaiseEvent($themeClick)
+        Assert-True ($window.Tag -ceq 'Dark' -and [object]::ReferenceEquals($preserved,$controls.Files.SelectedItem)) 'Theme keeps the selected file'
+        $controls.ThemeToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         if($env:BC_VIEWER_CAPTURE_DIRECTORY){
-            [void][IO.Directory]::CreateDirectory($env:BC_VIEWER_CAPTURE_DIRECTORY)
-            foreach($viewport in @(@(1366,768,1.0),@(1366,768,1.25),@(1366,768,1.5),@(1920,1080,1.25),@(2560,1440,1.5))){
-                $pixelsWide,$pixelsHigh,$scale=$viewport
-                $width=$pixelsWide/$scale
-                $height=$pixelsHigh/$scale
-                $surface=$window.Content
-                $surface.Measure([Windows.Size]::new($width,$height))
-                $surface.Arrange([Windows.Rect]::new(0,0,$width,$height))
-                $surface.UpdateLayout()
-                Assert-True ($controls.Split.ActualHeight -gt 0 -and $controls.Files.ActualWidth -gt 0) "Visible evidence and file list at scale $scale"
-                $bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new($pixelsWide,$pixelsHigh,96*$scale,96*$scale,[Windows.Media.PixelFormats]::Pbgra32)
-                $bitmap.Render($surface)
-                $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new()
-                $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
-                $destination=Join-Path $env:BC_VIEWER_CAPTURE_DIRECTORY ('diff-{0}x{1}-{2}.png' -f $pixelsWide,$pixelsHigh,[int](100*$scale))
-                $stream=[IO.File]::Create($destination)
-                try{$encoder.Save($stream)}finally{$stream.Dispose()}
+            $captures=@(
+                @{name='claro-1366';width=1366;height=768;scale=1.0;dark=$false},
+                @{name='escuro-1366';width=1366;height=768;scale=1.25;dark=$true},
+                @{name='claro-1920';width=1920;height=1080;scale=1.25;dark=$false},
+                @{name='escuro-2560';width=2560;height=1440;scale=1.5;dark=$true},
+                @{name='claro-1366-150';width=1366;height=768;scale=1.5;dark=$false}
+            )
+            foreach($capture in $captures){
+                Set-BcViewerTheme $window $capture.dark
+                Save-BcViewerRender $window $capture.name $capture.width $capture.height $capture.scale
+                Assert-True ($controls.Split.ActualHeight -gt 0 -and $controls.Files.ActualWidth -gt 0) "Visible evidence and file list: $($capture.name)"
             }
+            Set-BcViewerTheme $window $false
+            $window.FindName('SideMetadata').IsExpanded=$true
+            Save-BcViewerRender $window 'claro-metadados' 1920 1080 1.0
+            $window.FindName('SideMetadata').IsExpanded=$false
+            $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Set-BcViewerTheme $window $true
+            Save-BcViewerRender $window 'escuro-filtros' 1920 1080 1.0
+            $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Set-BcViewerTheme $window $false
         }
         $selected=$controls.Files.SelectedItem;$source=$controls.Split.ItemsSource;$section=$controls.Sections.SelectedItem
         $controls.ToggleSidebar.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
@@ -389,6 +411,8 @@ try{
                 param($dialog,$dc,$summary)
                 Assert-True ($summary.UniqueFiles -eq 1 -and $summary.Occurrences -eq 1 -and $dc.Causes.Items.Count -eq 1 -and $dc.Paths.Items.Count -eq 1) 'Diagnostic modal counts and cause filter'
                 Assert-True ($dc.ExportDiagnostic.IsEnabled) 'Explicit technical log action available'
+                Set-BcViewerTheme $dialog $true
+                Save-BcViewerRender $dialog 'escuro-diagnostico' 1366 768 1.0
                 Assert-True ($dc.Paths.Items[0].Path -ceq 'invalid.skye' -and $dc.Causes.Items[0].Cause -cin @('Unclassified','TextEncoding')) 'Non-budget cause does not suggest increasing limits'
                 $dc.Paths.SelectedIndex=0
                 Assert-True ($dc.Locate.IsEnabled) 'Locate affected file available'
