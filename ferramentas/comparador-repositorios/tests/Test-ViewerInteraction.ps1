@@ -694,7 +694,7 @@ try{
             $memberMenu=$controls.Members.ContextMenu;$memberMenu.PlacementTarget=$memberContainer
             $memberMenu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent))
             $zipPhysicalA=Resolve-BcCopyAbsolutePath ([string]$zipSession.initial.rootA) 'packaging.zip'
-            Assert-True ($memberMenu.Items[0].IsEnabled -and $memberMenu.Items[0].Tag -ceq [string]$memberRow.path -and $memberMenu.Items[1].Tag -ceq $zipPhysicalA) 'ZIP menu distinguishes logical member from physical archive path'
+            Assert-True ($memberMenu.Items[0].IsEnabled -and $memberMenu.Items[0].Tag -ceq [string]$memberRow.path -and $memberMenu.Items[1].Tag -ceq $zipPhysicalA) ('ZIP menu distinguishes logical member from physical archive path; logical='+[string]$memberMenu.Items[0].Tag+' expected='+[string]$memberRow.path+' physical='+[string]$memberMenu.Items[1].Tag+' expectedPhysical='+$zipPhysicalA+' enabled='+$memberMenu.Items[1].IsEnabled)
             $controls.MemberQuery.Text='pending-no-match'
             $controls.MemberNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.Members.Items.Count -eq 2 -and $viewerState.memberOffset -eq 100 -and -not $viewerState.memberQuery) 'ZIP next page preserves applied filter'
