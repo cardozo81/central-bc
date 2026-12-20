@@ -270,6 +270,8 @@ try{
         $controls.Apply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Files.Items.Count -eq 1 -and $controls.Files.Items[0].Category -ceq 'Different' -and $controls.Files.Items[0].CategoryLabel -ceq 'Arquivos diferentes') 'Localized row retains official category'
         Assert-True ($controls.Files.Items[0].ContentKindLabel -ceq 'Texto' -and $controls.Summary.Text.Contains('Arquivos diferentes: 1') -and $controls.PageInfo.Text -ceq '1-1 de 1') 'Localized summary and page range'
+        $totals=$window.FindName('SessionTotals')
+        Assert-True ($totals.Items.Count -eq 1 -and $totals.Items[0].CountText -ceq '1' -and $totals.Items[0].Label -ceq 'Arquivos diferentes' -and $window.FindName('FilesHeading').Text -ceq 'Arquivos (1)') 'Session cards use actual counts and list count uses applied filter'
         $controls.FolderMode.IsChecked=$true
         $controls.FolderMode.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $controls.SearchField.SelectedIndex=1;$controls.SearchMode.SelectedIndex=1;$controls.Query.Text='sample.skye'
@@ -296,6 +298,15 @@ try{
         $controls.ThemeToggle.RaiseEvent($themeClick)
         Assert-True ($window.Tag -ceq 'Dark' -and [object]::ReferenceEquals($preserved,$controls.Files.SelectedItem)) 'Theme keeps the selected file'
         $controls.ThemeToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $header=$window.FindName('Header')
+        Assert-True ($header -is [Windows.Controls.StackPanel]) 'Normal session controls have no clipping scroll container'
+        $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        Assert-True ($controls.AdvancedPanel.Visibility -eq 'Visible') 'Advanced filters are visible on request'
+        $controls.ShowExports.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        Assert-True ($controls.ExportPanel.Visibility -eq 'Visible' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed') 'Export panel replaces advanced filters'
+        $window.FindName('SessionDetails').IsExpanded=$true
+        Assert-True ($controls.ExportPanel.Visibility -eq 'Collapsed' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed') 'Opening session details leaves both optional panels closed'
+        $window.FindName('SessionDetails').IsExpanded=$false
         if($env:BC_VIEWER_CAPTURE_DIRECTORY){
             $captures=@(
                 @{name='claro-1366';width=1366;height=768;scale=1.0;dark=$false},
@@ -315,7 +326,8 @@ try{
             $window.FindName('SideMetadata').IsExpanded=$false
             $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Set-BcViewerTheme $window $true
-            Save-BcViewerRender $window 'escuro-filtros' 1920 1080 1.0
+            Save-BcViewerRender $window 'escuro-filtros' 1366 768 1.5
+            Assert-True ($window.FindName('Header').ActualHeight -gt 0 -and $controls.Split.ActualHeight -gt 0 -and $controls.AdvancedPanel.ActualHeight -gt 0) 'Advanced panel remains reachable with the evidence visible at effective 150% scale'
             $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Set-BcViewerTheme $window $false
         }
@@ -461,8 +473,25 @@ try{
             Assert-True ($controls.Overview.Text.Contains('Revisão da Definition: Sem prioridade de revisão')) 'Review detail visible'
             Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.OverviewTab -and $controls.NoDiff.Text.Contains('Somente empacotamento') -and $controls.Overview.Text.Contains('Entradas internas - Diferente: 0')) 'No blank diff; summary explains verified member equality'
             Assert-True (-not $viewerState.uuidLoaded -and -not $viewerState.rawLoaded -and -not $viewerState.structureLoaded) 'Hidden technical tabs are not eagerly materialized'
+            $window.FindName('OpenSelectedZip').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.MembersTab -and $viewerState.memberEntries.Count -eq 102) 'Direct ZIP action uses already-observed members'
             $controls.EvidenceTabs.SelectedItem=$controls.UuidTab
             Assert-True ($viewerState.uuidLoaded -and $controls.UuidTab.Visibility -eq [Windows.Visibility]::Visible -and $controls.UuidRows.Items.Count -eq 6 -and -not $controls.OpenExport.IsEnabled) 'UUID grid and voluntary export-folder action'
+            Set-BcViewerTheme $window $true
+            $tabRoot=$controls.UuidInfo
+            $expected=$window.Resources['BcSecondary'].Color
+            Assert-True ($tabRoot.Foreground.Color -eq $expected -and $controls.RawInfo.Foreground.Color -eq $expected -and $controls.MemberInfo.Foreground.Color -eq $expected -and $controls.WorkbookInfo.Foreground.Color -eq $expected) 'Dark theme keeps evidence status text in UUID, JSON, ZIP and workbooks legible'
+            Save-BcViewerRender $window 'escuro-uuid' 1600 900 1.0
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            Save-BcViewerRender $window 'escuro-membros-zip' 1600 900 1.0
+            $controls.EvidenceTabs.SelectedItem=$controls.UuidTab
+            Set-BcViewerTheme $window $false
+            $controls.Files.SelectedIndex=-1
+            $window.FindName('FilesPageSize').SelectedItem=25
+            Assert-True ($viewerState.limit -eq 25 -and $viewerState.offset -eq 0) 'Page size applies to the preserved filter'
+            $window.FindName('FilesPageSize').SelectedItem=100
+            $controls.Files.SelectedItem=@($controls.Files.Items | Where-Object Path -ceq 'packaging.zip')[0]
+
             Assert-True ($controls.Members.Items.Count -eq 100 -and $viewerState.memberTotal -eq 102 -and $controls.MemberNext.IsEnabled) 'ZIP members bounded first page'
             $controls.MemberQuery.Text='pending-no-match'
             $controls.MemberNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))

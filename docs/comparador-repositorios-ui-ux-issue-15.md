@@ -46,6 +46,8 @@ R02 abrange o layout adaptável e a leitura bilateral. R03 requer acesso a cada 
 
 A janela mantém a barra de título nativa, o scroll sincronizado do diff e os mecanismos de redimensionamento das colunas. Limites do protótipo sem equivalente no fluxo existente incluem ações de configuração e ajuda no viewer, contagens de correspondências por linha e escolha de tamanho de página. A disponibilidade de versão, hashes, tamanho e data depende do material observado na sessão. Escalas simuladas de rasterização exercitam o layout em DIP. A homologação no monitor real inclui teclado, menus e alto contraste do Windows.
 
+Título, estado, tempos e filtros frequentes permanecem na superfície fixa da janela. Detalhes da sessão, filtros avançados e opções de exportação abrem um por vez. Somente o conteúdo de detalhes e filtros avançados tem rolagem local quando necessário. Os blocos do cabeçalho usam as contagens observadas antes dos filtros posteriores. A lista informa o total do recorte aplicado e permite escolher o tamanho da página. O atalho **Conteúdo ZIP** aparece quando a evidência do arquivo oferece essa aba.
+
 ## Inventário nominal
 
 138/138 controles nomeados de baseline preservados; 74/74 registros diretos de handlers controls/dc preservados. Este inventário é evidência de rastreabilidade nominal, não demonstra equivalência funcional. O aceite precisa comparar filtros, IDs, resultados, hashes, alinhamento oficial e exportação entre baseline e branch. Nenhuma leitura adicional de A/B foi introduzida pelas ações visuais.
