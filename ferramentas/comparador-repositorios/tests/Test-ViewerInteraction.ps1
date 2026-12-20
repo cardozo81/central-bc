@@ -327,7 +327,7 @@ try{
             $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Set-BcViewerTheme $window $true
             Save-BcViewerRender $window 'escuro-filtros' 1366 768 1.5
-            Assert-True ($window.FindName('Header').ActualHeight -gt 0 -and $controls.Split.ActualHeight -gt 0 -and $controls.AdvancedPanel.ActualHeight -gt 0) 'Advanced panel remains reachable with the evidence visible at effective 150% scale'
+            Assert-True ($window.FindName('Header').ActualHeight -gt 0 -and $controls.Split.ActualHeight -gt 0 -and $controls.AdvancedPanel.ActualHeight -gt 0) "Advanced panel remains reachable at effective 150% scale: header=$($window.FindName('Header').ActualHeight), filters=$($controls.AdvancedPanel.ActualHeight), diff=$($controls.Split.ActualHeight)"
             $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Set-BcViewerTheme $window $false
         }
