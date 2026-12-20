@@ -864,8 +864,9 @@ function Show-BcComparisonViewer {
         foreach($side in @('A','B')){
             $width=0
             foreach($row in $controls.Split.Items){
-                if($row.kind -ceq 'Context'){continue}
-                $line=[string]$row.('text'+$side)
+                if($null -eq $row -or $row.kind -ceq 'Context'){continue}
+                $line=$row.('text'+$side)
+                if([string]::IsNullOrEmpty($line)){continue}
                 # Consolas is fixed-width for ASCII. Allow a wider cell for
                 # tabs and fallback glyphs without formatting every line.
                 $estimate=$line.Length+3
@@ -2234,6 +2235,7 @@ function Show-BcComparisonViewer {
             $cause=$_.Exception;while($cause.InnerException){$cause=$cause.InnerException}
             $presentationMetrics.lastSelectionFailureType=$cause.GetType().Name
             $message=('Falha na consulta da evidência ({0}): {1}' -f $phase,$cause.Message)
+            if($EngineeringInteractionTest){$message+=[Environment]::NewLine+$_.ScriptStackTrace}
             $controls.Status.Text=$message
             if($null -ne $row){$controls.Selected.Text=$row.Path}
             if($null -eq $state.selectedView){
