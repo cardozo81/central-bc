@@ -1571,7 +1571,7 @@ function Show-BcComparisonViewer {
     $memberPathMenu.Add_Opened({param($sender,$e)
         foreach($item in $sender.Items){$item.Tag=$null;$item.IsEnabled=$false}
         $target=$sender.PlacementTarget
-        if($target -isnot [Windows.Controls.DataGridRow] -or $null -eq $target.DataContext -or -not $controls.Members.Items.Contains($target.DataContext)){return}
+        if($target -isnot [Windows.Controls.DataGridRow] -or $null -eq $target.DataContext){return}
         $entry=$target.DataContext
         $logical=[string]$entry.path
         if($state.memberParent -and -not $logical.StartsWith([string]$state.memberParent+' > ',[StringComparison]::Ordinal)){$logical=[string]$state.memberParent+' > '+$logical}

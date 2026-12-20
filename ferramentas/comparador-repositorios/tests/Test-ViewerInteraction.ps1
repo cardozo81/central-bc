@@ -689,6 +689,7 @@ try{
 
             Assert-True ($controls.Members.Items.Count -eq 100 -and $viewerState.memberTotal -eq 102 -and $controls.MemberNext.IsEnabled) 'ZIP members bounded first page'
             $memberRow=$controls.Members.Items[0]
+            $controls.Files.SelectedItem=@($controls.Files.Items|Where-Object {$_.Path -ceq 'packaging.zip'})[0]
             $memberContainer=[Windows.Controls.DataGridRow]::new();$memberContainer.DataContext=$memberRow
             Assert-True ($null -ne $controls.Members.ContextMenu) 'ZIP member exposes contextual location actions'
             $memberMenu=$controls.Members.ContextMenu;$memberMenu.PlacementTarget=$memberContainer
