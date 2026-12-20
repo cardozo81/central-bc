@@ -48,6 +48,12 @@ A janela mantém a barra de título nativa, o scroll sincronizado do diff e os m
 
 Título, estado, tempos e filtros frequentes permanecem na superfície fixa da janela. Detalhes da sessão, filtros avançados e opções de exportação abrem um por vez sobre a área de resultados, sem deslocar o cabeçalho ou reduzir o painel do diff. Somente o conteúdo de detalhes e filtros avançados tem rolagem local quando necessário. Os blocos do cabeçalho usam as contagens observadas antes dos filtros posteriores. A lista informa o total do recorte aplicado e permite escolher o tamanho da página. Os filtros de ZIP e de correspondência ficam junto aos filtros frequentes, quando aplicáveis. O topo oferece exportação direta do log técnico. A opção Configuração consulta a configuração observada, e Ajuda abre o manual local. O atalho **Conteúdo ZIP** aparece quando a evidência do arquivo oferece essa aba.
 
+### Seleção, cópia e comandos da sessão
+
+Use Shift para intervalos e Ctrl para selecionar linhas separadas. No diff lado a lado, selecione células do mesmo lado. No modo unificado, linhas comuns podem acompanhar a seleção de um lado. **Copiar linhas**, Ctrl+C ou o menu contextual transferem a seleção da página visível na ordem do diff, com os terminadores capturados. O texto de contexto recolhido e as células sem linha real ficam fora da cópia. O diagnóstico parcial mantém a restrição de cópia de conteúdo. Os campos de metadados, os detalhes da sessão e o status com o caminho de exportação podem ser selecionados.
+
+**Restaurar padrão visual** recupera a ordem declarada, as larguras e a visibilidade. **Exportar log** solicita uma pasta, usa o mesmo contrato do log técnico do diagnóstico e informa o resultado no rodapé. Os comandos de visualização e de exportação ficam em grupos próprios.
+
 ## Inventário nominal
 
 138/138 controles nomeados de baseline preservados; 74/74 registros diretos de handlers controls/dc preservados. Este inventário é evidência de rastreabilidade nominal, não demonstra equivalência funcional. O aceite precisa comparar filtros, IDs, resultados, hashes, alinhamento oficial e exportação entre baseline e branch. Nenhuma leitura adicional de A/B foi introduzida pelas ações visuais.

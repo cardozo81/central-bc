@@ -258,7 +258,10 @@ try{
     Write-Host 'PASS actual WPF modal comparison, export, initialization failure and cleanup'
     $session=New-BcComparisonSession -A $a -B $b
     Assert-True ($session.status -ceq 'ObservedStable') 'WPF fixture stable'
-    Show-BcComparisonViewer $session -EngineeringInteractionTest {
+    $capturedCopies=[Collections.Generic.List[string]]::new()
+    $logDirectory=Join-Path $root 'session logs'
+    [void][IO.Directory]::CreateDirectory($logDirectory)
+    Show-BcComparisonViewer $session -EngineeringClipboard {param($value) $capturedCopies.Add($value)} -EngineeringExportSelection {param($scope) @{Directory=$logDirectory}} -EngineeringInteractionTest {
         param($window,$controls)
         Assert-True ($controls.Category.SelectedItem.Key -ceq 'ExceptEqual' -and $controls.Category.SelectedItem.Label -ceq 'Todas as divergências e pendências' -and $controls.Files.Items.Count -eq 1) 'Default ExceptEqual applied before initial display'
         Assert-True ($controls.Category.Items[1].Key -ceq 'Different' -and $controls.Category.Items[1].Label -ceq 'Arquivos diferentes') 'Translated filter label retains contract key'
@@ -272,6 +275,23 @@ try{
         Assert-True ($controls.Files.Items[0].ContentKindLabel -ceq 'Texto' -and $controls.Summary.Text.Contains('Arquivos diferentes: 1') -and $controls.PageInfo.Text -ceq '1-1 de 1') 'Localized summary and page range'
         $totals=$window.FindName('SessionTotals')
         Assert-True ($totals.Items.Count -eq 1 -and $totals.Items[0].CountText -ceq '1' -and $totals.Items[0].Label -ceq 'Arquivos diferentes' -and $window.FindName('FilesHeading').Text -ceq 'Arquivos (1)') 'Session cards use actual counts and list count uses applied filter'
+        $pathColumn=$controls.Files.Columns[0]
+        $pathWidth=$pathColumn.Width
+        $pathColumn.DisplayIndex=3
+        $pathColumn.Width=[Windows.Controls.DataGridLength]::new(250)
+        $controls.Files.Columns[4].Visibility='Collapsed'
+        $controls.ColumnChooser.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $columnsMenu=$controls.ColumnChooser.ContextMenu
+        $restore=@($columnsMenu.Items|Where-Object Header -ceq 'Restaurar padrão visual')[0]
+        $restore.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+        $columnsMenu.IsOpen=$false
+        for($index=0;$index -lt $controls.Files.Columns.Count;$index++){
+            Assert-True ($controls.Files.Columns[$index].DisplayIndex -eq $index) 'Visual reset restores valid declarative column order'
+        }
+        Assert-True ($pathColumn.Width.Equals($pathWidth) -and $controls.Status.Text.Contains('restaurado')) 'Visual reset restores width and stays in result window'
+        $window.FindName('ExportSessionLog').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $logs=@(Get-ChildItem -LiteralPath $logDirectory -File)
+        Assert-True ($logs.Count -eq 1 -and $controls.Status.Text.Contains($logs[0].FullName) -and [IO.File]::ReadAllText($logs[0].FullName).Contains($session.id)) ('Log click saves technical log in chosen directory: '+$controls.Status.Text)
         $controls.FolderMode.IsChecked=$true
         $controls.FolderMode.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $controls.SearchField.SelectedIndex=1;$controls.SearchMode.SelectedIndex=1;$controls.Query.Text='sample.skye'
@@ -303,8 +323,11 @@ try{
         $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.AdvancedPanel.Visibility -eq 'Visible') 'Advanced filters are visible on request'
         $controls.ShowExports.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
-        Assert-True ($controls.ExportPanel.Visibility -eq 'Visible' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed') 'Export panel replaces advanced filters'
-        $window.FindName('SessionDetails').IsExpanded=$true
+        Assert-True ($controls.ExportPanel.Visibility -eq 'Visible' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed' -and $window.FindName('ExportPopup').PlacementTarget -eq $controls.ShowExports) 'Export panel follows its trigger and replaces advanced filters'
+        $window.FindName('ShowSessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        Assert-True ($window.FindName('SessionDetailsPopup').PlacementTarget -eq $window.FindName('ShowSessionDetails')) 'Session details follow the rail trigger'
+        $window.FindName('CopySessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        Assert-True ($capturedCopies[0] -ceq $controls.Roots.Text) 'Session details copy selectable captured information'
         Assert-True ($controls.ExportPanel.Visibility -eq 'Collapsed' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed') 'Opening session details leaves both optional panels closed'
         $window.FindName('SessionDetails').IsExpanded=$false
         if($env:BC_VIEWER_CAPTURE_DIRECTORY){
@@ -351,6 +374,22 @@ try{
         Assert-True ($controls.Split.FontSize -eq 13 -and $controls.ZoomReset.Content -ceq '100%') 'Zoom reset'
         $controls.ChangeNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Split.CurrentCell.IsValid -and $controls.Split.CurrentCell.Item.kind -ceq 'Aligned') "Split change navigation: $($controls.Status.Text)"
+        $controls.FoldContext.IsChecked=$false
+        $controls.FoldContext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $copyRows=@($controls.Split.Items|Where-Object {$null -ne $_.lineA} | Select-Object -First 2)
+        Assert-True ($copyRows.Count -eq 2) 'Representative split copy rows are available'
+        $controls.Split.SelectedCells.Clear()
+        $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[1],$controls.Split.Columns[1]))
+        $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[0],$controls.Split.Columns[1]))
+        $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[0],$controls.Split.Columns[2]))
+        $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $literalA=(Get-BcSplitCapturedLineForCopy $copyRows[0] -Side A)+(Get-BcSplitCapturedLineForCopy $copyRows[1] -Side A)
+        Assert-True ($capturedCopies.Count -eq 2 -and $capturedCopies[1] -ceq $literalA) ('Split copies each row once, in display order: '+$controls.Status.Text)
+        $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[0],$controls.Split.Columns[4]))
+        $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        Assert-True ($capturedCopies.Count -eq 2 -and $controls.Status.Text.Contains('único lado')) 'Mixed A/B selection is rejected without changing clipboard'
+        $controls.FoldContext.IsChecked=$true
+        $controls.FoldContext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $controls.Mode.SelectedIndex=1
         Assert-True ($controls.Unified.Visibility -eq [Windows.Visibility]::Visible -and $controls.Split.Visibility -eq [Windows.Visibility]::Collapsed) 'Mode event'
         $controls.DiffQuery.Text='common-1'
@@ -359,6 +398,12 @@ try{
         $controls.ChangeNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Unified.SelectedItem.original -ceq ('before'+[char]10)) 'Change navigation from search hit'
         Assert-True ((Get-BcCapturedLineForCopy $controls.Unified.SelectedItem) -ceq ('before'+[char]10)) 'Clipboard projection preserves terminator (no clipboard access)'
+        $unifiedCopyRows=@($controls.Unified.Items|Where-Object {$null -ne $_.lineB} | Select-Object -First 2)
+        $controls.Unified.SelectedItems.Clear()
+        foreach($row in $unifiedCopyRows){[void]$controls.Unified.SelectedItems.Add($row)}
+        $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $literalUnified=($unifiedCopyRows|ForEach-Object {Get-BcCapturedLineForCopy $_}) -join ''
+        Assert-True ($capturedCopies.Count -eq 3 -and $capturedCopies[2] -ceq $literalUnified) ('Unified mode preserves multiline selection: '+$controls.Status.Text)
         $controls.FoldContext.IsChecked=$true
         $controls.FoldContext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True (@($controls.Unified.ItemsSource|Where-Object {$_.kind -ceq 'Context'}).Count -eq 2) 'Refold context event'
