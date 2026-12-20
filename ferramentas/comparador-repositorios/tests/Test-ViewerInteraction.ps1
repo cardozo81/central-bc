@@ -366,6 +366,7 @@ try{
             $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Set-BcViewerTheme $window $true
             Save-BcViewerRender $window 'escuro-filtros' 1366 768 1.5
+            Save-BcViewerRender ([pscustomobject]@{Content=$controls.AdvancedPanel}) 'escuro-filtros-painel' 900 260 1.5
             Assert-True ($window.FindName('Header').ActualHeight -gt 0 -and $controls.Split.ActualHeight -gt 0 -and $window.FindName('AdvancedPopup').PlacementTarget -eq $controls.ShowAdvanced) "Advanced panel remains reachable at effective 150% scale: header=$($window.FindName('Header').ActualHeight), filters=$($controls.AdvancedPanel.ActualHeight), diff=$($controls.Split.ActualHeight)"
             $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Set-BcViewerTheme $window $false
