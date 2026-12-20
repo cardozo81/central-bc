@@ -623,7 +623,7 @@ function Show-BcComparisonViewer {
         })
         foreach($item in $menu.Items){$item.Add_Click({param($sender,$e)
             if(-not $sender.IsEnabled){return}
-            try{if($EngineeringClipboard){& $EngineeringClipboard ([string]$sender.Tag)}else{[Windows.Clipboard]::SetText([string]$sender.Tag,[Windows.TextDataFormat]::UnicodeText)};$controls.Status.Text='Informação copiada para a área de transferência.'}catch{$controls.Status.Text='Falha ao copiar informação: '+$_.Exception.Message}
+            try{Write-BcViewerClipboard ([string]$sender.Tag);$controls.Status.Text='Informação copiada para a área de transferência.'}catch{$controls.Status.Text='Falha ao copiar informação: '+$_.Exception.Message}
         })}
         $field.ContextMenu=$menu
         $field.Add_PreviewMouseRightButtonDown({param($sender,$e)
@@ -1580,7 +1580,7 @@ function Show-BcComparisonViewer {
     })
     foreach($item in $memberPathMenu.Items){$item.Add_Click({param($sender,$e)
         if(-not $sender.IsEnabled){return}
-        try{if($EngineeringClipboard){& $EngineeringClipboard ([string]$sender.Tag)}else{[Windows.Clipboard]::SetText([string]$sender.Tag,[Windows.TextDataFormat]::UnicodeText)};$controls.Status.Text='Localização copiada para a área de transferência.'}catch{$controls.Status.Text='Falha ao copiar localização: '+$_.Exception.Message}
+        try{Write-BcViewerClipboard ([string]$sender.Tag);$controls.Status.Text='Localização copiada para a área de transferência.'}catch{$controls.Status.Text='Falha ao copiar localização: '+$_.Exception.Message}
     })}
     foreach($item in $controls.FilePathMenu.Items){
         if($item -isnot [Windows.Controls.MenuItem]){continue}
