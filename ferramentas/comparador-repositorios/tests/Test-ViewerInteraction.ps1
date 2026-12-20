@@ -8,6 +8,21 @@ $runtime=Join-Path $PSScriptRoot '../runtime'
 . (Join-Path $runtime 'comparison-worker.ps1')
 . (Join-Path $runtime 'worker-progress.ps1')
 function Assert-True($condition,[string]$message){if(-not $condition){throw $message}}
+function Save-BcViewerRender($Window,[string]$Name,[int]$Width,[int]$Height,[double]$Scale){
+    if(-not $env:BC_VIEWER_CAPTURE_DIRECTORY){return}
+    [void][IO.Directory]::CreateDirectory($env:BC_VIEWER_CAPTURE_DIRECTORY)
+    $surface=$Window.Content
+    $surface.Measure([Windows.Size]::new($Width/$Scale,$Height/$Scale))
+    $surface.Arrange([Windows.Rect]::new(0,0,$Width/$Scale,$Height/$Scale))
+    $surface.UpdateLayout()
+    $bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new($Width,$Height,96*$Scale,96*$Scale,[Windows.Media.PixelFormats]::Pbgra32)
+    $bitmap.Render($surface)
+    $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new()
+    $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
+    $destination=Join-Path $env:BC_VIEWER_CAPTURE_DIRECTORY ($Name+'.png')
+    $stream=[IO.File]::Create($destination)
+    try{$encoder.Save($stream)}finally{$stream.Dispose()}
+}
 # Drive the actual owned ShowDialog from the directory selection button.
 function Invoke-BcScopeModalFixture($ParentWindow,$ConfigureButton,[string]$Action){
     $modalFixture=[pscustomobject]@{Seen=$false;Error=$null}
@@ -243,7 +258,10 @@ try{
     Write-Host 'PASS actual WPF modal comparison, export, initialization failure and cleanup'
     $session=New-BcComparisonSession -A $a -B $b
     Assert-True ($session.status -ceq 'ObservedStable') 'WPF fixture stable'
-    Show-BcComparisonViewer $session -EngineeringInteractionTest {
+    $capturedCopies=[Collections.Generic.List[string]]::new()
+    $logDirectory=Join-Path $root 'session logs'
+    [void][IO.Directory]::CreateDirectory($logDirectory)
+    Show-BcComparisonViewer $session -EngineeringClipboard {param($value) $capturedCopies.Add($value)} -EngineeringExportSelection {param($scope) @{Directory=$logDirectory}} -EngineeringInteractionTest {
         param($window,$controls)
         Assert-True ($controls.Category.SelectedItem.Key -ceq 'ExceptEqual' -and $controls.Category.SelectedItem.Label -ceq 'Todas as divergências e pendências' -and $controls.Files.Items.Count -eq 1) 'Default ExceptEqual applied before initial display'
         Assert-True ($controls.Category.Items[1].Key -ceq 'Different' -and $controls.Category.Items[1].Label -ceq 'Arquivos diferentes') 'Translated filter label retains contract key'
@@ -255,6 +273,26 @@ try{
         $controls.Apply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Files.Items.Count -eq 1 -and $controls.Files.Items[0].Category -ceq 'Different' -and $controls.Files.Items[0].CategoryLabel -ceq 'Arquivos diferentes') 'Localized row retains official category'
         Assert-True ($controls.Files.Items[0].ContentKindLabel -ceq 'Texto' -and $controls.Summary.Text.Contains('Arquivos diferentes: 1') -and $controls.PageInfo.Text -ceq '1-1 de 1') 'Localized summary and page range'
+        $totals=$window.FindName('SessionTotals')
+        Assert-True ($totals.Items.Count -eq 1 -and $totals.Items[0].CountText -ceq '1' -and $totals.Items[0].Label -ceq 'Arquivos diferentes' -and $window.FindName('FilesHeading').Text -ceq 'Arquivos (1)') 'Session cards use actual counts and list count uses applied filter'
+        $pathColumn=$controls.Files.Columns[0]
+        $pathWidth=$pathColumn.Width
+        $pathColumn.DisplayIndex=3
+        $pathColumn.Width=[Windows.Controls.DataGridLength]::new(250)
+        $zipColumn=@($controls.Files.Columns | Where-Object Header -ceq 'ZIP')[0]
+        $zipColumn.Visibility='Collapsed'
+        $controls.ColumnChooser.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $columnsMenu=$controls.ColumnChooser.ContextMenu
+        $restore=@($columnsMenu.Items|Where-Object Header -ceq 'Restaurar padrão visual')[0]
+        $restore.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+        $columnsMenu.IsOpen=$false
+        for($index=0;$index -lt $controls.Files.Columns.Count;$index++){
+            Assert-True ($controls.Files.Columns[$index].DisplayIndex -eq $index) 'Visual reset restores valid declarative column order'
+        }
+        Assert-True ($pathColumn.Width.Equals($pathWidth) -and $zipColumn.Visibility -eq 'Visible' -and $controls.Status.Text.Contains('restaurado')) 'Visual reset restores width and stays in result window'
+        $window.FindName('ExportSessionLog').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $logs=@(Get-ChildItem -LiteralPath $logDirectory -File)
+        Assert-True ($logs.Count -eq 1 -and $controls.Status.Text.Contains($logs[0].FullName) -and [IO.File]::ReadAllText($logs[0].FullName).Contains($session.id)) ('Log click saves technical log in chosen directory: '+$controls.Status.Text)
         $controls.FolderMode.IsChecked=$true
         $controls.FolderMode.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $controls.SearchField.SelectedIndex=1;$controls.SearchMode.SelectedIndex=1;$controls.Query.Text='sample.skye'
@@ -275,6 +313,50 @@ try{
         $aligned=@($controls.Split.ItemsSource|Where-Object {$_.kind -ceq 'Aligned'})
         Assert-True ($aligned.Count -eq 1 -and $aligned[0].textA -ceq 'before' -and $aligned[0].textB -ceq 'after') 'Native split official aligned pair'
         Assert-True (-not $controls.Split.CanUserReorderColumns) 'Split columns fixed to preserve side identity'
+        Assert-True ($window.FindName('SideMetadataA').Text.Contains('sample.skye') -and $window.FindName('SideMetadataB').Text.Contains('SHA-256:')) 'Bilateral fields display sealed paths and hashes'
+        $themeClick=[Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+        $preserved=$controls.Files.SelectedItem
+        $controls.ThemeToggle.RaiseEvent($themeClick)
+        Assert-True ($window.Tag -ceq 'Dark' -and [object]::ReferenceEquals($preserved,$controls.Files.SelectedItem)) 'Theme keeps the selected file'
+        $controls.ThemeToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $header=$window.FindName('Header')
+        Assert-True ($header -is [Windows.Controls.StackPanel]) 'Normal session controls have no clipping scroll container'
+        $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        Assert-True ($controls.AdvancedPanel.Visibility -eq 'Visible') 'Advanced filters are visible on request'
+        $controls.ShowExports.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        Assert-True ($controls.ExportPanel.Visibility -eq 'Visible' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed' -and $window.FindName('ExportPopup').PlacementTarget -eq $controls.ShowExports) 'Export panel follows its trigger and replaces advanced filters'
+        $window.FindName('ToggleSessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        Assert-True ($window.FindName('SessionDetailsPopup').PlacementTarget -eq $window.FindName('ToggleSessionDetails')) 'Session details follow the header trigger'
+        $window.FindName('CopySessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        Assert-True ($capturedCopies[0] -ceq $controls.Roots.Text) 'Session details copy selectable captured information'
+        Assert-True ($controls.ExportPanel.Visibility -eq 'Collapsed' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed') 'Opening session details leaves both optional panels closed'
+        $window.FindName('SessionDetails').IsExpanded=$false
+        if($env:BC_VIEWER_CAPTURE_DIRECTORY){
+            [void][IO.Directory]::CreateDirectory($env:BC_VIEWER_CAPTURE_DIRECTORY)
+            [IO.File]::WriteAllText((Join-Path $env:BC_VIEWER_CAPTURE_DIRECTORY 'desempenho-volumetria.txt'),(New-BcPerformanceReport $session),[Text.UTF8Encoding]::new($false))
+            $captures=@(
+                @{name='claro-1366';width=1366;height=768;scale=1.0;dark=$false},
+                @{name='escuro-1366';width=1366;height=768;scale=1.25;dark=$true},
+                @{name='claro-1920';width=1920;height=1080;scale=1.25;dark=$false},
+                @{name='escuro-2560';width=2560;height=1440;scale=1.5;dark=$true},
+                @{name='claro-1366-150';width=1366;height=768;scale=1.5;dark=$false}
+            )
+            foreach($capture in $captures){
+                Set-BcViewerTheme $window $capture.dark
+                Save-BcViewerRender $window $capture.name $capture.width $capture.height $capture.scale
+                Assert-True ($controls.Split.ActualHeight -gt 0 -and $controls.Files.ActualWidth -gt 0) "Visible evidence and file list: $($capture.name), window=$($window.Content.ActualHeight), work=$($window.FindName('WorkSurface').ActualHeight), panels=$($window.FindName('ResultsPanels').ActualHeight), tab=$($controls.EvidenceTabs.ActualHeight), toolbar=$($controls.DiffToolbar.ActualHeight), files=$($controls.Files.ActualWidth), diff=$($controls.Split.ActualHeight)"
+            }
+            Set-BcViewerTheme $window $false
+            $window.FindName('SideMetadata').IsExpanded=$true
+            Save-BcViewerRender $window 'claro-metadados' 1920 1080 1.0
+            $window.FindName('SideMetadata').IsExpanded=$false
+            $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Set-BcViewerTheme $window $true
+            Save-BcViewerRender $window 'escuro-filtros' 1366 768 1.5
+            Assert-True ($window.FindName('Header').ActualHeight -gt 0 -and $controls.Split.ActualHeight -gt 0 -and $controls.AdvancedPanel.ActualHeight -gt 0) "Advanced panel remains reachable at effective 150% scale: header=$($window.FindName('Header').ActualHeight), filters=$($controls.AdvancedPanel.ActualHeight), diff=$($controls.Split.ActualHeight)"
+            $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Set-BcViewerTheme $window $false
+        }
         $selected=$controls.Files.SelectedItem;$source=$controls.Split.ItemsSource;$section=$controls.Sections.SelectedItem
         $controls.ToggleSidebar.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.NavigationPanel.Visibility -eq 'Collapsed' -and $controls.FileColumn.Width.Value -eq 0 -and $controls.GlobalFilters.Visibility -eq 'Visible') 'Compact layout collapses only file navigation'
@@ -290,11 +372,32 @@ try{
         $controls.WrapLines.IsChecked=$false;$controls.WrapLines.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Split.Columns[1].Width.IsSizeToCells -and $controls.Split.Tag -ceq 'Scroll') 'Long line mode uses content width with local scrolling'
         $controls.ZoomIn.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
-        Assert-True ($controls.Split.FontSize -eq 14 -and $controls.WorkbookRows.FontSize -eq 14) 'Evidence zoom applies across tabs'
+        Assert-True ($controls.Split.FontSize -eq 14 -and $controls.WorkbookRows.FontSize -eq 14 -and $controls.ConfirmedMatches.FontSize -eq 14) 'Evidence zoom applies across tabs'
         $controls.ZoomReset.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Split.FontSize -eq 13 -and $controls.ZoomReset.Content -ceq '100%') 'Zoom reset'
         $controls.ChangeNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Split.CurrentCell.IsValid -and $controls.Split.CurrentCell.Item.kind -ceq 'Aligned') "Split change navigation: $($controls.Status.Text)"
+        $controls.FoldContext.IsChecked=$false
+        $controls.FoldContext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $copyRows=@($controls.Split.Items|Where-Object {$null -ne $_.lineA} | Select-Object -First 2)
+        Assert-True ($copyRows.Count -eq 2) 'Representative split copy rows are available'
+        # On the unshown test window, initialize the distinct WPF column slots
+        # before populating SelectedCells programmatically.
+        for($columnIndex=0;$columnIndex -lt $controls.Split.Columns.Count;$columnIndex++){
+            $controls.Split.Columns[$columnIndex].DisplayIndex=$columnIndex
+        }
+        $controls.Split.SelectedCells.Clear()
+        $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[1],$controls.Split.Columns[1]))
+        $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[0],$controls.Split.Columns[1]))
+        $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[0],$controls.Split.Columns[2]))
+        $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $literalA=(Get-BcSplitCapturedLineForCopy $copyRows[0] -Side A)+(Get-BcSplitCapturedLineForCopy $copyRows[1] -Side A)
+        Assert-True ($capturedCopies.Count -eq 2 -and $capturedCopies[1] -ceq $literalA) ('Split copies each row once, in display order: '+$controls.Status.Text)
+        $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[0],$controls.Split.Columns[4]))
+        $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        Assert-True ($capturedCopies.Count -eq 2 -and $controls.Status.Text.Contains('único lado')) 'Mixed A/B selection is rejected without changing clipboard'
+        $controls.FoldContext.IsChecked=$true
+        $controls.FoldContext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $controls.Mode.SelectedIndex=1
         Assert-True ($controls.Unified.Visibility -eq [Windows.Visibility]::Visible -and $controls.Split.Visibility -eq [Windows.Visibility]::Collapsed) 'Mode event'
         $controls.DiffQuery.Text='common-1'
@@ -303,11 +406,29 @@ try{
         $controls.ChangeNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Unified.SelectedItem.original -ceq ('before'+[char]10)) 'Change navigation from search hit'
         Assert-True ((Get-BcCapturedLineForCopy $controls.Unified.SelectedItem) -ceq ('before'+[char]10)) 'Clipboard projection preserves terminator (no clipboard access)'
+        $unifiedCopyRows=@($controls.Unified.Items|Where-Object {$null -ne $_.lineB} | Select-Object -First 2)
+        $controls.Unified.SelectedItems.Clear()
+        foreach($row in $unifiedCopyRows){[void]$controls.Unified.SelectedItems.Add($row)}
+        $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $literalUnified=($unifiedCopyRows|ForEach-Object {Get-BcCapturedLineForCopy $_}) -join ''
+        Assert-True ($capturedCopies.Count -eq 3 -and $capturedCopies[2] -ceq $literalUnified) ('Unified mode preserves multiline selection: '+$controls.Status.Text)
         $controls.FoldContext.IsChecked=$true
         $controls.FoldContext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True (@($controls.Unified.ItemsSource|Where-Object {$_.kind -ceq 'Context'}).Count -eq 2) 'Refold context event'
         $controls.Files.SelectedIndex=-1;$controls.Files.SelectedIndex=0
         Assert-True ($controls.Mode.SelectedIndex -eq 1 -and $controls.Unified.ItemsSource.Count -gt 0) 'User diff mode survives reselection'
+        $performanceReport=New-BcPerformanceReport $session
+        $window.Show()
+        Show-BcPerformanceReportWindow $session $window $performanceReport {param($value) $capturedCopies.Add($value)} {param($scope) @{Directory=$logDirectory}} {
+            param($reportWindow)
+            $click=[Windows.Controls.Primitives.ButtonBase]::ClickEvent
+            $reportWindow.FindName('CopyReport').RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($capturedCopies[$capturedCopies.Count-1] -ceq $performanceReport) 'Performance report copies the full session text'
+            $reportWindow.FindName('ExportReport').RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $status=$reportWindow.FindName('ReportStatus').Text
+            $reports=@(Get-ChildItem -LiteralPath $logDirectory -File | Where-Object {$status.EndsWith($_.FullName)})
+            Assert-True ($reports.Count -eq 1 -and [IO.File]::ReadAllText($reports[0].FullName) -ceq $performanceReport) "Performance report exports exact text: $status"
+        }
     }
     # Isolated metadata and actual context-menu actions, without touching
     # the runner clipboard. A right-click target is intentionally not selected.
@@ -367,6 +488,8 @@ try{
                 param($dialog,$dc,$summary)
                 Assert-True ($summary.UniqueFiles -eq 1 -and $summary.Occurrences -eq 1 -and $dc.Causes.Items.Count -eq 1 -and $dc.Paths.Items.Count -eq 1) 'Diagnostic modal counts and cause filter'
                 Assert-True ($dc.ExportDiagnostic.IsEnabled) 'Explicit technical log action available'
+                Set-BcViewerTheme $dialog $true
+                Save-BcViewerRender $dialog 'escuro-diagnostico' 1366 768 1.0
                 Assert-True ($dc.Paths.Items[0].Path -ceq 'invalid.skye' -and $dc.Causes.Items[0].Cause -cin @('Unclassified','TextEncoding')) 'Non-budget cause does not suggest increasing limits'
                 $dc.Paths.SelectedIndex=0
                 Assert-True ($dc.Locate.IsEnabled) 'Locate affected file available'
@@ -415,12 +538,38 @@ try{
             Assert-True ($controls.Overview.Text.Contains('Revisão da Definition: Sem prioridade de revisão')) 'Review detail visible'
             Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.OverviewTab -and $controls.NoDiff.Text.Contains('Somente empacotamento') -and $controls.Overview.Text.Contains('Entradas internas - Diferente: 0')) 'No blank diff; summary explains verified member equality'
             Assert-True (-not $viewerState.uuidLoaded -and -not $viewerState.rawLoaded -and -not $viewerState.structureLoaded) 'Hidden technical tabs are not eagerly materialized'
+            $window.FindName('OpenSelectedZip').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.MembersTab -and $viewerState.memberEntries.Count -eq 102) 'Direct ZIP action uses already-observed members'
             $controls.EvidenceTabs.SelectedItem=$controls.UuidTab
             Assert-True ($viewerState.uuidLoaded -and $controls.UuidTab.Visibility -eq [Windows.Visibility]::Visible -and $controls.UuidRows.Items.Count -eq 6 -and -not $controls.OpenExport.IsEnabled) 'UUID grid and voluntary export-folder action'
+            Set-BcViewerTheme $window $true
+            $tabRoot=$controls.UuidInfo
+            $expected=$window.Resources['BcSecondary'].Color
+            Assert-True ($tabRoot.Foreground.Color -eq $expected -and $controls.RawInfo.Foreground.Color -eq $expected -and $controls.MemberInfo.Foreground.Color -eq $expected -and $controls.WorkbookInfo.Foreground.Color -eq $expected) 'Dark theme keeps evidence status text in UUID, JSON, ZIP and workbooks legible'
+            Save-BcViewerRender $window 'escuro-uuid' 1600 900 1.0
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            Save-BcViewerRender $window 'escuro-membros-zip' 1600 900 1.0
+            $controls.EvidenceTabs.SelectedItem=$controls.UuidTab
+            Set-BcViewerTheme $window $false
+            $controls.Files.SelectedIndex=-1
+            $window.FindName('FilesPageSize').SelectedItem=25
+            Assert-True ($viewerState.limit -eq 25 -and $viewerState.offset -eq 0) 'Page size applies to the preserved filter'
+            $window.FindName('FilesPageSize').SelectedItem=100
+            $controls.Files.SelectedItem=@($controls.Files.Items | Where-Object Path -ceq 'packaging.zip')[0]
+
             Assert-True ($controls.Members.Items.Count -eq 100 -and $viewerState.memberTotal -eq 102 -and $controls.MemberNext.IsEnabled) 'ZIP members bounded first page'
             $controls.MemberQuery.Text='pending-no-match'
             $controls.MemberNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.Members.Items.Count -eq 2 -and $viewerState.memberOffset -eq 100 -and -not $viewerState.memberQuery) 'ZIP next page preserves applied filter'
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            $controls.Members.SelectedIndex=-1
+            $controls.MemberNextItem.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($controls.Members.SelectedIndex -eq 0 -and $controls.MemberContext.Text.Contains($controls.Members.SelectedItem.path)) 'ZIP member navigation and context'
+            $controls.MemberNextItem.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($controls.Members.SelectedIndex -eq 1 -and $controls.MemberPreviousItem.IsEnabled -and -not $controls.MemberNextItem.IsEnabled -and $viewerState.memberOffset -eq 100) 'ZIP member navigation stays on current page'
+            $controls.MemberPreviousItem.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($controls.Members.SelectedIndex -eq 0 -and $controls.EvidenceFontPanel.Visibility -eq 'Visible') 'ZIP previous member and shared zoom'
+
             $controls.MemberApply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.Members.Items.Count -eq 0) 'ZIP no stale members'
             $controls.MemberQuery.Text='member-099'
@@ -484,6 +633,17 @@ try{
             $controls.Files.SelectedIndex=0
             Assert-True ($viewerState.memberPendingCount -eq 4 -and $viewerState.memberWithoutText -eq 1 -and $viewerState.reviewableCount -eq 3 -and $controls.SectionPosition.Text -ceq '1 de 3') "Review coverage and initial position: $($controls.ReviewInfo.Text) / $($controls.Status.Text)"
             Assert-True ($controls.Sections.SelectedItem.label -ceq 'exclusive.txt — somente A; B inexistente' -and $controls.Sections.SelectedItem.rows.Count -eq 1 -and $controls.Sections.SelectedItem.rows[0].Kind -ceq 'Remove' -and $controls.Sections.SelectedItem.rows[0].Text -ceq 'A' -and $null -eq $controls.Sections.SelectedItem.rows[0].LineB) 'Exclusive ZIP member is a reviewable unilateral section with no invented B line'
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            $controls.Members.SelectedItem=@($controls.Members.Items | Where-Object path -ceq 'exclusive.txt')[0]
+            Assert-True ($controls.MembersTab.Header -ceq 'Conteúdo ZIP (4 observados, 4 divergentes)') 'ZIP scope counts preserve confirmed member conditions'
+            Assert-True ($controls.MemberOpenDiff.IsEnabled -and $controls.MemberBackPackage.IsEnabled) 'Selected ZIP member has captured diff'
+            $click=[Windows.Controls.Primitives.ButtonBase]::ClickEvent
+            $controls.MemberOpenDiff.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.DiffTab -and $controls.Sections.SelectedItem.memberPath -ceq 'exclusive.txt') 'Open evidence for selected member'
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            $controls.MemberBackPackage.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($controls.Members.SelectedIndex -eq -1 -and -not $controls.MemberOpenDiff.IsEnabled -and $controls.MemberContext.Text -ceq 'review.zip' -and $viewerState.appliedFilter.Query -ceq 'review.zip') 'Back to package clears member and preserves global search'
+            $controls.EvidenceTabs.SelectedItem=$controls.DiffTab
             Assert-True ($viewerState.reviewed.Count -eq 0 -and $controls.SectionNext.IsEnabled) 'Selection is not a review'
             $controls.MarkReviewed.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($viewerState.reviewed.Count -eq 1 -and $controls.Sections.SelectedItem.reviewLabel.StartsWith('[Revisada]') -and $controls.ReviewInfo.Text.Contains('1/3')) 'Explicit mark and count'
@@ -496,7 +656,7 @@ try{
             $txt=@(Get-ChildItem -LiteralPath $exportDir -Filter '*.txt')
             Assert-True ($txt.Count -eq 1 -and [IO.File]::ReadAllText($txt[0].FullName).Trim() -ceq 'review.zip' -and $controls.Status.Text.StartsWith('TXT exportado:') -and $controls.GlobalFilters.IsEnabled -and -not $viewerState.exportListBusy) "Actual TXT export and controls restored: $($controls.Status.Text)"
             $controls.Category.SelectedIndex=2
-            Assert-True ($viewerState.total -eq 0 -and $controls.FilterInfo.Text.Contains('0 registros')) 'Change condition immediately after TXT'
+            Assert-True ($viewerState.total -eq 0 -and $controls.PageInfo.Text -ceq '0 de 0') 'Change condition immediately after TXT'
             $controls.ClearFilters.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($viewerState.total -eq 3 -and $controls.Files.Items.Count -eq 3) 'Clear filters after TXT'
             $controls.Query.Text='review.zip'
@@ -508,11 +668,59 @@ try{
             Assert-True ($viewerState.reviewed.Count -eq 0 -and $controls.ReviewInfo.Text.Contains('0/3')) 'Review reversible'
         }
     }finally{if($reviewSession.store){$reviewSession.store.Dispose()}}
+    # One page of siblings puts the internal package on the second results page.
+    foreach($side in @('A','B')){
+        $fixture=Join-Path $root ('nested-'+$side)
+        foreach($folder in @('leaf','middle','outer','repo')){
+            [void][IO.Directory]::CreateDirectory((Join-Path $fixture $folder))
+        }
+        [IO.File]::WriteAllText((Join-Path $fixture 'leaf/leaf.txt'),$side)
+        [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $fixture 'leaf'),(Join-Path $fixture 'middle/deep.zip'))
+        [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $fixture 'middle'),(Join-Path $fixture 'outer/box-z.zip'))
+        $archive=Join-Path $fixture 'repo/outer.zip'
+        [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $fixture 'outer'),$archive)
+        $zip=[IO.Compression.ZipFile]::Open($archive,[IO.Compression.ZipArchiveMode]::Update)
+        try{for($i=0;$i -lt 100;$i++){[void]$zip.CreateEntry(('box-{0:D3}.bin' -f $i))}}
+        finally{$zip.Dispose()}
+    }
+    $nestedSession=New-BcComparisonSession -A (Join-Path $root 'nested-A/repo') -B (Join-Path $root 'nested-B/repo')
+    try{
+        Show-BcComparisonViewer $nestedSession -EngineeringInteractionTest {
+            param($window,$controls,$viewerState)
+            $click=[Windows.Controls.Primitives.ButtonBase]::ClickEvent
+            $controls.Query.Text='outer.zip'
+            $controls.Apply.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $controls.Files.SelectedIndex=0
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            $controls.MemberQuery.Text='box-'
+            $controls.MemberApply.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $controls.MemberNext.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $controls.Members.SelectedItem=@($controls.Members.Items|Where-Object path -ceq 'box-z.zip')[0]
+            Assert-True ($viewerState.memberOffset -eq 100 -and $controls.MemberOpenPackage.Visibility -eq 'Visible') 'Open observed package on second page'
+            $controls.MemberQuery.Text='edited'
+            $controls.MemberOpenPackage.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($controls.Members.Items.Count -eq 1 -and $controls.MemberContext.Text -ceq 'outer.zip > box-z.zip') 'Only direct captured children at first nested level'
+            $controls.MemberCondition.SelectedValue='Different'
+            $controls.Members.SelectedIndex=0
+            $controls.MemberOpenPackage.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $controls.Members.SelectedIndex=0
+            Assert-True ($controls.Members.Items.Count -eq 1 -and $controls.MemberContext.Text.Contains('outer.zip > box-z.zip > deep.zip > leaf.txt') -and $controls.MemberOpenPackage.Visibility -eq 'Collapsed') 'Second nested level and leaf breadcrumb'
+            Assert-True ($controls.MemberEvidence.Text.Contains('REPOSITÓRIO A') -and $controls.MemberEvidence.Text.Contains('REPOSITÓRIO B') -and $controls.MemberOpenDiff.IsEnabled) 'Sealed bilateral member evidence'
+            $controls.MemberOpenDiff.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.DiffTab -and $controls.Sections.SelectedItem.memberPath -ceq 'box-z.zip > deep.zip > leaf.txt') 'Open matching nested diff'
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            $controls.MemberBackPackage.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($controls.Members.SelectedItem.path -ceq 'box-z.zip > deep.zip' -and $controls.MemberCondition.SelectedValue -ceq 'Different') 'Restore parent condition and selection'
+            $controls.MemberBackPackage.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($viewerState.memberOffset -eq 100 -and $controls.Members.SelectedItem.path -ceq 'box-z.zip' -and $viewerState.memberQuery -ceq 'box-' -and $controls.MemberQuery.Text -ceq 'edited' -and $viewerState.appliedFilter.Query -ceq 'outer.zip') 'Restore root page, applied search, pending edit and external filter'
+        }
+    }finally{if($nestedSession.store){$nestedSession.store.Dispose()}}
     $imageA=Join-Path $root 'image-A';$imageB=Join-Path $root 'image-B'
     foreach($dir in @($imageA,$imageB)){[void][IO.Directory]::CreateDirectory($dir)}
     $png=[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC')
     [IO.File]::WriteAllBytes((Join-Path $imageA 'a.png'),$png)
     [IO.File]::WriteAllBytes((Join-Path $imageB 'b.png'),$png)
+    [IO.File]::WriteAllBytes((Join-Path $imageA 'empty.png'),[byte[]]@())
     $imageSession=New-BcComparisonSession -A $imageA -B $imageB
     try{
         Assert-True ($imageSession.status -ceq 'ObservedStable') 'Unilateral PNG session stable'
@@ -522,6 +730,8 @@ try{
             Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.ImageTab -and $null -ne $controls.ImageA.Source -and $null -eq $controls.ImageB.Source -and $controls.ImageLabelB.Text.Contains('inexistente')) 'PNG A displays without synthetic B'
             $controls.Files.SelectedIndex=1
             Assert-True ($null -eq $controls.ImageA.Source -and $null -ne $controls.ImageB.Source -and $controls.ImageLabelA.Text.Contains('inexistente')) 'Switch to B clears previous A image'
+            $controls.Files.SelectedItem=@($controls.Files.Items | Where-Object Path -ceq 'empty.png')[0]
+            Assert-True ($controls.ImageLabelA.Text.Contains('vazio') -and $controls.ImageLabelB.Text.Contains('inexistente') -and $null -eq $controls.ImageA.Source -and $null -eq $controls.ImageB.Source) 'Empty file and missing counterpart remain distinct'
         }
     }finally{if($imageSession.store){$imageSession.store.Dispose()}}
     # Two different valid raster bytes; normal binary comparison does not
@@ -572,8 +782,8 @@ try{
             Assert-True ($controls.Files.SelectedItem.ContentKind -ceq 'SvgXml' -and $viewerState.selectedView.detail.file.TextPolicy -ceq 'DetectedSvgContent' -and $viewerState.selectedView.detail.xmlStructure.status -ceq 'Different' -and $controls.Sections.Items.Count -gt 0) 'Detected SVG uses original text and structure engines'
             Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.ImageTab -and $controls.ImageA.Source -is [Windows.Media.DrawingImage] -and $controls.ImageB.Source -is [Windows.Media.DrawingImage]) ('SVG vector preview: '+$controls.ImageNotice.Text)
             Assert-True ([Math]::Abs($controls.ImageA.Source.Width-120) -lt 0.01 -and [Math]::Abs($controls.ImageA.Source.Height-80.5) -lt 0.01 -and $controls.ImageA.StretchDirection -eq 'DownOnly' -and $controls.ImageB.StretchDirection -eq 'DownOnly') 'Original viewport dimensions and proportional downscale only'
-            Assert-True ($controls.ImagePropertiesA.Text.Contains('SVG') -and $controls.ImagePropertiesA.Text.Contains('.png') -and $controls.ImagePropertiesB.Text.Contains('SVG') -and $controls.ImagePropertiesA.ToolTip -match 'SHA-256: [a-f0-9]{64}') 'Separate image properties'
-            Assert-True ($controls.ImageWarningA.Visibility -eq 'Visible' -and $controls.ImageWarningB.Visibility -eq 'Visible' -and $controls.ImageWarningA.Text.Contains('incompatível') -and $controls.ImageWarningA.Foreground.Color -eq [Windows.Media.ColorConverter]::ConvertFromString('#b42318')) 'Mismatch highlighted separately on each side'
+            Assert-True ($controls.ImagePropertiesA.Text.Contains('SVG') -and $controls.ImagePropertiesA.Text.Contains('.png') -and $controls.ImagePropertiesB.Text.Contains('SVG') -and $controls.ImagePropertiesA.Text -match 'SHA-256: [a-f0-9]{64}') 'Separate image properties'
+            Assert-True ($controls.ImageWarningA.Visibility -eq 'Visible' -and $controls.ImageWarningB.Visibility -eq 'Visible' -and $controls.ImageWarningA.Text.Contains('incompatível') -and $controls.ImageWarningA.Foreground.Color -eq $window.Resources['BcRemoveText'].Color -and $controls.ImageWarningB.Foreground.Color -eq $window.Resources['BcRemoveText'].Color) 'Mismatch highlighted separately on each side'
             Assert-True ($controls.ImagePropertiesA.Text.Contains('bytes') -and $controls.ImagePropertiesA.ToolTip.Contains('Tamanho exato:')) 'Readable byte size and detailed tooltip'
             $controls.Query.Text='unsafe.svg'
             $controls.Apply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))

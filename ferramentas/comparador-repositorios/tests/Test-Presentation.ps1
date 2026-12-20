@@ -4,6 +4,7 @@ $prepared=& (Join-Path $runtime 'initialize-comparator.ps1')
 if($prepared.status -cne 'PreparedExperimental'){throw 'Runtime preparation'}
 . (Join-Path $runtime 'comparison-session.ps1')
 . (Join-Path $runtime 'bundle-export.ps1')
+. (Join-Path $runtime 'performance-report.ps1')
 function Assert-True($condition,[string]$message){if(-not $condition){throw $message}}
 # Independent pre-optimization assembly of both HTML views.
 function New-BcLegacyBundleDiffHtmlForTest($Page,$SplitPage){
@@ -75,6 +76,16 @@ try{
     Assert-True ($session.status -ceq 'ObservedStable') "Session: $($session.diagnostic)"
     $page=Get-BcPresentationPage $session -Category Different -Limit 1
     Assert-True ($page.total -eq 2 -and $page.rows.Count -eq 1 -and $page.sessionId -ceq $session.id) 'Filtered total and page'
+    $volume=$session.final.sourceVolume
+    Assert-True ($volume.A.files -eq 2 -and $volume.B.files -eq 2 -and $volume.A.bytes -eq ([Text.Encoding]::UTF8.GetByteCount($left)+2) -and $volume.B.bytes -eq ([Text.Encoding]::UTF8.GetByteCount($right)+2)) 'Read totals keep each origin and byte precision'
+    Assert-True ($volume.A.revalidatedBytes -eq $volume.A.bytes -and $volume.B.revalidatedBytes -eq $volume.B.bytes -and $session.final.sessionClock.elapsedMs -ge $session.final.timings.totalMs) 'Revalidation and elapsed time remain distinct'
+    Assert-True ((ConvertTo-BcReportBytes 1536) -ceq '1,50 KiB' -and (ConvertTo-BcReportBytes $null) -ceq 'N/D' -and (ConvertTo-BcReportDuration 1625) -ceq '1,625 s') 'Presentation formatting'
+    $report=New-BcPerformanceReport $session
+    Assert-True ($report.Contains($session.id) -and -not $report.Contains($root) -and -not $report.Contains($left.Trim())) 'Report masks paths and does not disclose evidence'
+    $reportDir=Join-Path $root 'performance'
+    [void][IO.Directory]::CreateDirectory($reportDir)
+    $published=Export-BcPerformanceReport $session $reportDir $report
+    Assert-True ([IO.File]::ReadAllText($published.Path) -ceq $report -and (New-BcPerformanceReport $session) -ceq $report) 'Stable report as verified TXT'
     $view=Get-BcPresentationDetail $session $page.rows[0].Id
     Assert-True ($page.rows[0].ReviewPriority -ceq 'ReviewHigh' -and $view.detail.file.FileReview -ceq 'ReviewHigh' -and $view.overview.summary.Contains('Revisão altamente necessária')) 'Text priority in index and summary'
     Assert-True ((Get-BcPresentationPage $session -Category Different -ReviewPriority ReviewHigh -Limit 1).total -eq 1 -and (Get-BcPresentationPage $session -ReviewPriority ReviewIdeal -Limit 1).total -eq 0) 'Review filter combines with binary category'

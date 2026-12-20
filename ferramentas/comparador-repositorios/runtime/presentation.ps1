@@ -591,20 +591,31 @@ function Get-BcPackageDisplayEntries($Package,[string]$Prefix='',$SegmentPath=$n
 function Get-BcPackageMemberPage {
     param([AllowEmptyCollection()][object[]]$Entries=@(),[string]$Query,
         [ValidateSet('','Equal','Different','OnlyA','OnlyB','ExceptEqual')][string]$Condition='',
-        [ValidateRange(0,1000000)][int]$Offset=0,[ValidateRange(1,500)][int]$Limit=100)
+        [ValidateRange(0,1000000)][int]$Offset=0,[ValidateRange(1,500)][int]$Limit=100,[string]$ParentPath='',$ParentKey=$null)
     $rows=[Collections.Generic.List[object]]::new();$total=0
-    if(-not $Query -and -not $Condition){
-        $total=$Entries.Count
-        for($i=$Offset;$i -lt [Math]::Min($total,$Offset+$Limit);$i++){$rows.Add($Entries[$i])}
-    }else{
-        foreach($entry in $Entries){
+    $unfiltered=-not $Query -and -not $Condition
+    $start=if($unfiltered){$Offset}else{0}
+    $end=if($unfiltered){[Math]::Min($Entries.Count,$Offset+$Limit)}else{$Entries.Count}
+    for($i=$start;$i -lt $end;$i++){
+        $entry=$Entries[$i]
+        if(-not $unfiltered){
             if($Condition -ceq 'ExceptEqual'){if($entry.condition -ceq 'Equal'){continue}}
             elseif($Condition -and $entry.condition -cne $Condition){continue}
-            if($Query -and ([string]$entry.path).IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
-            if($total -ge $Offset -and $rows.Count -lt $Limit){$rows.Add($entry)}
+            if($Query){
+                $path=if($ParentPath){$ParentPath+' > '+$entry.path}else{[string]$entry.path}
+                if($path.IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
+            }
             $total++
+            if($total -le $Offset -or $rows.Count -ge $Limit){continue}
         }
+        if($ParentPath){
+            $child=$entry | Select-Object *
+            $child.path=$ParentPath+' > '+$entry.path
+            if($ParentKey){$child | Add-Member -NotePropertyName evidenceSegmentKey -NotePropertyValue ($ParentKey+'/nestedPackage/entries/'+$i) -Force}
+            $rows.Add($child)
+        }else{$rows.Add($entry)}
     }
+    if($unfiltered){$total=$Entries.Count}
     [pscustomobject]@{rows=$rows.ToArray();total=$total;offset=$Offset}
 }
 function Get-BcLiteralPreviewSections($Preview,[int]$Id,[string]$Label){
@@ -621,11 +632,11 @@ function Get-BcLiteralPreviewSections($Preview,[int]$Id,[string]$Label){
 function Get-BcImagePreviewSections($Detail,[object[]]$Entries){
     $f=$Detail.exclusiveFile
     if($f.imagePreview.status -ceq 'Captured'){
-        [pscustomobject]@{label=$f.path;preview=$f.imagePreview;sha256=$f.sha256}
+        [pscustomobject]@{label=$f.path;condition=$Detail.identity.Condition;preview=$f.imagePreview;sha256=$f.sha256}
     }
     foreach($entry in $Entries){
         if($entry.imagePreview.status -cne 'Captured'){continue}
-        [pscustomobject]@{label=$entry.path;preview=$entry.imagePreview;sha256=$(if($entry.imagePreview.side -ceq 'A'){$entry.sha256A}else{$entry.sha256B})}
+        [pscustomobject]@{label=$entry.path;memberPath=$entry.path;condition=$entry.condition;preview=$entry.imagePreview;sha256=$(if($entry.imagePreview.side -ceq 'A'){$entry.sha256A}else{$entry.sha256B})}
     }
 }
 # Viewer-only source references. Offline export continues using captured
@@ -688,11 +699,11 @@ function Get-BcViewerImageSections($View){
         }
         if($sources.Count -eq 2){[pscustomobject]@{label=$f.RelativePath;localSources=$sources}}
     }elseif($d.exclusiveFile -and $d.exclusiveFile.imagePreview.status -cne 'Captured' -and
-        ([CentralBC.Comparator.ContentPolicy]::IsBinaryImageCandidate($d.exclusiveFile.path) -or [CentralBC.Comparator.ContentPolicy]::IsSvgCandidate($d.exclusiveFile.path)) -and $d.exclusiveFile.sha256){
+        ([CentralBC.Comparator.ContentPolicy]::IsBinaryImageCandidate($d.exclusiveFile.path) -or [CentralBC.Comparator.ContentPolicy]::IsSvgCandidate($d.exclusiveFile.path))){
         $f=$d.exclusiveFile
         if($f.side -cin @('A','B')){
             $sources=@{};$sources[[string]$f.side]=[pscustomobject]@{path=$f.path;size=$f.size;sha256=$f.sha256}
-            [pscustomobject]@{label=$f.path;localSources=$sources}
+            [pscustomobject]@{label=$f.path;condition=$d.identity.Condition;localSources=$sources;observationStatus=$f.status;diagnostic=$f.diagnostic}
         }
     }
 }
@@ -1274,8 +1285,11 @@ function Format-BcEntryEvidence {
     param([Parameter(Mandatory)]$Entry,$Session,[int]$Id,$ScanHistory)
     $lines=New-Object 'System.Collections.Generic.List[string]'
     $lines.Add('Entrada: '+$Entry.path+' | '+(Get-BcPresentationLabel $Entry.condition)+' | '+(Get-BcPresentationLabel $Entry.role))
-    $lines.Add('A bytes: '+$Entry.sizeA+' | SHA-256: '+$Entry.sha256A)
-    $lines.Add('B bytes: '+$Entry.sizeB+' | SHA-256: '+$Entry.sha256B)
+    foreach($side in @('A','B')){
+        $size=$Entry.('size'+$side);$hash=$Entry.('sha256'+$side)
+        $sideState=if(($side -ceq 'A' -and $Entry.condition -ceq 'OnlyB') -or ($side -ceq 'B' -and $Entry.condition -ceq 'OnlyA')){'ausente'}elseif($null -eq $size){'tamanho indisponível'}elseif($size -eq 0){'vazio (0 bytes)'}else{[string]$size+' bytes'}
+        $lines.Add('REPOSITÓRIO '+$side+' | '+$sideState+' | SHA-256: '+$(if($hash){$hash}else{'indisponível'}))
+    }
     if($Entry.crc32A -or $Entry.crc32B){$lines.Add('CRC-32 verificado A/B: '+$Entry.crc32A+' / '+$Entry.crc32B)}
     $lines.Add('Texto: '+(Get-BcPresentationLabel $Entry.textStatus))
     if($Entry.imagePreview){
@@ -1601,7 +1615,7 @@ function Format-BcXmlEvidence {
 
 function Get-BcWorkbookSections($Detail){
     if($Detail.workbook){[pscustomobject]@{label='Arquivo';evidence=$Detail.workbook}}
-    foreach($entry in @(Get-BcPackageDisplayEntries $Detail.package|Where-Object {$null -ne $_.workbook})){[pscustomobject]@{label=$entry.path;evidence=$entry.workbook}}
+    foreach($entry in @(Get-BcPackageDisplayEntries $Detail.package|Where-Object {$null -ne $_.workbook})){[pscustomobject]@{label=$entry.path;memberPath=$entry.path;evidence=$entry.workbook}}
 }
 function Get-BcWorkbookPropertyLabel([string]$Property){
     switch -CaseSensitive ($Property){
@@ -1851,6 +1865,10 @@ function Export-BcIncompleteDiagnosticLog {
         $writer.WriteLine('Armazenamento: '+$Session.storageMode+' | bytes físicos: '+$Session.payloadBytes+' | bytes lógicos: '+$Session.logicalPayloadBytes+' | quota: '+$Session.maxEvidenceBytes)
         $writer.WriteLine('Workers iniciais: '+$Session.initial.initialWorkerLimit+' | serialização em worker: '+$Session.initial.serializationInWorker)
         $writer.WriteLine('Tempos: '+(ConvertTo-Json -InputObject $Session.final.timings -Compress -Depth 10))
+        if($null -ne $Session.final.timings -and $null -ne $Session.final.timings.totalMs){
+            $duration=[TimeSpan]::FromMilliseconds([double]$Session.final.timings.totalMs)
+            $writer.WriteLine('Duração total da execução: '+$duration.ToString('c',[Globalization.CultureInfo]::InvariantCulture))
+        }
         if($null -ne $PresentationMetrics){$writer.WriteLine('Consulta WPF (tempos de eventos, sem nomes ou conteúdo): '+(ConvertTo-Json -InputObject $PresentationMetrics -Compress -Depth 5))}
         $writer.WriteLine('Arquivos incompletos: '+$summary.UniqueFiles+' | ocorrências: '+$summary.Occurrences)
         $writer.WriteLine('=== Causas consolidadas ===')

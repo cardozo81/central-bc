@@ -155,7 +155,9 @@ try{
     $nestedB=[pscustomobject]@{name='nested.zip';bytes=[IO.File]::ReadAllBytes($innerB)}
     New-FixtureZip (Join-Path $a 'outer-binary.zip') @($nestedA)
     New-FixtureZip (Join-Path $b 'outer-binary.zip') @($nestedB)
-    $nested=Compare-Fixture 'outer-binary.zip'
+    $volume=@{}
+    $nested=Compare-Fixture 'outer-binary.zip' 1000000 1000000 @{StageTimings=$volume}
+    Assert-True ($volume.zipPackagesA -eq 2 -and $volume.zipPackagesB -eq 2 -and $volume.zipIdentifiedA -eq 2 -and $volume.zipMembersB -eq 2 -and $volume.zipMemberBytesA -eq ($nestedA.bytes.Length+4) -and $volume.zipMemberBytesB -eq ($nestedB.bytes.Length+4)) 'Nested ZIP volumetry keeps the first verified read of each member per side'
     $member=$nested.entries[0]
     Assert-True ($nested.status -ceq 'ObservedInternalBytes' -and $nested.memberCoverage -ceq 'VerifiedAllMembers' -and $nested.packageKindA -ceq 'GenericZip' -and $nested.diffCoverage -ceq 'TextOrStructured' -and $member.condition -ceq 'Different' -and $member.sizeA -eq $member.sizeB -and $member.sha256A -cne $member.sha256B -and $member.textStatus -ceq 'NestedZipInspected' -and $null -eq $member.diff) 'Nested ZIP binary evidence and independent recursive projection'
     Assert-True ($member.nestedPackage.entries[0].path -ceq 'item.txt' -and $member.nestedPackage.entries[0].textStatus -ceq 'Different' -and $member.crc32A -ne $member.crc32B) 'Nested textual difference and verified CRC retained'

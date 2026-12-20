@@ -1,10 +1,372 @@
 ﻿# Native WPF candidate. Sealed evidence; only explicit raster previews may reread hash-verified local sources.
 . (Join-Path $PSScriptRoot 'presentation.ps1')
+. (Join-Path $PSScriptRoot 'performance-report.ps1')
 . (Join-Path $PSScriptRoot 'svg-preview.ps1')
 . (Join-Path $PSScriptRoot 'bundle-export.ps1')
 . (Join-Path $PSScriptRoot 'comparison-worker.ps1')
 . (Join-Path $PSScriptRoot 'worker-progress.ps1')
 . (Join-Path $PSScriptRoot 'directory-selection.ps1')
+# Local WPF resources only; never accesses the comparison session.
+function Set-BcViewerTheme($Target,[bool]$Dark){
+    $palette=@{
+        Window=@('#E2E8F0','#0F172A')
+        Surface=@('#F8FAFC','#1E293B')
+        Navigation=@('#193654','#0B1626')
+        NavigationText=@('#F1F5F9','#E2E8F0')
+        NavigationActive=@('#2358A4','#234575')
+        Accent=@('#1D4ED8','#93C5FD')
+        AccentText=@('#FFFFFF','#0F172A')
+        GridLine=@('#CBD7E6','#38475E')
+        Hover=@('#E3EDF8','#334155')
+        SideA=@('#E2ECFC','#243E63')
+        SideAText=@('#1E40AF','#DBEAFE')
+        SideAHeader=@('#194FA7','#234872')
+        SideBHeader=@('#086553','#20594E')
+        SideHeaderText=@('#FFFFFF','#F1F5F9')
+        SideB=@('#DCF1EC','#194943')
+        SideBText=@('#115E59','#CCFBF1')
+        Header=@('#E2E8F0','#334155')
+        Text=@('#1F2937','#E5E7EB')
+        Secondary=@('#475569','#CBD5E1')
+        Divider=@('#64748B','#94A3B8')
+        Action=@('#1D4ED8','#93C5FD')
+        Selection=@('#DBEAFE','#1E3A5F')
+        SelectionText=@('#1E40AF','#DBEAFE')
+        Remove=@('#FEE2E2','#49252B')
+        RemoveText=@('#991B1B','#FECACA')
+        Add=@('#DCFCE7','#193D32')
+        AddText=@('#166534','#BBF7D0')
+        Attention=@('#FEF3C7','#42351D')
+        AttentionText=@('#854D0E','#FDE68A')
+        Match=@('#EDE9FE','#3B2B57')
+        MatchText=@('#5B21B6','#E9D5FF')
+        Unknown=@('#E2E8F0','#334155')
+        UnknownText=@('#374151','#CBD5E1')
+    }
+    $index=if($Dark){1}else{0}
+    $high=[Windows.SystemParameters]::HighContrast
+    foreach($key in $palette.Keys){
+        if($high){
+            $brush=switch -Regex ($key){
+                '^(Selection|NavigationActive|Accent)$' {[Windows.SystemColors]::HighlightBrush;break}
+                '^(SelectionText|AccentText)$' {[Windows.SystemColors]::HighlightTextBrush;break}
+                'Text$|^Secondary$|^Divider$|^Action$' {[Windows.SystemColors]::WindowTextBrush;break}
+                default {[Windows.SystemColors]::WindowBrush}
+            }
+        }else{
+            $brush=[Windows.Media.SolidColorBrush]::new([Windows.Media.ColorConverter]::ConvertFromString($palette[$key][$index]))
+            $brush.Freeze()
+        }
+        $Target.Resources['Bc'+$key]=$brush
+    }
+    if($high){
+        foreach($key in @([Windows.SystemColors]::WindowBrushKey,[Windows.SystemColors]::WindowTextBrushKey,[Windows.SystemColors]::ControlBrushKey,[Windows.SystemColors]::ControlTextBrushKey,[Windows.SystemColors]::HighlightBrushKey,[Windows.SystemColors]::HighlightTextBrushKey)){
+            $Target.Resources.Remove($key)
+        }
+    }else{
+        $Target.Resources[[Windows.SystemColors]::WindowBrushKey]=$Target.Resources['BcSurface']
+        $Target.Resources[[Windows.SystemColors]::WindowTextBrushKey]=$Target.Resources['BcText']
+        $Target.Resources[[Windows.SystemColors]::ControlBrushKey]=$Target.Resources['BcHeader']
+        $Target.Resources[[Windows.SystemColors]::ControlTextBrushKey]=$Target.Resources['BcText']
+        $Target.Resources[[Windows.SystemColors]::HighlightBrushKey]=$Target.Resources['BcSelection']
+        $Target.Resources[[Windows.SystemColors]::HighlightTextBrushKey]=$Target.Resources['BcSelectionText']
+    }
+    $Target.Tag=if($Dark){'Dark'}else{'Light'}
+}
+function Expand-BcViewerXaml([string]$Markup){
+    $styles=@'
+  <Style x:Key="BcKeyboardFocus" TargetType="Control"><Setter Property="Template"><Setter.Value><ControlTemplate><Border BorderBrush="{DynamicResource BcAction}" BorderThickness="2" Margin="-2" IsHitTestVisible="False"/></ControlTemplate></Setter.Value></Setter></Style>
+  <Style x:Key="BcControl" TargetType="Control">
+    <Setter Property="Foreground" Value="{DynamicResource BcText}"/>
+    <Setter Property="Background" Value="{DynamicResource BcSurface}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource BcDivider}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource BcKeyboardFocus}"/>
+  </Style>
+  <ControlTemplate x:Key="BcButtonChrome" TargetType="ButtonBase">
+    <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+      <ContentPresenter RecognizesAccessKey="True" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BcHover}"/><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource BcAction}"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BcSelection}"/><Setter Property="Foreground" Value="{DynamicResource BcSelectionText}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BcWindow}"/><Setter Property="Foreground" Value="{DynamicResource BcSecondary}"/></Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
+  <Style x:Key="BcButton" TargetType="ButtonBase" BasedOn="{StaticResource BcControl}">
+    <Setter Property="Template" Value="{StaticResource BcButtonChrome}"/>
+    <Setter Property="Padding" Value="8,3"/><Setter Property="Margin" Value="2"/>
+    <Setter Property="MinHeight" Value="26"/><Setter Property="HorizontalContentAlignment" Value="Center"/>
+  </Style>
+  <Style TargetType="Button" BasedOn="{StaticResource BcButton}"/>
+  <Style TargetType="RepeatButton" BasedOn="{StaticResource BcButton}"/>
+  <Style TargetType="ToggleButton" BasedOn="{StaticResource BcButton}">
+    <Style.Triggers><Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{DynamicResource BcSelection}"/><Setter Property="Foreground" Value="{DynamicResource BcSelectionText}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style TargetType="TextBox" BasedOn="{StaticResource BcControl}">
+    <Setter Property="Padding" Value="6,3"/>
+    <Setter Property="CaretBrush" Value="{DynamicResource BcText}"/>
+    <Setter Property="SelectionBrush" Value="{DynamicResource BcSelection}"/>
+    <Setter Property="SelectionTextBrush" Value="{DynamicResource BcSelectionText}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
+      <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
+        <ScrollViewer x:Name="PART_ContentHost" Padding="{TemplateBinding Padding}" Focusable="False"/>
+      </Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource BcAction}"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BcWindow}"/><Setter Property="Foreground" Value="{DynamicResource BcSecondary}"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ComboBox" BasedOn="{StaticResource BcControl}">
+    <Setter Property="MinHeight" Value="26"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+      <Grid>
+        <ToggleButton x:Name="DropToggle" Focusable="False" IsTabStop="False" ClickMode="Press" Margin="0" Padding="0"
+          Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+          IsChecked="{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}"/>
+        <ContentPresenter x:Name="Display" Margin="7,2,24,2" VerticalAlignment="Center" IsHitTestVisible="False"
+          Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+          ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"/>
+        <TextBox x:Name="PART_EditableTextBox" Margin="1,1,24,1" Visibility="Collapsed" IsReadOnly="{TemplateBinding IsReadOnly}"/>
+        <Path Data="M 0 0 L 4 4 L 8 0" Stroke="{DynamicResource BcSecondary}" StrokeThickness="1.4" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0" IsHitTestVisible="False"/>
+        <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" Focusable="False" AllowsTransparency="True">
+          <Border x:Name="DropSurface" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}" Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="1" CornerRadius="4" Padding="2">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" CanContentScroll="True"><ItemsPresenter x:Name="ItemsPresenter" KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+          </Border>
+        </Popup>
+      </Grid>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsEditable" Value="True"><Setter TargetName="Display" Property="Visibility" Value="Collapsed"/><Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/><Setter Property="IsTabStop" Value="False"/></Trigger>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="DropToggle" Property="BorderBrush" Value="{DynamicResource BcAction}"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource BcSecondary}"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="BcItem" TargetType="ContentControl" BasedOn="{StaticResource BcControl}">
+    <Setter Property="Padding" Value="7,4"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContentControl">
+      <Border Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="3">
+        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+      </Border>
+    </ControlTemplate></Setter.Value></Setter>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource BcHover}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource BcSecondary}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style TargetType="ComboBoxItem" BasedOn="{StaticResource BcItem}">
+    <Style.Triggers>
+      <Trigger Property="IsHighlighted" Value="True"><Setter Property="Background" Value="{DynamicResource BcSelection}"/><Setter Property="Foreground" Value="{DynamicResource BcSelectionText}"/></Trigger>
+      <Trigger Property="IsSelected" Value="True"><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style TargetType="ListBoxItem" BasedOn="{StaticResource BcItem}">
+    <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource BcSelection}"/><Setter Property="Foreground" Value="{DynamicResource BcSelectionText}"/></Trigger></Style.Triggers>
+  </Style>
+  <ControlTemplate x:Key="BcCheckChrome" TargetType="ToggleButton">
+    <DockPanel LastChildFill="True" Background="Transparent">
+      <Grid DockPanel.Dock="Left" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center">
+        <Border x:Name="Box" CornerRadius="3" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"/>
+        <Path x:Name="Mark" Data="M 3 7 L 6 10 L 12 4" Stroke="{DynamicResource BcSelectionText}" StrokeThickness="1.6" Visibility="Collapsed"/>
+        <Path x:Name="Mixed" Data="M 4 7.5 L 11 7.5" Stroke="{DynamicResource BcSelectionText}" StrokeThickness="1.6" Visibility="Collapsed"/>
+      </Grid>
+      <ContentPresenter RecognizesAccessKey="True" VerticalAlignment="Center"/>
+    </DockPanel>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource BcAction}"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="Background" Value="{DynamicResource BcSelection}"/><Setter TargetName="Mark" Property="Visibility" Value="Visible"/></Trigger>
+      <Trigger Property="IsChecked" Value="{x:Null}"><Setter TargetName="Box" Property="Background" Value="{DynamicResource BcSelection}"/><Setter TargetName="Mixed" Property="Visibility" Value="Visible"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource BcSecondary}"/></Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
+  <Style TargetType="CheckBox" BasedOn="{StaticResource BcControl}"><Setter Property="Template" Value="{StaticResource BcCheckChrome}"/></Style>
+  <Style TargetType="RadioButton" BasedOn="{StaticResource BcControl}"><Setter Property="Template" Value="{StaticResource BcCheckChrome}"/></Style>
+  <Style TargetType="TabItem" BasedOn="{StaticResource BcControl}">
+    <Setter Property="Padding" Value="9,5"/><Setter Property="Background" Value="{DynamicResource BcWindow}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
+      <Border x:Name="Tab" Background="{TemplateBinding Background}" CornerRadius="4,4,0,0" Padding="{TemplateBinding Padding}" BorderThickness="0,0,0,2" BorderBrush="Transparent">
+        <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tab" Property="Background" Value="{DynamicResource BcHover}"/></Trigger>
+        <Trigger Property="IsSelected" Value="True"><Setter TargetName="Tab" Property="Background" Value="{DynamicResource BcAccent}"/><Setter TargetName="Tab" Property="BorderBrush" Value="{DynamicResource BcAccent}"/><Setter Property="Foreground" Value="{DynamicResource BcAccentText}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource BcSecondary}"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <DataTemplate x:Key="BcSessionTotal">
+    <Border Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcGridLine}" BorderThickness="1" CornerRadius="6" MinWidth="112" Margin="0,0,6,3">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="4"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Border CornerRadius="5,0,0,5">
+          <Border.Style><Style TargetType="Border"><Setter Property="Background" Value="{DynamicResource BcAction}"/><Style.Triggers>
+            <DataTrigger Binding="{Binding Condition}" Value="Different"><Setter Property="Background" Value="{DynamicResource BcRemoveText}"/></DataTrigger>
+            <DataTrigger Binding="{Binding Condition}" Value="Equal"><Setter Property="Background" Value="{DynamicResource BcAddText}"/></DataTrigger>
+            <DataTrigger Binding="{Binding Condition}" Value="Inconclusive"><Setter Property="Background" Value="{DynamicResource BcAttentionText}"/></DataTrigger>
+            <DataTrigger Binding="{Binding Condition}" Value="OnlyB"><Setter Property="Background" Value="{DynamicResource BcSideBText}"/></DataTrigger>
+          </Style.Triggers></Style></Border.Style>
+        </Border>
+        <DockPanel Grid.Column="1" Margin="7,3">
+          <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Foreground="{DynamicResource BcText}" FontSize="18" FontWeight="Bold" Margin="7,0,0,0" VerticalAlignment="Center"/>
+          <TextBlock Text="{Binding Label}" Foreground="{DynamicResource BcSecondary}" VerticalAlignment="Center"/>
+        </DockPanel>
+      </Grid>
+    </Border>
+  </DataTemplate>
+  <Style TargetType="ScrollViewer"><Setter Property="Foreground" Value="{DynamicResource BcText}"/></Style>
+  <Style TargetType="ListBox" BasedOn="{StaticResource BcControl}"/>
+  <Style TargetType="GridSplitter" BasedOn="{StaticResource BcControl}"><Setter Property="Background" Value="{DynamicResource BcDivider}"/></Style>
+  <Geometry x:Key="BcIconSettings">M2 3H14 M2 8H14 M2 13H14 M6 1V5 M10 6V10 M5 11V15</Geometry>
+  <Geometry x:Key="BcIconHelp">M14 8A6 6 0 1 1 2 8A6 6 0 1 1 14 8 M6 6A2 2 0 0 1 10 6Q10 7 8 8V9 M8 11V12</Geometry>
+  <Geometry x:Key="BcIconFile">M3 1H10L14 5V15H3Z M10 1V5H14 M5 8H12 M5 11H12</Geometry>
+  <Geometry x:Key="BcIconZip">M1 4H7L9 6H15V14H1Z M10 7V9 M10 10V12</Geometry>
+  <Geometry x:Key="BcIconSearch">M10 7A4 4 0 1 1 2 7A4 4 0 1 1 10 7 M9 10L14 15</Geometry>
+  <Geometry x:Key="BcIconClock">M14 8A6 6 0 1 1 2 8A6 6 0 1 1 14 8 M8 4V8L11 10</Geometry>
+  <Geometry x:Key="BcIconTheme">M8 2V14 M14 8A6 6 0 1 1 2 8A6 6 0 1 1 14 8</Geometry>
+  <Geometry x:Key="BcIconResults">M2 2H14V14H2Z M5 6H11 M5 10H11</Geometry>
+  <Geometry x:Key="BcIconChevron">M5 3L10 8L5 13</Geometry>
+  <Geometry x:Key="BcIconCompare">M2 4H14 M4 2L2 4L4 6 M2 12H14 M12 10L14 12L12 14</Geometry>
+  <Geometry x:Key="BcIconLayers">M8 1L15 5L8 9L1 5Z M1 8L8 12L15 8 M1 11L8 15L15 11</Geometry>
+  <Geometry x:Key="BcIconCode">M6 3L2 8L6 13 M10 3L14 8L10 13</Geometry>
+  <Geometry x:Key="BcIconImage">M2 2H14V14H2Z M2 12L7 7L10 10L12 8L14 10</Geometry>
+  <Geometry x:Key="BcIconTable">M2 2H14V14H2Z M2 6H14 M2 10H14 M7 6V14</Geometry>
+  <Geometry x:Key="BcIconCheck">M3 8L7 12L14 4</Geometry>
+  <Geometry x:Key="BcIconFilter">M2 3H14L9 8V13L7 14V8Z</Geometry>
+  <Style x:Key="BcRailButton" TargetType="Button" BasedOn="{StaticResource BcButton}">
+    <Setter Property="Foreground" Value="{DynamicResource BcNavigationText}"/><Setter Property="Background" Value="{DynamicResource BcNavigation}"/>
+    <Setter Property="Padding" Value="3,4"/><Setter Property="Margin" Value="2,1"/>
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    <Setter Property="ContentTemplate"><Setter.Value><DataTemplate>
+      <StackPanel>
+        <Path Data="{Binding Tag,RelativeSource={RelativeSource AncestorType={x:Type Button}}}" Width="17" Height="17" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType={x:Type Button}}}" StrokeThickness="1.5" HorizontalAlignment="Center" IsHitTestVisible="False"/>
+        <TextBlock Text="{Binding}" TextAlignment="Center" TextWrapping="Wrap" FontSize="12" Margin="0,2,0,0"/>
+      </StackPanel>
+    </DataTemplate></Setter.Value></Setter>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Border x:Name="RailChrome" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+        <ContentPresenter HorizontalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RailChrome" Property="Background" Value="{DynamicResource BcNavigationActive}"/></Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter TargetName="RailChrome" Property="Background" Value="{DynamicResource BcSelection}"/><Setter Property="Foreground" Value="{DynamicResource BcSelectionText}"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="BcRailActive" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource BcNavigationActive}"/><Setter Property="CornerRadius" Value="5"/>
+    <Setter Property="Padding" Value="7"/><Setter Property="Margin" Value="3,4"/>
+  </Style>
+  <Style TargetType="DataGridRow">
+    <Setter Property="Foreground" Value="{DynamicResource BcText}"/>
+    <Setter Property="BorderThickness" Value="0,0,0,1"/><Setter Property="BorderBrush" Value="{DynamicResource BcGridLine}"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource BcAction}"/></Trigger>
+      <Trigger Property="IsSelected" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource BcAction}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="BcSideHeaderA" TargetType="DataGridColumnHeader">
+    <Setter Property="Background" Value="{DynamicResource BcSideAHeader}"/><Setter Property="Foreground" Value="{DynamicResource BcSideHeaderText}"/>
+    <Setter Property="Padding" Value="7,4"/><Setter Property="FontFamily" Value="Segoe UI"/><Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+  <Style x:Key="BcSideHeaderB" TargetType="DataGridColumnHeader" BasedOn="{StaticResource BcSideHeaderA}">
+    <Setter Property="Background" Value="{DynamicResource BcSideBHeader}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource BcDivider}"/><Setter Property="BorderThickness" Value="3,0,0,1"/>
+  </Style>
+  <Style TargetType="Expander" BasedOn="{StaticResource BcControl}">
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Expander">
+      <DockPanel>
+        <ToggleButton DockPanel.Dock="Top" HorizontalContentAlignment="Left" Padding="6,2"
+          IsChecked="{Binding IsExpanded,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}"
+          AutomationProperties.Name="{Binding Header,RelativeSource={RelativeSource TemplatedParent}}">
+          <StackPanel Orientation="Horizontal">
+            <Path x:Name="Arrow" Data="M 1 1 L 5 5 L 1 9" Stroke="{DynamicResource BcAction}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"/>
+            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
+          </StackPanel>
+        </ToggleButton>
+        <ContentPresenter x:Name="Body" TextElement.Foreground="{TemplateBinding Foreground}" Visibility="Collapsed" Margin="0,2,0,0"/>
+      </DockPanel>
+      <ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True">
+        <Setter TargetName="Body" Property="Visibility" Value="Visible"/>
+        <Setter TargetName="Arrow" Property="RenderTransform"><Setter.Value><RotateTransform Angle="90"/></Setter.Value></Setter>
+      </Trigger></ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ContextMenu" BasedOn="{StaticResource BcControl}">
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+      <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="3">
+        <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/></ScrollViewer>
+      </Border>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ToolTip" BasedOn="{StaticResource BcControl}">
+    <Setter Property="Padding" Value="7,4"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip">
+      <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="BcScrollPage" TargetType="RepeatButton">
+    <Setter Property="Focusable" Value="False"/><Setter Property="IsTabStop" Value="False"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ScrollBar" BasedOn="{StaticResource BcControl}">
+    <Setter Property="Width" Value="12"/><Setter Property="Background" Value="{DynamicResource BcSurface}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+      <Border Background="{TemplateBinding Background}" Padding="2">
+        <Track x:Name="PART_Track" IsDirectionReversed="True">
+          <Track.DecreaseRepeatButton><RepeatButton x:Name="PageBefore" Style="{StaticResource BcScrollPage}" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
+          <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
+            <Border x:Name="Handle" Background="{DynamicResource BcDivider}" CornerRadius="3"/>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Handle" Property="Background" Value="{DynamicResource BcAction}"/></Trigger>
+              <Trigger Property="IsDragging" Value="True"><Setter TargetName="Handle" Property="Background" Value="{DynamicResource BcAction}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+          <Track.IncreaseRepeatButton><RepeatButton x:Name="PageAfter" Style="{StaticResource BcScrollPage}" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
+        </Track>
+      </Border>
+      <ControlTemplate.Triggers><Trigger Property="Orientation" Value="Horizontal">
+        <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/>
+        <Setter TargetName="PageBefore" Property="Command" Value="ScrollBar.PageLeftCommand"/>
+        <Setter TargetName="PageAfter" Property="Command" Value="ScrollBar.PageRightCommand"/>
+      </Trigger></ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+    <Style.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter Property="Width" Value="Auto"/><Setter Property="Height" Value="12"/></Trigger></Style.Triggers>
+  </Style>
+  <Style TargetType="MenuItem"><Setter Property="Background" Value="{DynamicResource BcSurface}"/><Setter Property="Foreground" Value="{DynamicResource BcText}"/><Setter Property="FocusVisualStyle" Value="{StaticResource BcKeyboardFocus}"/><Style.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter Property="Foreground" Value="{DynamicResource BcSelectionText}"/><Setter Property="Background" Value="{DynamicResource BcSelection}"/></Trigger></Style.Triggers></Style>
+  <Style TargetType="TreeView"><Setter Property="FocusVisualStyle" Value="{StaticResource BcKeyboardFocus}"/><Setter Property="Background" Value="{DynamicResource BcSurface}"/><Setter Property="Foreground" Value="{DynamicResource BcText}"/><Setter Property="BorderBrush" Value="{DynamicResource BcDivider}"/></Style>
+  <Style TargetType="TabControl"><Setter Property="Background" Value="{DynamicResource BcSurface}"/><Setter Property="BorderBrush" Value="{DynamicResource BcDivider}"/><Setter Property="Padding" Value="2"/></Style>
+  <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource BcControl}"><Setter Property="MinHeight" Value="25"/><Setter Property="Background" Value="{DynamicResource BcHeader}"/><Setter Property="Foreground" Value="{DynamicResource BcText}"/><Setter Property="BorderBrush" Value="{DynamicResource BcDivider}"/><Setter Property="Padding" Value="6,4"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+  <Style TargetType="DataGrid"><Setter Property="FocusVisualStyle" Value="{StaticResource BcKeyboardFocus}"/><Setter Property="Background" Value="{DynamicResource BcSurface}"/><Setter Property="RowBackground" Value="{DynamicResource BcSurface}"/><Setter Property="Foreground" Value="{DynamicResource BcText}"/><Setter Property="BorderBrush" Value="{DynamicResource BcDivider}"/><Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource BcGridLine}"/><Setter Property="CanUserResizeColumns" Value="True"/><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="CanUserAddRows" Value="False"/><Setter Property="CanUserDeleteRows" Value="False"/><Setter Property="CanUserSortColumns" Value="False"/><Setter Property="EnableRowVirtualization" Value="True"/><Setter Property="EnableColumnVirtualization" Value="True"/><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto"/><Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/><Setter Property="ScrollViewer.CanContentScroll" Value="True"/><Setter Property="GridLinesVisibility" Value="Horizontal"/><Setter Property="HeadersVisibility" Value="Column"/></Style>
+  <Style x:Key="BcEvidenceCell" TargetType="DataGridCell"><Setter Property="FocusVisualStyle" Value="{StaticResource BcKeyboardFocus}"/><Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource BcAction}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource BcAction}"/></Trigger></Style.Triggers></Style>
+  <Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"/>
+  <Style TargetType="TreeViewItem" BasedOn="{StaticResource BcControl}"><Setter Property="Foreground" Value="{DynamicResource BcText}"/><Setter Property="FocusVisualStyle" Value="{StaticResource BcKeyboardFocus}"/></Style>
+'@
+    if(([regex]::Matches($Markup,'<!-- BcSharedStyles -->')).Count -ne 1){throw 'Expected one shared viewer resource marker.'}
+    return $Markup.Replace('<!-- BcSharedStyles -->',$styles)
+}
+# Presentation only; the raw byte count remains authoritative.
+function Format-BcViewerSize($Bytes,[switch]$Exact){
+    if($null -eq $Bytes){return '—'}
+    $n=[decimal]$Bytes
+    if($n -lt 0){return '—'}
+    $culture=[Globalization.CultureInfo]::GetCultureInfo('pt-BR')
+    if($Exact){return $n.ToString('N0',$culture)+' bytes'}
+    if($n -lt 1KB){return $n.ToString('N0',$culture)+' B'}
+    if($n -lt 1MB){return ($n/1KB).ToString('0.##',$culture)+' KB'}
+    return ($n/1MB).ToString('0.##',$culture)+' MB'
+}
+function Save-BcViewerSessionLog($Session,$Owner,$PresentationMetrics,$AppliedFilter,[scriptblock]$SelectDestination){
+    $description='Log técnico de execução (não é relatório de comparação).'
+    $choice=if($SelectDestination){& $SelectDestination $description}else{
+        $previous=if($Session.workspaceDirectory){@{Directory=$Session.workspaceDirectory}}
+        Show-BcDirectorySelection -Mode Export -ExportFormat TXT -ExportSummary $description -RootA $Session.initial.rootA -RootB $Session.initial.rootB -Owner $Owner -PreviousSelection $previous
+    }
+    if($choice){
+        Export-BcIncompleteDiagnosticLog $Session $choice.Directory -PresentationMetrics $PresentationMetrics -AppliedFilter $AppliedFilter
+    }
+}
 function Show-BcComparisonViewer {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Session,[scriptblock]$EngineeringInteractionTest,[scriptblock]$EngineeringExportSelection,[scriptblock]$EngineeringClipboard,[hashtable]$ExportLimits=@{MaxUncompressedBytes=[long]1073741824;MaxEntries=100000})
@@ -14,8 +376,9 @@ function Show-BcComparisonViewer {
     if([Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::STA){throw 'WPF requires an STA host.'}
     Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
     $xaml=@'
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Central BC - Comparador experimental" Width="1200" Height="780" MinWidth="800" MinHeight="540" WindowState="Maximized" Background="#ffffff" Foreground="#1f2328" FontFamily="Segoe UI" FontSize="13">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Central BC — Comparador de Repositórios" Width="1200" Height="780" MinWidth="800" MinHeight="420" WindowState="Maximized" Background="{DynamicResource BcWindow}" Foreground="{DynamicResource BcText}" FontFamily="Segoe UI" FontSize="13">
  <Window.Resources>
+  <!-- BcSharedStyles -->
   <ContextMenu x:Key="FilePathMenu"><MenuItem Header="Copiar caminho absoluto — A" IsEnabled="False"/><MenuItem Header="Copiar caminho absoluto — B" IsEnabled="False"/><MenuItem Header="Copiar caminhos absolutos — A e B" IsEnabled="False"/><Separator/><MenuItem Header="Copiar caminho relativo da listagem" IsEnabled="False"/></ContextMenu>
   <ItemsPanelTemplate x:Key="DiffSegmentsPanel"><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
   <ItemsPanelTemplate x:Key="DiffWrappedPanel"><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
@@ -23,115 +386,365 @@ function Show-BcComparisonViewer {
    <Setter Property="ItemsPanel" Value="{StaticResource DiffSegmentsPanel}"/>
    <Style.Triggers><DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType={x:Type DataGrid}}}" Value="Wrap"><Setter Property="ItemsPanel" Value="{StaticResource DiffWrappedPanel}"/><Setter Property="MaxWidth" Value="{Binding ActualWidth,RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}}"/></DataTrigger></Style.Triggers>
   </Style>
-  <DataTemplate x:Key="DiffSegmentTemplate"><TextBlock Text="{Binding text}" FontFamily="Consolas"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType={x:Type DataGrid}}}" Value="Wrap"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="MaxWidth" Value="{Binding ActualWidth,RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}}"/></DataTrigger><DataTrigger Binding="{Binding tone}" Value="Remove"><Setter Property="Background" Value="#ffb6b6"/></DataTrigger><DataTrigger Binding="{Binding tone}" Value="Add"><Setter Property="Background" Value="#aceebb"/></DataTrigger><DataTrigger Binding="{Binding filterHit}" Value="True"><Setter Property="TextDecorations" Value="Underline"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="Background" Value="#67E8F9"/><Setter Property="Foreground" Value="#000000"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></DataTemplate>
-  <DataTemplate x:Key="WorkbookFormulaSegmentTemplate"><TextBlock Text="{Binding text}" FontFamily="Consolas" TextWrapping="Wrap" MaxWidth="{Binding ActualWidth,RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}}"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding tone}" Value="Remove"><Setter Property="Background" Value="#ffb6b6"/><Setter Property="Foreground" Value="#24292f"/></DataTrigger><DataTrigger Binding="{Binding tone}" Value="Add"><Setter Property="Background" Value="#aceebb"/><Setter Property="Foreground" Value="#24292f"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></DataTemplate>
-  <Style TargetType="Button"><Setter Property="Padding" Value="10,5"/><Setter Property="Margin" Value="4"/><Setter Property="Background" Value="#f6f8fa"/><Setter Property="BorderBrush" Value="#d0d7de"/></Style>
-  <Style TargetType="DataGrid"><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="CanUserAddRows" Value="False"/><Setter Property="CanUserDeleteRows" Value="False"/><Setter Property="CanUserSortColumns" Value="False"/><Setter Property="EnableRowVirtualization" Value="True"/><Setter Property="EnableColumnVirtualization" Value="True"/><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto"/><Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/><Setter Property="ScrollViewer.CanContentScroll" Value="True"/><Setter Property="GridLinesVisibility" Value="Horizontal"/><Setter Property="HeadersVisibility" Value="Column"/></Style>
+  <DataTemplate x:Key="DiffSegmentTemplate"><TextBlock Text="{Binding text}" FontFamily="Consolas"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType={x:Type DataGrid}}}" Value="Wrap"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="MaxWidth" Value="{Binding ActualWidth,RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}}"/></DataTrigger><DataTrigger Binding="{Binding tone}" Value="Remove"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding tone}" Value="Add"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger><DataTrigger Binding="{Binding filterHit}" Value="True"><Setter Property="TextDecorations" Value="Underline"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="Background" Value="{DynamicResource BcMatch}"/><Setter Property="Foreground" Value="{DynamicResource BcMatchText}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></DataTemplate>
+  <DataTemplate x:Key="WorkbookFormulaSegmentTemplate"><TextBlock Text="{Binding text}" FontFamily="Consolas" TextWrapping="Wrap" MaxWidth="{Binding ActualWidth,RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}}"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding tone}" Value="Remove"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding tone}" Value="Add"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></DataTemplate>
  </Window.Resources>
- <DockPanel Margin="16">
-  <StackPanel DockPanel.Dock="Top">
-   <DockPanel LastChildFill="True"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button Name="ToggleSidebar" Content="Recolher arquivos" ToolTip="Ocultar ou restaurar a navegação"/><Button Name="ToggleFocus" Content="Expandir visualização" ToolTip="F11: alternar modo foco; Esc: restaurar"/></StackPanel><TextBlock FontSize="20" FontWeight="SemiBold" Text="Comparador de Repositórios" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></DockPanel>
-   <StackPanel Name="HeaderDetails"><Expander Header="Ambientes e sessão" IsExpanded="False"><TextBlock Name="Roots" TextWrapping="Wrap" Margin="0,4"/></Expander><TextBlock Name="Summary" TextWrapping="Wrap"/></StackPanel>
-   <TextBlock Name="SessionNotice" Text="Experimental - evidência da sessão; prévias locais verificam o SHA-256." Foreground="#57606a" Margin="0,4"/>
-   <StackPanel Name="FilterBar"><TextBlock Name="FilterInfo" Margin="0,2" Foreground="#57606a" TextWrapping="Wrap" AutomationProperties.Name="Situação dos filtros aplicados"/>
-   <WrapPanel Name="GlobalFilters" Margin="0,4"><StackPanel Orientation="Horizontal"><TextBlock Text="Condição" VerticalAlignment="Center"/><ComboBox Name="Category" DisplayMemberPath="Label" SelectedValuePath="Key" AutomationProperties.Name="Condição dos arquivos" Width="300" ToolTip="Todas as divergências e pendências: inclui arquivos diferentes, exclusivos A/B, conflito de tipo e inconclusivos; exclui iguais e diretórios comuns. Arquivos diferentes: somente pares A/B com diferença binária comprovada." Margin="6,0"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Tipo" VerticalAlignment="Center"/><ComboBox Name="ContentKind" DisplayMemberPath="Label" SelectedValuePath="Key" AutomationProperties.Name="Tipo de conteúdo" Width="200" Margin="6,0"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="ZIP" VerticalAlignment="Center"/><ComboBox Name="PackageFilter" DisplayMemberPath="Label" SelectedValuePath="Key" Width="165" Margin="6,0"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Revisão" VerticalAlignment="Center"/><ComboBox Name="ReviewFilter" DisplayMemberPath="Label" SelectedValuePath="Key" AutomationProperties.Name="Prioridade de revisão" Width="220" Margin="6,0"/></StackPanel><StackPanel Name="InvestigationFilterPanel" Orientation="Horizontal" Visibility="Collapsed"><TextBlock Text="Investigação" VerticalAlignment="Center"/><ComboBox Name="InvestigationFilter" DisplayMemberPath="Label" SelectedValuePath="Key" Width="190" Margin="6,0" AutomationProperties.Name="Correspondência de investigação" ToolTip="Filtra somente a evidência já capturada. Para alterar os critérios executados, inicie nova varredura."/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Pesquisar" VerticalAlignment="Center"/><ComboBox Name="SearchField" Width="125" Margin="4,0"/><ComboBox Name="SearchMode" Width="115" Margin="4,0"/></StackPanel><StackPanel Orientation="Horizontal"><TextBox Name="Query" AutomationProperties.Name="Pesquisar arquivo" Width="200" Margin="6,0"/><Button Name="Apply" Content="Filtrar"/></StackPanel><StackPanel Orientation="Horizontal"><CheckBox Name="CaseSensitive" Content="Distinguir caixa" VerticalAlignment="Center" Margin="4,0"/><CheckBox Name="IncompleteOnly" Content="Somente análises incompletas" VerticalAlignment="Center" Margin="6,0"/><Button Name="ClearFilters" Content="Limpar filtros"/><Button Name="IncompleteDiagnostics" Content="Diagnóstico de incompletudes" IsEnabled="False" ToolTip="Consolidar causas dos arquivos incompletos da sessão atual"/></StackPanel><StackPanel Orientation="Horizontal"><Button Name="Export" Content="Exportar ZIP"/><Button Name="ExportList" Content="Exportar lista TXT"/><Button Name="OpenExport" Content="Abrir pasta exportada" IsEnabled="False"/></StackPanel></WrapPanel></StackPanel>
+ <DockPanel>
+  <Border DockPanel.Dock="Top" Background="{DynamicResource BcNavigation}" Padding="10,5">
+    <DockPanel LastChildFill="True">
+      <Button Name="ToggleRail" DockPanel.Dock="Right" Content="☰" AutomationProperties.Name="Recolher ou mostrar navegação contextual" ToolTip="Navegação contextual"/>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Path Data="{StaticResource BcIconLayers}" Width="18" Height="18" Stretch="Uniform" Stroke="{DynamicResource BcNavigationText}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+        <TextBlock Text="Central BC — Comparador de Repositórios" Foreground="{DynamicResource BcNavigationText}" FontWeight="SemiBold" FontSize="15"/>
+      </StackPanel>
+    </DockPanel>
+  </Border>
+  <Border Name="ContextRail" DockPanel.Dock="Left" Width="106" Background="{DynamicResource BcNavigation}" Padding="4">
+    <DockPanel>
+      <Button DockPanel.Dock="Bottom" Style="{StaticResource BcRailButton}" Name="ThemeToggle" Tag="{StaticResource BcIconTheme}" Content="Tema escuro" ToolTip="Alternar tema claro ou escuro" AutomationProperties.Name="Alternar tema"/>
+      <StackPanel>
+        <Border Style="{StaticResource BcRailActive}"><StackPanel HorizontalAlignment="Center">
+          <Path Data="{StaticResource BcIconResults}" Width="20" Height="20" Stretch="Uniform" Stroke="{DynamicResource BcNavigationText}" StrokeThickness="1.5" Margin="0,1,0,4" VerticalAlignment="Center" IsHitTestVisible="False"/>
+          <TextBlock Text="Resultados" Foreground="{DynamicResource BcNavigationText}" FontWeight="SemiBold"/>
+        </StackPanel></Border>
+        <Button Style="{StaticResource BcRailButton}" Name="IncompleteDiagnostics" Tag="{StaticResource BcIconClock}" Content="Diagnóstico" IsEnabled="False" ToolTip="Consolidar causas dos arquivos incompletos da sessão atual" AutomationProperties.Name="Diagnóstico de incompletudes"/>
+        <Button Name="ShowPerformanceReport" Style="{StaticResource BcRailButton}" Tag="{StaticResource BcIconSettings}" Content="Desempenho e Volumetria" ToolTip="Abrir indicadores da execução" AutomationProperties.Name="Desempenho e Volumetria"/>
+        <Button Name="ViewerHelp" Style="{StaticResource BcRailButton}" Tag="{StaticResource BcIconHelp}" Content="Ajuda" ToolTip="Abrir o manual local do comparador" AutomationProperties.Name="Abrir o manual local do comparador"/>
+      </StackPanel>
+    </DockPanel>
+  </Border>
+  <DockPanel Name="WorkSurface" Margin="6">
+  <StackPanel Name="Header" DockPanel.Dock="Top">
+   <DockPanel LastChildFill="True"><WrapPanel DockPanel.Dock="Right" MaxWidth="650">
+      <Button Name="ShowViewActions" Content="Visualização ▾" ToolTip="Opções de exibição da janela de resultados" AutomationProperties.Name="Opções de visualização"/>
+
+      <Button Name="ToggleSessionDetails" Content="Sessão" ToolTip="Mostrar ou ocultar detalhes da sessão" AutomationProperties.Name="Detalhes da sessão"/>
+      <Border Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcGridLine}" BorderThickness="1" CornerRadius="5" Margin="2" Padding="2,0">
+        <StackPanel Orientation="Horizontal" AutomationProperties.Name="Exportação"><Button Name="ExportSessionLog" Content="Exportar log" ToolTip="Salvar log técnico desta sessão" AutomationProperties.Name="Exportar log técnico da sessão"/><Button Name="ShowExports" Content="Exportações ▾" AutomationProperties.Name="Opções de exportação"/></StackPanel>
+      </Border>
+    </WrapPanel><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Path Data="{StaticResource BcIconCompare}" Width="22" Height="22" Stretch="Uniform" Stroke="{DynamicResource BcAction}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBlock FontSize="20" FontWeight="SemiBold" Text="Comparação de Repositórios" TextTrimming="CharacterEllipsis"/></StackPanel></DockPanel>
+   <StackPanel Name="HeaderDetails">
+    <WrapPanel Margin="0,2">
+      <Border Name="SessionStateBadge" Background="{DynamicResource BcAdd}" CornerRadius="5" Padding="6,0" Margin="0,0,8,0">
+           <TextBlock Name="SessionNotice" TextWrapping="Wrap" Text="Experimental - evidência da sessão; prévias locais verificam o SHA-256." Foreground="{DynamicResource BcAddText}" FontWeight="SemiBold" Margin="0,2"/>
+      </Border>
+      <TextBlock Name="SessionTimes" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource BcText}"/>
+    </WrapPanel>
+    <ItemsControl Name="SessionTotals" Margin="0,1,0,0" ItemTemplate="{StaticResource BcSessionTotal}" AutomationProperties.Name="Totalizadores da sessão, antes dos filtros posteriores" AutomationProperties.HelpText="{Binding Text,ElementName=Summary}">
+      <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+    </ItemsControl>
+    </StackPanel>
+   <Border CornerRadius="6" Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcGridLine}" BorderThickness="1" Padding="6" Margin="0,4"><StackPanel Name="FilterBar"><TextBlock Name="FilterInfo" Margin="0,2" Foreground="{DynamicResource BcSecondary}" TextWrapping="Wrap" AutomationProperties.Name="Situação dos filtros aplicados"/>
+   <StackPanel Name="GlobalFilters" Margin="0,2"><WrapPanel><StackPanel Orientation="Horizontal"><Path Data="{StaticResource BcIconSearch}" Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource BcAction}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBox Name="Query" AutomationProperties.Name="Pesquisar arquivo" Width="172" Margin="6,0"/><Button Name="Apply" Content="Filtrar" AutomationProperties.Name="Filtrar"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Condição" VerticalAlignment="Center"/><ComboBox Name="Category" DisplayMemberPath="Label" SelectedValuePath="Key" AutomationProperties.Name="Condição dos arquivos" Width="170" ToolTip="Todas as divergências e pendências: inclui arquivos diferentes, exclusivos A/B, conflito de tipo e inconclusivos; exclui iguais e diretórios comuns. Arquivos diferentes: somente pares A/B com diferença binária comprovada." Margin="6,0"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Revisão" VerticalAlignment="Center"/><ComboBox Name="ReviewFilter" ToolTip="Prioridade calculada; não altera classificação nem revisão humana." DisplayMemberPath="Label" SelectedValuePath="Key" AutomationProperties.Name="Prioridade de revisão" Width="147" Margin="6,0"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Conteúdo ZIP" VerticalAlignment="Center"/><ComboBox AutomationProperties.Name="Condição do conteúdo ZIP" Name="PackageFilter" ToolTip="Condição do conteúdo ZIP, distinta da condição binária." DisplayMemberPath="Label" SelectedValuePath="Key" Width="134" Margin="6,0"/></StackPanel><StackPanel Name="InvestigationFilterPanel" Orientation="Horizontal" Visibility="Collapsed"><TextBlock Text="Correspondências" VerticalAlignment="Center"/><ComboBox Name="InvestigationFilter" DisplayMemberPath="Label" SelectedValuePath="Key" Width="135" Margin="6,0" AutomationProperties.Name="Correspondência de investigação" ToolTip="Filtra somente a evidência já capturada. Para alterar os critérios executados, inicie nova varredura."/></StackPanel><Button Name="ClearFilters" Content="Limpar filtros" ToolTip="Restaurar os seletores padrão, mantendo o diretório atual." AutomationProperties.Name="Limpar filtros"/><Button Name="ShowAdvanced" Content="Filtros avançados ▾" ToolTip="Abrir ou recolher os demais filtros" AutomationProperties.Name="Filtros avançados ▾"/></WrapPanel></StackPanel></StackPanel></Border>
   </StackPanel>
-  <TextBlock Name="Status" DockPanel.Dock="Bottom" TextWrapping="Wrap" Margin="0,6" Foreground="#57606a"/>
+   <TextBlock Name="PartialSessionWarning" DockPanel.Dock="Top" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,3" Foreground="{DynamicResource BcRemoveText}"/>
+  <TextBox Name="Status" DockPanel.Dock="Bottom" MaxHeight="40" VerticalScrollBarVisibility="Auto" IsReadOnly="True" TextWrapping="Wrap" Margin="0,3" Padding="3,1" BorderThickness="0" Background="{DynamicResource BcWindow}" Foreground="{DynamicResource BcSecondary}" AutomationProperties.Name="Status e localização dos arquivos exportados"/>
   <Grid>
-   <Grid.ColumnDefinitions><ColumnDefinition Name="FileColumn" Width="1*" MinWidth="200"/><ColumnDefinition Name="DividerColumn" Width="6"/><ColumnDefinition Name="EvidenceColumn" Width="3*" MinWidth="360"/></Grid.ColumnDefinitions>
-   <DockPanel Name="NavigationPanel" Grid.Column="0">
-    <StackPanel DockPanel.Dock="Top"><WrapPanel><Button Name="BrowseRoot" Content="Raiz"/><Button Name="BrowseUp" Content="Subir"/><TextBlock Name="Directory" VerticalAlignment="Center" TextWrapping="Wrap"/></WrapPanel><CheckBox Name="FolderMode" Content="Navegar por diretório" Margin="4"/><TreeView Name="Folders" AutomationProperties.Name="Árvore de diretórios" Height="165" Margin="0,4" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling"/></StackPanel><WrapPanel DockPanel.Dock="Bottom"><Button Name="Previous" Content="Anterior"/><Button Name="Next" Content="Próxima"/><TextBlock Name="PageInfo" VerticalAlignment="Center"/></WrapPanel>
-    <DataGrid Name="Files" SelectionMode="Single" AutomationProperties.Name="Arquivos comparados"><DataGrid.RowStyle><Style TargetType="DataGridRow"><Setter Property="ContextMenu" Value="{StaticResource FilePathMenu}"/><Setter Property="Foreground" Value="#1f2328"/><Style.Triggers><DataTrigger Binding="{Binding Category}" Value="Equal"><Setter Property="Background" Value="#f0faf2"/></DataTrigger><DataTrigger Binding="{Binding Category}" Value="Different"><Setter Property="Background" Value="#fff8df"/></DataTrigger><DataTrigger Binding="{Binding Category}" Value="OnlyA"><Setter Property="Background" Value="#fff0ee"/></DataTrigger><DataTrigger Binding="{Binding Category}" Value="OnlyB"><Setter Property="Background" Value="#edf6ff"/></DataTrigger><DataTrigger Binding="{Binding Category}" Value="Inconclusive"><Setter Property="Background" Value="#f0f2f4"/></DataTrigger><DataTrigger Binding="{Binding PackageCondition}" Value="PackagingOnly"><Setter Property="Background" Value="#f8f0ff"/></DataTrigger><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#0969da"/><Setter Property="Foreground" Value="White"/></Trigger></Style.Triggers></Style></DataGrid.RowStyle><DataGrid.Columns><DataGridTextColumn Header="Caminho" Binding="{Binding Path}" Width="*" MinWidth="100"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell"><Setter Property="ToolTip"><Setter.Value><ToolTip MaxWidth="720"><TextBlock Text="{Binding PlacementTarget.DataContext.Path,RelativeSource={RelativeSource AncestorType={x:Type ToolTip}}}" TextWrapping="Wrap"/></ToolTip></Setter.Value></Setter><Setter Property="ToolTipService.ShowDuration" Value="30000"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Condição binária" Binding="{Binding CategoryLabel}" Width="155"/><DataGridTextColumn Header="Conteúdo ZIP" Binding="{Binding PackageConditionLabel}" Width="155"/><DataGridTextColumn Header="Prioridade de revisão" Binding="{Binding ReviewPriorityLabel}" Width="205"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell"><Style.Triggers><DataTrigger Binding="{Binding ReviewPriority}" Value="ReviewHigh"><Setter Property="Background" Value="#ffebe9"/><Setter Property="Foreground" Value="#82071e"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger><DataTrigger Binding="{Binding ReviewPriority}" Value="ReviewIdeal"><Setter Property="Background" Value="#fff8df"/><Setter Property="Foreground" Value="#633c01"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger><DataTrigger Binding="{Binding ReviewPriority}" Value="ReviewPoint"><Setter Property="Background" Value="#ddf4ff"/><Setter Property="Foreground" Value="#0550ae"/></DataTrigger><DataTrigger Binding="{Binding ReviewPriority}" Value="ReviewUndetermined"><Setter Property="Background" Value="#eaeef2"/><Setter Property="Foreground" Value="#424a53"/></DataTrigger><DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True"><Setter Property="Background" Value="#0969da"/><Setter Property="Foreground" Value="White"/></DataTrigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Tipo" Binding="{Binding ContentKindLabel}" Width="145"/><DataGridTextColumn Header="Investigação" Binding="{Binding ScanInvestigationLabel}" Width="165" Visibility="Collapsed"/><DataGridTextColumn Header="Correspondências" Binding="{Binding CorrespondenceLabel}" Width="250" Visibility="Collapsed"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell"><Setter Property="ToolTip" Value="{Binding CorrespondenceLabel}"/><Style.Triggers><DataTrigger Binding="{Binding ScanInvestigation}" Value="Match"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="#825000"/></DataTrigger><Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="White"/></Trigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridCheckBoxColumn Header="Incompleto" Binding="{Binding Incomplete,Mode=OneWay}" Width="85"/><DataGridTextColumn Header="Bytes A" Binding="{Binding SizeA}" Width="80"/><DataGridTextColumn Header="Bytes B" Binding="{Binding SizeB}" Width="80"/></DataGrid.Columns></DataGrid>
-   </DockPanel>
-   <GridSplitter Name="PanelDivider" Grid.Column="1" HorizontalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="#d0d7de"/>
-   <DockPanel Name="EvidencePanel" Grid.Column="2" Margin="8,0,0,0">
-    <TextBlock Name="Selected" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap"/>
-    <StackPanel DockPanel.Dock="Top" Margin="0,3"><Border Name="ReviewNotice" Visibility="Collapsed" Background="#fff8df" BorderBrush="#e8d59a" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,2"><TextBlock Name="ReviewInfo" TextWrapping="Wrap" Foreground="#59430a" AutomationProperties.Name="Cobertura e revisão humana das diferenças"/></Border><WrapPanel><StackPanel Orientation="Horizontal"><Button Name="SectionPrev" Content="← Seção" ToolTip="Seção de diff anterior" IsEnabled="False"/><TextBlock Name="SectionPosition" Text="0 de 0" VerticalAlignment="Center" Margin="4"/><Button Name="SectionNext" Content="Seção →" ToolTip="Próxima seção de diff" IsEnabled="False"/></StackPanel><Button Name="MarkReviewed" Content="Marcar como revisada" IsEnabled="False" ToolTip="Confirmação humana local e reversível; não altera a evidência nem o aceite"/></WrapPanel><WrapPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Diferenças" VerticalAlignment="Center"/><ComboBox Name="Sections" AutomationProperties.Name="Seção de evidência" Width="220" Margin="4"><ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding reviewLabel}" ToolTip="{Binding label}" TextTrimming="CharacterEllipsis"/></DataTemplate></ComboBox.ItemTemplate></ComboBox></StackPanel><StackPanel Orientation="Horizontal"><ComboBox Name="Mode" AutomationProperties.Name="Modo de comparação" Width="115" Margin="4"/><Button Name="DiffPrev" Content="Anterior"/><Button Name="DiffNext" Content="Próxima"/></StackPanel><StackPanel Orientation="Horizontal"><Button Name="ChangePrev" Content="Alt. anterior" ToolTip="Alteração anterior"/><Button Name="ChangeNext" Content="Próx. alteração" ToolTip="Próxima alteração"/></StackPanel><StackPanel Orientation="Horizontal"><TextBox Name="DiffQuery" AutomationProperties.Name="Pesquisar texto na seção" Width="120" Margin="4" ToolTip="Pesquisar texto literal na seção atual"/><Button Name="DiffFind" Content="Localizar próxima"/><CheckBox Name="FilterHighlights" Content="Highlights do filtro" IsChecked="True" VerticalAlignment="Center" Margin="6" Visibility="Collapsed" ToolTip="Destaca ocorrências literais dos critérios positivos nos lados com correspondências. Consulte Correspondências para os registros confirmados."/></StackPanel><StackPanel Orientation="Horizontal"><CheckBox Name="FoldContext" Content="Recolher contexto" IsChecked="True" VerticalAlignment="Center" Margin="6"/><Button Name="CopyLine" Content="Copiar linha" ToolTip="Copia a linha capturada selecionada, incluindo terminador"/></StackPanel><StackPanel Orientation="Horizontal"><CheckBox Name="WrapLines" IsChecked="True" Content="Quebrar linhas" VerticalAlignment="Center" Margin="6" ToolTip="Quebra apenas visual, preserva a linha original"/><Button Name="ZoomOut" Content="−" ToolTip="Reduzir fonte"/><Button Name="ZoomReset" Content="100%" ToolTip="Restaurar fonte"/><Button Name="ZoomIn" Content="+" ToolTip="Ampliar fonte"/></StackPanel></WrapPanel><TextBlock Name="DiffInfo" TextWrapping="Wrap" Foreground="#57606a"/></StackPanel>
-    <TabControl Name="EvidenceTabs">
-     <TabItem Header="Diff"><Grid>
-       <TextBlock Name="NoDiff" Visibility="Collapsed" TextWrapping="Wrap" Margin="20" Foreground="#57606a" FontSize="14" Panel.ZIndex="2"/>
-       <DataGrid Name="Split" Tag="Scroll" SelectionMode="Single" SelectionUnit="CellOrRowHeader" CanUserReorderColumns="False" AutomationProperties.Name="Comparação lado a lado A e B">
-        <DataGrid.RowStyle><Style TargetType="DataGridRow"><Style.Triggers><DataTrigger Binding="{Binding kind}" Value="Remove"><Setter Property="Background" Value="#ffebe9"/></DataTrigger><DataTrigger Binding="{Binding kind}" Value="Add"><Setter Property="Background" Value="#dafbe1"/></DataTrigger></Style.Triggers></Style></DataGrid.RowStyle>
-        <DataGrid.Columns><DataGridTextColumn Header="A" Binding="{Binding lineA}" Width="40"/><DataGridTemplateColumn Header="Conteúdo A" Width="SizeToCells" MinWidth="140"><DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell"><Style.Triggers><DataTrigger Binding="{Binding toneA}" Value="Remove"><Setter Property="Background" Value="#ffebe9"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle><DataGridTemplateColumn.CellTemplate><DataTemplate><ItemsControl ItemsSource="{Binding segmentsA}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="EOL" Binding="{Binding endingA}" Width="55"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell"><Style.Triggers><DataTrigger Binding="{Binding eolOnly}" Value="True"><Setter Property="Background" Value="#fff1c2"/><Setter Property="ToolTip" Value="Somente a quebra de linha mudou"/></DataTrigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="B" Binding="{Binding lineB}" Width="40"/><DataGridTemplateColumn Header="Conteúdo B" Width="SizeToCells" MinWidth="140"><DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell"><Style.Triggers><DataTrigger Binding="{Binding toneB}" Value="Add"><Setter Property="Background" Value="#dafbe1"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle><DataGridTemplateColumn.CellTemplate><DataTemplate><ItemsControl ItemsSource="{Binding segmentsB}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="EOL" Binding="{Binding endingB}" Width="55"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell"><Style.Triggers><DataTrigger Binding="{Binding eolOnly}" Value="True"><Setter Property="Background" Value="#fff1c2"/><Setter Property="ToolTip" Value="Somente a quebra de linha mudou"/></DataTrigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn></DataGrid.Columns>
+  <Grid Name="ResultsPanels">
+   <Grid.ColumnDefinitions><ColumnDefinition Name="FileColumn" Width="3*" MinWidth="200"/><ColumnDefinition Name="DividerColumn" Width="6"/><ColumnDefinition Name="EvidenceColumn" Width="7*" MinWidth="360"/></Grid.ColumnDefinitions>
+   <Border Grid.Column="0" Visibility="{Binding Visibility,ElementName=NavigationPanel}" Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcGridLine}" BorderThickness="1" CornerRadius="6" Padding="4"><DockPanel Name="NavigationPanel">
+    <StackPanel DockPanel.Dock="Top"><WrapPanel><TextBlock Name="FilesHeading" Text="Arquivos" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" Margin="4"/><Button Name="ColumnChooser" Content="Colunas…" ToolTip="Personalizar colunas visíveis" AutomationProperties.Name="Colunas…"/><Button Name="FitColumns" Content="Ajustar colunas" ToolTip="Ajustar às células da página atual" AutomationProperties.Name="Ajustar colunas"/></WrapPanel><Expander Name="FolderTreePanel" Header="Pastas" IsExpanded="False"><StackPanel><WrapPanel><Button Name="BrowseRoot" Content="Raiz" AutomationProperties.Name="Raiz"/><Button Name="BrowseUp" Content="Subir" AutomationProperties.Name="Subir"/><TextBlock Name="Directory" VerticalAlignment="Center" TextWrapping="Wrap"/></WrapPanel><CheckBox Name="FolderMode" Content="Navegar por diretório" Margin="4"/><TreeView Name="Folders" AutomationProperties.Name="Árvore de diretórios" Height="165" Margin="0,4" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/></StackPanel></Expander></StackPanel><WrapPanel DockPanel.Dock="Bottom"><Button Name="Previous" Content="Anterior" AutomationProperties.Name="Anterior"/><Button Name="Next" Content="Próxima" AutomationProperties.Name="Próxima"/><TextBlock Name="PageInfo" VerticalAlignment="Center" Foreground="{DynamicResource BcSecondary}" Margin="4,0"/>
+    <StackPanel Orientation="Horizontal" Margin="4,2"><TextBlock Text="Itens por página" VerticalAlignment="Center" Margin="0,0,4,0"/><ComboBox Name="FilesPageSize" Width="66" AutomationProperties.Name="Itens por página"/></StackPanel></WrapPanel>
+    <DataGrid Name="Files" SelectionMode="Single" AutomationProperties.Name="Arquivos comparados"><DataGrid.RowStyle><Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}"><Setter Property="ContextMenu" Value="{StaticResource FilePathMenu}"/><Setter Property="Foreground" Value="{DynamicResource BcText}"/><Style.Triggers><DataTrigger Binding="{Binding Category}" Value="Equal"><Setter Property="Background" Value="{DynamicResource BcSurface}"/><Setter Property="Foreground" Value="{DynamicResource BcText}"/></DataTrigger><DataTrigger Binding="{Binding Category}" Value="Different"><Setter Property="Background" Value="{DynamicResource BcAttention}"/><Setter Property="Foreground" Value="{DynamicResource BcAttentionText}"/></DataTrigger><DataTrigger Binding="{Binding Category}" Value="OnlyA"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding Category}" Value="OnlyB"><Setter Property="Background" Value="{DynamicResource BcSelection}"/><Setter Property="Foreground" Value="{DynamicResource BcSelectionText}"/></DataTrigger><DataTrigger Binding="{Binding Category}" Value="Inconclusive"><Setter Property="Background" Value="{DynamicResource BcUnknown}"/><Setter Property="Foreground" Value="{DynamicResource BcUnknownText}"/></DataTrigger><DataTrigger Binding="{Binding PackageCondition}" Value="PackagingOnly"><Setter Property="Background" Value="{DynamicResource BcMatch}"/><Setter Property="Foreground" Value="{DynamicResource BcMatchText}"/></DataTrigger><Trigger Property="IsSelected" Value="True"><Setter Property="FontWeight" Value="SemiBold"/></Trigger></Style.Triggers></Style></DataGrid.RowStyle><DataGrid.Columns><DataGridTemplateColumn Header="Caminho" SortMemberPath="Path" Width="*" MinWidth="100"><DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip"><Setter.Value><ToolTip MaxWidth="720"><TextBlock Text="{Binding PlacementTarget.DataContext.Path,RelativeSource={RelativeSource AncestorType={x:Type ToolTip}}}" TextWrapping="Wrap"/></ToolTip></Setter.Value></Setter><Setter Property="ToolTipService.ShowDuration" Value="30000"/></Style></DataGridTemplateColumn.CellStyle><DataGridTemplateColumn.CellTemplate><DataTemplate><DockPanel Margin="4,2"><Path DockPanel.Dock="Left" Width="14" Height="14" Stretch="Uniform" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center">
+ <Path.Style><Style TargetType="Path"><Setter Property="Data" Value="{StaticResource BcIconFile}"/><Setter Property="Stroke" Value="{DynamicResource BcSecondary}"/><Style.Triggers><DataTrigger Binding="{Binding ContentKind}" Value="Zip"><Setter Property="Data" Value="{StaticResource BcIconZip}"/><Setter Property="Stroke" Value="{DynamicResource BcAttentionText}"/></DataTrigger></Style.Triggers></Style></Path.Style>
+</Path><TextBlock Text="{Binding Path}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></DockPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTemplateColumn Header="Condição binária" SortMemberPath="Category" Width="120" MinWidth="90">
+   <DataGridTemplateColumn.CellTemplate><DataTemplate><Border CornerRadius="5" Padding="5,2" Margin="3,1" HorizontalAlignment="Left" ToolTip="{Binding CategoryLabel}">
+    <Border.Style><Style TargetType="Border"><Setter Property="Background" Value="{DynamicResource BcUnknown}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcUnknownText}"/><Style.Triggers><DataTrigger Binding="{Binding Category}" Value="Different"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding Category}" Value="OnlyA"><Setter Property="Background" Value="{DynamicResource BcSideA}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcSideAText}"/></DataTrigger><DataTrigger Binding="{Binding Category}" Value="OnlyB"><Setter Property="Background" Value="{DynamicResource BcSideB}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcSideBText}"/></DataTrigger><DataTrigger Binding="{Binding Category}" Value="Inconclusive"><Setter Property="Background" Value="{DynamicResource BcUnknown}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcUnknownText}"/></DataTrigger></Style.Triggers></Style></Border.Style>
+    <TextBlock Text="{Binding CategoryLabel}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+   </Border></DataTemplate></DataGridTemplateColumn.CellTemplate>
+  </DataGridTemplateColumn><DataGridTextColumn Header="ZIP" Binding="{Binding PackageConditionLabel}" Width="78"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding PackageConditionLabel}"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTemplateColumn Header="Prioridade de revisão" SortMemberPath="ReviewPriority" Width="135" MinWidth="90">
+   <DataGridTemplateColumn.CellTemplate><DataTemplate><Border CornerRadius="5" Padding="5,2" Margin="3,1" HorizontalAlignment="Left" ToolTip="{Binding ReviewPriorityLabel}">
+    <Border.Style><Style TargetType="Border"><Setter Property="Background" Value="{DynamicResource BcUnknown}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcUnknownText}"/><Style.Triggers><DataTrigger Binding="{Binding ReviewPriority}" Value="ReviewHigh"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding ReviewPriority}" Value="ReviewRecommended"><Setter Property="Background" Value="{DynamicResource BcAttention}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcAttentionText}"/></DataTrigger><DataTrigger Binding="{Binding ReviewPriority}" Value="ReviewRecommendedVersion"><Setter Property="Background" Value="{DynamicResource BcAttention}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcAttentionText}"/></DataTrigger><DataTrigger Binding="{Binding ReviewPriority}" Value="ReviewRecommendedEol"><Setter Property="Background" Value="{DynamicResource BcAttention}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcAttentionText}"/></DataTrigger><DataTrigger Binding="{Binding ReviewPriority}" Value="ReviewRecommendedVersionEol"><Setter Property="Background" Value="{DynamicResource BcAttention}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcAttentionText}"/></DataTrigger><DataTrigger Binding="{Binding ReviewPriority}" Value="ReviewIdeal"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="TextElement.Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger></Style.Triggers></Style></Border.Style>
+    <TextBlock Text="{Binding ReviewPriorityLabel}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+   </Border></DataTemplate></DataGridTemplateColumn.CellTemplate>
+  </DataGridTemplateColumn><DataGridTextColumn Header="Tipo" Binding="{Binding ContentKindLabel}" Width="145" Visibility="Collapsed"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding ContentKindLabel}"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Investigação" Binding="{Binding ScanInvestigationLabel}" Width="165" Visibility="Collapsed"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding ScanInvestigationLabel}"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Corr." Binding="{Binding CorrespondenceLabel}" Width="74"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding CorrespondenceLabel}"/><Style.Triggers><DataTrigger Binding="{Binding ScanInvestigation}" Value="Match"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Background" Value="{DynamicResource BcMatch}"/><Setter Property="Foreground" Value="{DynamicResource BcMatchText}"/></DataTrigger><Trigger Property="IsSelected" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource BcAction}"/><Setter Property="BorderThickness" Value="1"/></Trigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridCheckBoxColumn Header="Incompleto" Binding="{Binding Incomplete,Mode=OneWay}" Width="85"/><DataGridTextColumn Header="Tamanho A" Binding="{Binding ViewerSizeA}" SortMemberPath="SizeA" Width="100" Visibility="Collapsed"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding ViewerBytesA}"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Tamanho B" Binding="{Binding ViewerSizeB}" SortMemberPath="SizeB" Width="100" Visibility="Collapsed"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding ViewerBytesB}"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn></DataGrid.Columns></DataGrid>
+   </DockPanel></Border>
+   <GridSplitter Name="PanelDivider" AutomationProperties.Name="Redimensionar lista de arquivos e evidências" Grid.Column="1" HorizontalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="{DynamicResource BcDivider}"/>
+   <Border Grid.Column="2" Visibility="{Binding Visibility,ElementName=EvidencePanel}" Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcGridLine}" BorderThickness="1" CornerRadius="6" Padding="3"><DockPanel Name="EvidencePanel" Margin="8,0,0,0">
+    <Border DockPanel.Dock="Top" Background="{DynamicResource BcHeader}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="0,0,0,1" Padding="6"><StackPanel><DockPanel LastChildFill="True"><StackPanel Name="EvidenceFontPanel" Orientation="Horizontal" DockPanel.Dock="Right" AutomationProperties.Name="Zoom do conteúdo da evidência"><Button AutomationProperties.Name="Reduzir fonte da evidência" Name="ZoomOut" Content="−" ToolTip="Reduzir fonte"/><Button AutomationProperties.Name="Restaurar zoom da evidência" Name="ZoomReset" Content="100%" ToolTip="Restaurar fonte"/><Button AutomationProperties.Name="Ampliar fonte da evidência" Name="ZoomIn" Content="+" ToolTip="Ampliar fonte"/></StackPanel><WrapPanel DockPanel.Dock="Right" MaxWidth="190" VerticalAlignment="Top">
+      <Button Name="ToggleSideMetadata" Content="Metadados A/B" Visibility="{Binding Visibility,ElementName=SideMetadata}" AutomationProperties.Name="Mostrar ou ocultar metadados dos repositórios"/>
+      <Button Name="OpenSelectedZip" Content="Conteúdo ZIP ›" Visibility="{Binding Visibility,ElementName=MembersTab}" AutomationProperties.Name="Abrir conteúdo ZIP do arquivo selecionado" Margin="4,2" VerticalAlignment="Top"/></WrapPanel><StackPanel><DockPanel LastChildFill="True"><TextBlock DockPanel.Dock="Left" Margin="0,0,4,0" FontFamily="Segoe MDL2 Assets" ToolTip="{Binding SelectedItem.ContentKindLabel,ElementName=Files}" AutomationProperties.Name="{Binding SelectedItem.ContentKindLabel,ElementName=Files}"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Text" Value="&#xE7C3;"/><Style.Triggers><DataTrigger Binding="{Binding SelectedItem.ContentKind,ElementName=Files}" Value="Zip"><Setter Property="Text" Value="&#xE7B8;"/></DataTrigger><DataTrigger Binding="{Binding SelectedItem,ElementName=Files}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><TextBlock FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding SelectedItem.ViewerFileName,ElementName=Files}" AutomationProperties.Name="Arquivo selecionado"/></DockPanel><TextBox Name="Selected" FontSize="12" Foreground="{DynamicResource BcSecondary}" IsReadOnly="True" BorderThickness="0" Padding="0" Background="{DynamicResource BcHeader}" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" AutomationProperties.Name="Caminho relativo integral (selecionável para cópia)" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/></StackPanel></DockPanel><WrapPanel DataContext="{Binding SelectedItem,ElementName=Files}"><TextBlock Text="Cobertura incompleta" Foreground="{DynamicResource BcRemoveText}" FontWeight="SemiBold" Margin="0,2,12,0"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Incomplete}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><TextBlock Text="{Binding CategoryLabel}" FontWeight="SemiBold" Margin="0,2,12,0"/><TextBlock Text="{Binding ReviewPriorityLabel}" FontWeight="SemiBold" Margin="0,2,12,0"/></WrapPanel></StackPanel></Border>
+    <StackPanel DockPanel.Dock="Top" Margin="0,3"><Border Name="ReviewNotice" Visibility="Collapsed" Background="{DynamicResource BcAttention}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,2"><ScrollViewer Name="ReviewScroll" MaxHeight="30" VerticalScrollBarVisibility="Auto"><TextBlock Name="ReviewInfo" TextWrapping="Wrap" Foreground="{DynamicResource BcAttentionText}" AutomationProperties.Name="Cobertura e revisão humana das diferenças"/></ScrollViewer></Border></StackPanel>
+
+    <TabControl Name="EvidenceTabs" AutomationProperties.Name="Evidências disponíveis para o arquivo selecionado">
+      <TabControl.Template><ControlTemplate TargetType="TabControl"><DockPanel KeyboardNavigation.TabNavigation="Local"><ScrollViewer DockPanel.Dock="Top" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Focusable="False" CanContentScroll="False"><TabPanel IsItemsHost="True" KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}"><ContentPresenter x:Name="PART_SelectedContentHost" TextElement.Foreground="{DynamicResource BcText}" ContentSource="SelectedContent" KeyboardNavigation.TabNavigation="Local"/></Border></DockPanel></ControlTemplate></TabControl.Template>
+     <TabItem Name="DiffTab" Header="Diff"><TabItem.HeaderTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Path Data="{StaticResource BcIconCode}" Width="13" Height="13" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType={x:Type TabItem}}}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBlock Text="{Binding}"/></StackPanel></DataTemplate></TabItem.HeaderTemplate><DockPanel><Border DockPanel.Dock="Top" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource BcGridLine}" Padding="4"><ScrollViewer Name="DiffToolbar" MaxHeight="64" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel><WrapPanel><StackPanel Orientation="Horizontal"><Button AutomationProperties.Name="Seção anterior" Name="SectionPrev" Content="← Seção" ToolTip="Seção de diff anterior" IsEnabled="False"/><TextBlock Name="SectionPosition" Foreground="{DynamicResource BcSecondary}" Text="0 de 0" VerticalAlignment="Center" Margin="4"/><Button AutomationProperties.Name="Próxima seção" Name="SectionNext" Content="Seção →" ToolTip="Próxima seção de diff" IsEnabled="False"/></StackPanel><Button Name="MarkReviewed" Content="Marcar como revisada" IsEnabled="False" ToolTip="Confirmação humana local e reversível; não altera a evidência nem o aceite" AutomationProperties.Name="Marcar como revisada"/></WrapPanel><WrapPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Seção" VerticalAlignment="Center"/><ComboBox Name="Sections" AutomationProperties.Name="Seção de evidência" Width="220" Margin="4"><ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding reviewLabel}" ToolTip="{Binding label}" TextTrimming="CharacterEllipsis"/></DataTemplate></ComboBox.ItemTemplate></ComboBox></StackPanel><StackPanel Orientation="Horizontal"><ComboBox Name="Mode" AutomationProperties.Name="Modo de comparação" Width="115" Margin="4"/></StackPanel><StackPanel Orientation="Horizontal"><Button Name="DiffPrev" Content="← Pág. diff" ToolTip="Página anterior do diff" AutomationProperties.Name="Página anterior do diff"/><Button Name="DiffNext" Content="Pág. diff →" ToolTip="Próxima página do diff" AutomationProperties.Name="Próxima página do diff"/></StackPanel><StackPanel Orientation="Horizontal"><Button AutomationProperties.Name="Alteração anterior" Name="ChangePrev" Content="Alt. anterior" ToolTip="Alteração anterior"/><Button AutomationProperties.Name="Próxima alteração" Name="ChangeNext" Content="Próx. alteração" ToolTip="Próxima alteração"/></StackPanel><StackPanel Orientation="Horizontal"><TextBox Name="DiffQuery" AutomationProperties.Name="Pesquisar texto na seção" Width="120" Margin="4" ToolTip="Pesquisar texto literal na seção atual"/><Button AutomationProperties.Name="Localizar próxima ocorrência no diff" Name="DiffFind" Content="Próx. ocorrência" ToolTip="Localizar a próxima ocorrência literal na seção atual"/></StackPanel><StackPanel Orientation="Horizontal"><CheckBox Name="FilterHighlights" AutomationProperties.Name="Realces do filtro de investigação" Content="Realces do filtro" IsChecked="True" VerticalAlignment="Center" Margin="6" Visibility="Collapsed" ToolTip="Destaca ocorrências literais dos critérios positivos nos lados com correspondências. Consulte Correspondências para os registros confirmados."/></StackPanel><StackPanel Orientation="Horizontal"><CheckBox Name="FoldContext" AutomationProperties.Name="Recolher contexto de linhas iguais" Content="Recolher contexto" IsChecked="True" VerticalAlignment="Center" Margin="6"/><Button AutomationProperties.Name="Copiar linhas capturadas" Name="CopyLine" Content="Copiar linhas" ToolTip="Use Ctrl ou Shift para selecionar linhas do mesmo lado. Ctrl+C copia a seleção com os terminadores capturados."/></StackPanel><StackPanel Orientation="Horizontal"><CheckBox Name="WrapLines" AutomationProperties.Name="Quebra visual das linhas" IsChecked="True" Content="Quebrar linhas" VerticalAlignment="Center" Margin="6" ToolTip="Quebra apenas visual, preserva a linha original"/></StackPanel></WrapPanel><TextBlock Name="DiffInfo" TextWrapping="Wrap" Foreground="{DynamicResource BcSecondary}"/></StackPanel></ScrollViewer></Border><Expander Name="SideMetadata" DockPanel.Dock="Top" Header="Metadados A/B" Margin="3,0" Visibility="Collapsed">
+      <Expander.Template><ControlTemplate TargetType="Expander">
+        <ContentPresenter x:Name="SideMetadataBody" Visibility="Collapsed" TextElement.Foreground="{DynamicResource BcText}"/>
+        <ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True"><Setter TargetName="SideMetadataBody" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Expander.Template><Grid Margin="0,2,0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Border Grid.Column="0" Margin="2,0" CornerRadius="5" BorderThickness="1" BorderBrush="{DynamicResource BcGridLine}"><DockPanel><TextBlock DockPanel.Dock="Top" Text="REPOSITÓRIO A" Padding="7,3" FontWeight="SemiBold" Background="{DynamicResource BcSideA}" Foreground="{DynamicResource BcSideAText}"/><TextBox Name="SideMetadataA" IsReadOnly="True" MaxHeight="91" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" AutomationProperties.Name="Metadados do repositório A"/></DockPanel></Border><Border Grid.Column="1" Margin="2,0" CornerRadius="5" BorderThickness="1" BorderBrush="{DynamicResource BcGridLine}"><DockPanel><TextBlock DockPanel.Dock="Top" Text="REPOSITÓRIO B" Padding="7,3" FontWeight="SemiBold" Background="{DynamicResource BcSideB}" Foreground="{DynamicResource BcSideBText}"/><TextBox Name="SideMetadataB" IsReadOnly="True" MaxHeight="91" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" AutomationProperties.Name="Metadados do repositório B"/></DockPanel></Border></Grid></Expander>
+       <Grid>
+       <TextBlock Name="NoDiff" AutomationProperties.Name="Estado da evidência textual" Visibility="Collapsed" TextWrapping="Wrap" Margin="20" Foreground="{DynamicResource BcSecondary}" FontSize="14" Panel.ZIndex="2"/>
+       <DataGrid Name="Split" GridLinesVisibility="All" VerticalGridLinesBrush="{DynamicResource BcDivider}" FontFamily="Consolas" Tag="Scroll" SelectionMode="Extended" ClipboardCopyMode="None" SelectionUnit="CellOrRowHeader" CanUserReorderColumns="False" AutomationProperties.Name="Comparação lado a lado A e B">
+        <DataGrid.RowStyle><Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}"><Style.Triggers><DataTrigger Binding="{Binding kind}" Value="Remove"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding kind}" Value="Add"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger></Style.Triggers></Style></DataGrid.RowStyle>
+        <DataGrid.Columns><DataGridTextColumn Header="A" Binding="{Binding lineA}" Width="40"/><DataGridTemplateColumn Header="REPOSITÓRIO A" HeaderStyle="{StaticResource BcSideHeaderA}" Width="SizeToCells" MinWidth="140"><DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Style.Triggers><DataTrigger Binding="{Binding toneA}" Value="Remove"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle><DataGridTemplateColumn.CellTemplate><DataTemplate><Grid><DockPanel><TextBlock DockPanel.Dock="Left" Text="−" Margin="0,0,4,0" FontWeight="Bold" AutomationProperties.Name="Remoção"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding toneA}" Value="Remove"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><ItemsControl ItemsSource="{Binding segmentsA}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}"/></DockPanel><TextBlock Text="—" AutomationProperties.Name="Sem linha correspondente neste lado" ToolTip="Sem linha correspondente neste lado" Foreground="{DynamicResource BcSecondary}"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding lineA}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></Grid></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="EOL A" Binding="{Binding endingA}" Width="55"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Style.Triggers><DataTrigger Binding="{Binding eolOnly}" Value="True"><Setter Property="Background" Value="{DynamicResource BcAttention}"/><Setter Property="ToolTip" Value="Somente a quebra de linha mudou"/><Setter Property="Foreground" Value="{DynamicResource BcAttentionText}"/></DataTrigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="B" Binding="{Binding lineB}" Width="40"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="BorderBrush" Value="{DynamicResource BcDivider}"/><Setter Property="BorderThickness" Value="3,0,0,0"/></Style></DataGridTextColumn.CellStyle><DataGridTextColumn.HeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}"><Setter Property="BorderThickness" Value="3,0,0,1"/></Style></DataGridTextColumn.HeaderStyle></DataGridTextColumn><DataGridTemplateColumn Header="REPOSITÓRIO B" HeaderStyle="{StaticResource BcSideHeaderB}" Width="SizeToCells" MinWidth="140"><DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Style.Triggers><DataTrigger Binding="{Binding toneB}" Value="Add"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle><DataGridTemplateColumn.CellTemplate><DataTemplate><Grid><DockPanel><TextBlock DockPanel.Dock="Left" Text="+" Margin="0,0,4,0" FontWeight="Bold" AutomationProperties.Name="Adição"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding toneB}" Value="Add"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><ItemsControl ItemsSource="{Binding segmentsB}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}"/></DockPanel><TextBlock Text="—" AutomationProperties.Name="Sem linha correspondente neste lado" ToolTip="Sem linha correspondente neste lado" Foreground="{DynamicResource BcSecondary}"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding lineB}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></Grid></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="EOL B" Binding="{Binding endingB}" Width="55"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Style.Triggers><DataTrigger Binding="{Binding eolOnly}" Value="True"><Setter Property="Background" Value="{DynamicResource BcAttention}"/><Setter Property="ToolTip" Value="Somente a quebra de linha mudou"/><Setter Property="Foreground" Value="{DynamicResource BcAttentionText}"/></DataTrigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn></DataGrid.Columns>
        </DataGrid>
-       <DataGrid Name="Unified" Tag="Scroll" Visibility="Collapsed" SelectionMode="Single" AutomationProperties.Name="Comparação unificada">
-        <DataGrid.RowStyle><Style TargetType="DataGridRow"><Style.Triggers><DataTrigger Binding="{Binding kind}" Value="Remove"><Setter Property="Background" Value="#ffebe9"/></DataTrigger><DataTrigger Binding="{Binding kind}" Value="Add"><Setter Property="Background" Value="#dafbe1"/></DataTrigger></Style.Triggers></Style></DataGrid.RowStyle>
+       <DataGrid Name="Unified" FontFamily="Consolas" Tag="Scroll" Visibility="Collapsed" SelectionMode="Extended" ClipboardCopyMode="None" AutomationProperties.Name="Comparação unificada">
+        <DataGrid.RowStyle><Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}"><Style.Triggers><DataTrigger Binding="{Binding kind}" Value="Remove"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding kind}" Value="Add"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger></Style.Triggers></Style></DataGrid.RowStyle>
         <DataGrid.Columns><DataGridTextColumn Header="A" Binding="{Binding lineA}" Width="40"/><DataGridTextColumn Header="B" Binding="{Binding lineB}" Width="40"/><DataGridTextColumn Header="Tipo" Binding="{Binding kindLabel}" Width="85"/><DataGridTemplateColumn Header="Texto" Width="SizeToCells" MinWidth="140"><DataGridTemplateColumn.CellTemplate><DataTemplate><ItemsControl ItemsSource="{Binding segments}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="EOL" Binding="{Binding ending}" Width="50"/></DataGrid.Columns>
-       </DataGrid></Grid></TabItem>
-     <TabItem Name="WorkbookTab" Header="Planilhas" Visibility="Collapsed"><DockPanel>
-       <StackPanel DockPanel.Dock="Top"><TextBlock Name="WorkbookNotice" TextWrapping="Wrap" Margin="4"/><WrapPanel><StackPanel Orientation="Horizontal"><ComboBox Name="WorkbookSource" DisplayMemberPath="label" Width="165" Margin="4" AutomationProperties.Name="Arquivo Excel"/><ComboBox Name="WorkbookSheet" DisplayMemberPath="label" SelectedValuePath="key" Width="150" Margin="4" AutomationProperties.Name="Planilha"/></StackPanel><StackPanel Orientation="Horizontal"><ComboBox Name="WorkbookCategory" DisplayMemberPath="Label" SelectedValuePath="Key" Width="245" Margin="4" AutomationProperties.Name="Categoria de diferenças Excel"/><ComboBox Name="WorkbookCondition" DisplayMemberPath="Label" SelectedValuePath="Key" Width="120" Margin="4" AutomationProperties.Name="Condição da planilha"/><ComboBox Name="WorkbookSearchMode" DisplayMemberPath="Label" SelectedValuePath="Key" Width="115" Margin="4" AutomationProperties.Name="Modo de pesquisa Excel"/><TextBox Name="WorkbookQuery" Width="145" Margin="4" AutomationProperties.Name="Pesquisar célula ou conteúdo"/><Button Name="WorkbookApply" Content="Filtrar"/><Button Name="WorkbookCellEvidence" Content="Evidência da célula" IsEnabled="False" ToolTip="Exibe todas as diferenças técnicas da célula selecionada"/></StackPanel><StackPanel Orientation="Horizontal"><Button Name="WorkbookPrev" Content="Anterior"/><Button Name="WorkbookNext" Content="Próxima"/><TextBlock Name="WorkbookInfo" VerticalAlignment="Center"/></StackPanel></WrapPanel></StackPanel>
-       <DataGrid Name="WorkbookRows" Tag="Wrap" AutomationProperties.Name="Diferenças de planilha" SelectionMode="Single"><DataGrid.RowStyle><Style TargetType="DataGridRow"><Style.Triggers><DataTrigger Binding="{Binding condition}" Value="Different"><Setter Property="Background" Value="#fff8df"/></DataTrigger><DataTrigger Binding="{Binding condition}" Value="OnlyA"><Setter Property="Background" Value="#fff0ee"/></DataTrigger><DataTrigger Binding="{Binding condition}" Value="OnlyB"><Setter Property="Background" Value="#edf6ff"/></DataTrigger><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#0969da"/><Setter Property="Foreground" Value="White"/></Trigger></Style.Triggers></Style></DataGrid.RowStyle><DataGrid.Columns><DataGridTextColumn Header="Planilha" Binding="{Binding sheet}" Width="100"/><DataGridTextColumn Header="Célula / parte" Binding="{Binding cell}" Width="120"/><DataGridTextColumn Header="Propriedade" Binding="{Binding propertyLabel}" Width="160"/><DataGridTemplateColumn Header="Conteúdo A" ClipboardContentBinding="{Binding displayA}" Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel VerticalAlignment="Top"><ItemsControl ItemsSource="{Binding formulaSegmentsA}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource WorkbookFormulaSegmentTemplate}"/><TextBlock Text="{Binding displayDetailA}" TextWrapping="Wrap"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTemplateColumn Header="Conteúdo B" ClipboardContentBinding="{Binding displayB}" Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel VerticalAlignment="Top"><ItemsControl ItemsSource="{Binding formulaSegmentsB}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource WorkbookFormulaSegmentTemplate}"/><TextBlock Text="{Binding displayDetailB}" TextWrapping="Wrap"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="Condição" Binding="{Binding conditionLabel}" Width="90"/></DataGrid.Columns></DataGrid>
+       </DataGrid></Grid></DockPanel></TabItem>
+     <TabItem Name="WorkbookTab" Header="Planilhas" Visibility="Collapsed"><TabItem.HeaderTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Path Data="{StaticResource BcIconTable}" Width="13" Height="13" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType={x:Type TabItem}}}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBlock Text="{Binding}"/></StackPanel></DataTemplate></TabItem.HeaderTemplate><DockPanel>
+       <ScrollViewer DockPanel.Dock="Top" MaxHeight="150" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel><TextBlock Name="WorkbookNotice" TextWrapping="Wrap" Margin="4"/><WrapPanel><StackPanel Orientation="Horizontal"><ComboBox Name="WorkbookSource" DisplayMemberPath="label" Width="165" Margin="4" AutomationProperties.Name="Arquivo Excel"/><ComboBox Name="WorkbookSheet" DisplayMemberPath="label" SelectedValuePath="key" Width="150" Margin="4" AutomationProperties.Name="Planilha"/></StackPanel><StackPanel Orientation="Horizontal"><ComboBox Name="WorkbookCategory" DisplayMemberPath="Label" SelectedValuePath="Key" Width="245" Margin="4" AutomationProperties.Name="Categoria de diferenças Excel"/></StackPanel><StackPanel Orientation="Horizontal"><ComboBox Name="WorkbookCondition" DisplayMemberPath="Label" SelectedValuePath="Key" Width="120" Margin="4" AutomationProperties.Name="Condição da planilha"/><ComboBox Name="WorkbookSearchMode" DisplayMemberPath="Label" SelectedValuePath="Key" Width="115" Margin="4" AutomationProperties.Name="Modo de pesquisa Excel"/></StackPanel><StackPanel Orientation="Horizontal"><TextBox Name="WorkbookQuery" Width="145" Margin="4" AutomationProperties.Name="Pesquisar célula ou conteúdo"/><Button Name="WorkbookApply" Content="Filtrar" AutomationProperties.Name="Filtrar"/></StackPanel><StackPanel Orientation="Horizontal"><Button Name="WorkbookCellEvidence" Content="Evidência da célula" IsEnabled="False" ToolTip="Exibe todas as diferenças técnicas da célula selecionada" AutomationProperties.Name="Evidência da célula"/></StackPanel><StackPanel Orientation="Horizontal"><Button Name="WorkbookPrev" Content="← Pág. células" AutomationProperties.Name="Página anterior de diferenças de planilha"/><Button Name="WorkbookNext" Content="Pág. células →" AutomationProperties.Name="Próxima página de diferenças de planilha"/><TextBlock Name="WorkbookInfo" Foreground="{DynamicResource BcSecondary}" VerticalAlignment="Center"/></StackPanel></WrapPanel></StackPanel></ScrollViewer>
+       <DataGrid Name="WorkbookRows" Tag="Wrap" AutomationProperties.Name="Diferenças de planilha" SelectionMode="Single"><DataGrid.RowStyle><Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}"><Style.Triggers><DataTrigger Binding="{Binding condition}" Value="Different"><Setter Property="Background" Value="{DynamicResource BcAttention}"/><Setter Property="Foreground" Value="{DynamicResource BcAttentionText}"/></DataTrigger><DataTrigger Binding="{Binding condition}" Value="OnlyA"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding condition}" Value="OnlyB"><Setter Property="Background" Value="{DynamicResource BcSelection}"/><Setter Property="Foreground" Value="{DynamicResource BcSelectionText}"/></DataTrigger><Trigger Property="IsSelected" Value="True"><Setter Property="FontWeight" Value="SemiBold"/></Trigger></Style.Triggers></Style></DataGrid.RowStyle><DataGrid.Columns><DataGridTextColumn Header="Planilha" Binding="{Binding sheet}" Width="100"/><DataGridTextColumn Header="Célula / parte" Binding="{Binding cell}" Width="120"/><DataGridTextColumn Header="Propriedade" Binding="{Binding propertyLabel}" Width="160"/><DataGridTemplateColumn Header="REPOSITÓRIO A" ClipboardContentBinding="{Binding displayA}" Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel VerticalAlignment="Top"><ItemsControl ItemsSource="{Binding formulaSegmentsA}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource WorkbookFormulaSegmentTemplate}"/><TextBlock Text="{Binding displayDetailA}" TextWrapping="Wrap"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTemplateColumn Header="REPOSITÓRIO B" ClipboardContentBinding="{Binding displayB}" Width="*"><DataGridTemplateColumn.HeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}"><Setter Property="BorderThickness" Value="3,0,0,1"/></Style></DataGridTemplateColumn.HeaderStyle><DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="BorderBrush" Value="{DynamicResource BcDivider}"/><Setter Property="BorderThickness" Value="3,0,0,0"/></Style></DataGridTemplateColumn.CellStyle><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel VerticalAlignment="Top"><ItemsControl ItemsSource="{Binding formulaSegmentsB}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource WorkbookFormulaSegmentTemplate}"/><TextBlock Text="{Binding displayDetailB}" TextWrapping="Wrap"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="Condição" Binding="{Binding conditionLabel}" Width="90"/></DataGrid.Columns></DataGrid>
       </DockPanel></TabItem>
-      <TabItem Name="ImageTab" Header="Imagem" Visibility="Collapsed"><DockPanel><StackPanel DockPanel.Dock="Top"><ComboBox Name="ImageSource" DisplayMemberPath="label" AutomationProperties.Name="Imagem capturada" Margin="8,4"/><TextBlock Name="ImageNotice" TextWrapping="Wrap" Margin="8" Foreground="#57606a"/></StackPanel><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><DockPanel Margin="6"><TextBlock Name="ImageLabelA" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap"/><StackPanel DockPanel.Dock="Top" Margin="0,4,0,8"><TextBlock Name="ImagePropertiesA" TextWrapping="Wrap" Foreground="#57606a" ToolTipService.ShowDuration="30000"/><TextBlock Name="ImageWarningA" TextWrapping="Wrap" Foreground="#b42318" FontWeight="SemiBold" Visibility="Collapsed"/></StackPanel><Border ClipToBounds="True"><Image Name="ImageA" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></DockPanel><DockPanel Grid.Column="1" Margin="6"><TextBlock Name="ImageLabelB" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap"/><StackPanel DockPanel.Dock="Top" Margin="0,4,0,8"><TextBlock Name="ImagePropertiesB" TextWrapping="Wrap" Foreground="#57606a" ToolTipService.ShowDuration="30000"/><TextBlock Name="ImageWarningB" TextWrapping="Wrap" Foreground="#b42318" FontWeight="SemiBold" Visibility="Collapsed"/></StackPanel><Border ClipToBounds="True"><Image Name="ImageB" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></DockPanel></Grid></DockPanel></TabItem>
-      <TabItem Name="ConfirmedMatchesTab" Header="Correspondências" Visibility="Collapsed"><DockPanel><TextBlock Name="ConfirmedMatchesNotice" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="8" Foreground="#57606a"/><StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,8,4"><Button Name="MatchesPrev" Content="Anterior" IsEnabled="False"/><Button Name="MatchesNext" Content="Próxima" IsEnabled="False" Margin="6,0,0,0"/><TextBlock Name="MatchesPage" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel><DataGrid Name="ConfirmedMatches" AutomationProperties.Name="Campos confirmados pela investigação"><DataGrid.Columns><DataGridTextColumn Header="Lado" Binding="{Binding side}" Width="55"/><DataGridTextColumn Header="Documento" Binding="{Binding path}" Width="180"/><DataGridTextColumn Header="Registro / posição" Binding="{Binding record}" Width="115"/><DataGridTextColumn Header="Campo" Binding="{Binding field}" Width="175"/><DataGridTextColumn Header="Evidência" Binding="{Binding value}" Width="*"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell"><Style.Triggers><DataTrigger Binding="{Binding highlight}" Value="True"><Setter Property="Background" Value="#67E8F9"/><Setter Property="Foreground" Value="#000000"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger><DataTrigger Binding="{Binding versionChanged}" Value="True"><Setter Property="Background" Value="#ffebe9"/><Setter Property="Foreground" Value="#82071e"/></DataTrigger><DataTrigger Binding="{Binding versionMatch}" Value="True"><Setter Property="Background" Value="#67E8F9"/><Setter Property="Foreground" Value="#000000"/></DataTrigger><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding versionMatch}" Value="True"/><Condition Binding="{Binding versionChanged}" Value="True"/></MultiDataTrigger.Conditions><Setter Property="BorderBrush" Value="#82071e"/><Setter Property="BorderThickness" Value="2"/></MultiDataTrigger><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#0969da"/><Setter Property="Foreground" Value="White"/></Trigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn></DataGrid.Columns></DataGrid></DockPanel></TabItem><TabItem Name="OverviewTab" Header="Resumo"><TextBox Name="Overview" AutomationProperties.Name="Resumo da evidência" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AcceptsReturn="True"/></TabItem>
-     <TabItem Name="MembersTab" Header="ZIP" Visibility="Collapsed"><DockPanel><WrapPanel DockPanel.Dock="Top" Margin="0,4"><StackPanel Orientation="Horizontal"><TextBox Name="MemberQuery" Width="190" Margin="4" AutomationProperties.Name="Pesquisar caminho interno ZIP"/><ComboBox Name="MemberCondition" DisplayMemberPath="Label" SelectedValuePath="Key" Width="120" Margin="4" AutomationProperties.Name="Condição do membro ZIP"/></StackPanel><StackPanel Orientation="Horizontal"><Button Name="MemberApply" Content="Filtrar"/><Button Name="MemberPrev" Content="Anterior"/><Button Name="MemberNext" Content="Próxima"/><TextBlock Name="MemberInfo" VerticalAlignment="Center"/></StackPanel></WrapPanel><Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-       <DataGrid Name="Members" AutomationProperties.Name="Entradas do ZIP"><DataGrid.Columns><DataGridTextColumn Header="Entrada" Binding="{Binding path}" Width="*" MinWidth="100"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell"><Setter Property="ToolTip"><Setter.Value><ToolTip MaxWidth="720"><TextBlock Text="{Binding PlacementTarget.DataContext.path,RelativeSource={RelativeSource AncestorType={x:Type ToolTip}}}" TextWrapping="Wrap"/></ToolTip></Setter.Value></Setter><Setter Property="ToolTipService.ShowDuration" Value="30000"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Papel" Binding="{Binding roleLabel}" Width="110"/><DataGridTextColumn Header="Condição" Binding="{Binding conditionLabel}" Width="100"/><DataGridTextColumn Header="Bytes A" Binding="{Binding sizeA}" Width="75"/><DataGridTextColumn Header="Bytes B" Binding="{Binding sizeB}" Width="75"/></DataGrid.Columns></DataGrid>
-       <TextBox Name="MemberEvidence" Grid.Row="1" AutomationProperties.Name="Evidência da entrada ZIP" IsReadOnly="True" FontFamily="Consolas" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AcceptsReturn="True"/></Grid></DockPanel></TabItem>
-     <TabItem Name="StructureTab" Header="Estrutura XML" Visibility="Collapsed"><TextBox Name="Structure" AutomationProperties.Name="Estrutura XML e comentários" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AcceptsReturn="True"/></TabItem><TabItem Name="UuidTab" Header="UUID" Visibility="Collapsed"><DockPanel>
-       <WrapPanel DockPanel.Dock="Top" Margin="0,4"><StackPanel Orientation="Horizontal"><TextBlock Text="Valor, campo ou posição" VerticalAlignment="Center"/><TextBox Name="UuidQuery" Width="175" Margin="4" AutomationProperties.Name="Pesquisar UUID"/></StackPanel><StackPanel Orientation="Horizontal"><ComboBox Name="UuidSide" Width="85" DisplayMemberPath="Label" SelectedValuePath="Key" Margin="4" AutomationProperties.Name="Lado UUID"/><ComboBox Name="UuidResolution" Width="160" DisplayMemberPath="Label" SelectedValuePath="Key" Margin="4" AutomationProperties.Name="Resolução candidata"/></StackPanel><StackPanel Orientation="Horizontal"><Button Name="UuidApply" Content="Filtrar"/><Button Name="UuidPrev" Content="Anterior"/><Button Name="UuidNext" Content="Próxima"/><TextBlock Name="UuidInfo" VerticalAlignment="Center"/></StackPanel></WrapPanel>
-       <TextBlock DockPanel.Dock="Top" Text="Ocorrências literais candidatas; não são erros nem pareamento de arquivos." TextWrapping="Wrap" Margin="4"/>
-       <DataGrid Name="UuidRows" AutomationProperties.Name="Inventário de UUIDs" IsReadOnly="True" AutoGenerateColumns="False" EnableRowVirtualization="True"><DataGrid.Columns><DataGridTextColumn Header="Lado" Binding="{Binding side}" Width="48"/><DataGridTextColumn Header="Campo" Binding="{Binding name}" Width="110"/><DataGridTextColumn Header="Valor" Binding="{Binding value}" Width="*"/><DataGridTextColumn Header="Posição" Binding="{Binding position}" Width="125"/><DataGridTextColumn Header="Contexto" Binding="{Binding ownerPosition}" Width="125"/><DataGridTextColumn Header="Resolução" Binding="{Binding resolutionLabel}" Width="95"/><DataGridTextColumn Header="Declarações" Binding="{Binding declarationCount}" Width="85"/><DataGridTextColumn Header="Declaração única" Binding="{Binding uniqueDeclarationPosition}" Width="125"/></DataGrid.Columns></DataGrid>
-     </DockPanel></TabItem><TabItem Name="RawTab" Header="Evidência JSON"><DockPanel><StackPanel DockPanel.Dock="Top" Margin="4"><WrapPanel><ComboBox Name="RawSource" DisplayMemberPath="label" Width="360" Margin="4" AutomationProperties.Name="Origem da evidência JSON"/><Button Name="RawPrev" Content="Anterior" IsEnabled="False"/><Button Name="RawNext" Content="Próxima" IsEnabled="False"/><TextBox Name="RawPage" Width="75" Margin="4" AutomationProperties.Name="Número da página JSON"/><Button Name="RawGo" Content="Ir à página" IsEnabled="False"/></WrapPanel><TextBlock Name="RawInfo" TextWrapping="Wrap" Margin="4"/></StackPanel><TextBox Name="Raw" AutomationProperties.Name="Evidência JSON integral" IsReadOnly="True" TextWrapping="NoWrap" FontFamily="Consolas" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AcceptsReturn="True"/></DockPanel></TabItem>
+      <TabItem Name="ImageTab" Header="Imagem" Visibility="Collapsed"><TabItem.HeaderTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Path Data="{StaticResource BcIconImage}" Width="13" Height="13" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType={x:Type TabItem}}}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBlock Text="{Binding}"/></StackPanel></DataTemplate></TabItem.HeaderTemplate><DockPanel><StackPanel DockPanel.Dock="Top"><ComboBox Name="ImageSource" DisplayMemberPath="label" AutomationProperties.Name="Imagem capturada" Margin="8,4"/><TextBlock Name="ImageNotice" TextWrapping="Wrap" Margin="8" Foreground="{DynamicResource BcSecondary}"/></StackPanel><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="{DynamicResource BcDivider}" AutomationProperties.Name="Redimensionar comparação de imagens"/><DockPanel Margin="6"><TextBlock Name="ImageLabelA" AutomationProperties.Name="Estado da imagem do repositório A" Background="{DynamicResource BcSideA}" Foreground="{DynamicResource BcSideAText}" Padding="6" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap"/><StackPanel DockPanel.Dock="Top" Margin="0,4,0,8"><TextBox Name="ImagePropertiesA" AutomationProperties.Name="Propriedades técnicas da imagem A" IsReadOnly="True" MaxHeight="90" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" Foreground="{DynamicResource BcSecondary}" ToolTipService.ShowDuration="30000"/><TextBlock Name="ImageWarningA" TextWrapping="Wrap" Foreground="{DynamicResource BcRemoveText}" FontWeight="SemiBold" Visibility="Collapsed"/></StackPanel><ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Visualização da imagem A"><Image Name="ImageA" Stretch="None" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="Imagem capturada do repositório A"/></ScrollViewer></DockPanel><DockPanel Grid.Column="2" Margin="6"><TextBlock Name="ImageLabelB" AutomationProperties.Name="Estado da imagem do repositório B" Background="{DynamicResource BcSideB}" Foreground="{DynamicResource BcSideBText}" Padding="6" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap"/><StackPanel DockPanel.Dock="Top" Margin="0,4,0,8"><TextBox Name="ImagePropertiesB" AutomationProperties.Name="Propriedades técnicas da imagem B" IsReadOnly="True" MaxHeight="90" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" Foreground="{DynamicResource BcSecondary}" ToolTipService.ShowDuration="30000"/><TextBlock Name="ImageWarningB" TextWrapping="Wrap" Foreground="{DynamicResource BcRemoveText}" FontWeight="SemiBold" Visibility="Collapsed"/></StackPanel><ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Visualização da imagem B"><Image Name="ImageB" Stretch="None" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="Imagem capturada do repositório B"/></ScrollViewer></DockPanel></Grid></DockPanel></TabItem>
+      <TabItem Name="ConfirmedMatchesTab" Header="Correspondências" Visibility="Collapsed"><TabItem.HeaderTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Path Data="{StaticResource BcIconSearch}" Width="13" Height="13" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType={x:Type TabItem}}}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBlock Text="{Binding}"/></StackPanel></DataTemplate></TabItem.HeaderTemplate><DockPanel><TextBlock Name="ConfirmedMatchesNotice" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="8" Foreground="{DynamicResource BcSecondary}"/><StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,8,4"><Button Name="MatchesPrev" Content="← Pág. registros" AutomationProperties.Name="Página anterior de correspondências" IsEnabled="False"/><Button Name="MatchesNext" Content="Pág. registros →" AutomationProperties.Name="Próxima página de correspondências" IsEnabled="False" Margin="6,0,0,0"/><TextBlock Name="MatchesPage" Foreground="{DynamicResource BcSecondary}" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel><DataGrid Name="ConfirmedMatches" AutomationProperties.Name="Campos confirmados pela investigação"><DataGrid.Columns><DataGridTextColumn Header="Lado" Binding="{Binding side}" Width="55"/><DataGridTextColumn Header="Documento" Binding="{Binding path}" Width="180"/><DataGridTextColumn Header="Registro / posição" Binding="{Binding record}" Width="115"/><DataGridTextColumn Header="Campo" Binding="{Binding field}" Width="175"/><DataGridTextColumn Header="Evidência" Binding="{Binding value}" Width="*" MinWidth="120"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding value}"/><Setter Property="ToolTipService.ShowDuration" Value="30000"/><Style.Triggers><DataTrigger Binding="{Binding highlight}" Value="True"><Setter Property="Background" Value="{DynamicResource BcMatch}"/><Setter Property="Foreground" Value="{DynamicResource BcMatchText}"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger><DataTrigger Binding="{Binding versionChanged}" Value="True"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding versionMatch}" Value="True"><Setter Property="Background" Value="{DynamicResource BcMatch}"/><Setter Property="Foreground" Value="{DynamicResource BcMatchText}"/></DataTrigger><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding versionMatch}" Value="True"/><Condition Binding="{Binding versionChanged}" Value="True"/></MultiDataTrigger.Conditions><Setter Property="BorderBrush" Value="{DynamicResource BcRemoveText}"/><Setter Property="BorderThickness" Value="2"/></MultiDataTrigger><Trigger Property="IsSelected" Value="True"><Setter Property="FontWeight" Value="SemiBold"/></Trigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn></DataGrid.Columns></DataGrid></DockPanel></TabItem><TabItem Name="OverviewTab" Header="Resumo"><TabItem.HeaderTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Path Data="{StaticResource BcIconResults}" Width="13" Height="13" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType={x:Type TabItem}}}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBlock Text="{Binding}"/></StackPanel></DataTemplate></TabItem.HeaderTemplate><TextBox Name="Overview" AutomationProperties.Name="Resumo da evidência" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AcceptsReturn="True" HorizontalScrollBarVisibility="Auto"/></TabItem>
+     <TabItem Name="MembersTab" Header="Conteúdo ZIP" Visibility="Collapsed"><TabItem.HeaderTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Path Data="{StaticResource BcIconZip}" Width="13" Height="13" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType={x:Type TabItem}}}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBlock Text="{Binding}"/></StackPanel></DataTemplate></TabItem.HeaderTemplate><DockPanel><ScrollViewer DockPanel.Dock="Top" MaxHeight="120" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel Margin="0,4"><StackPanel Orientation="Horizontal"><TextBox Name="MemberQuery" Width="190" Margin="4" AutomationProperties.Name="Pesquisar caminho interno ZIP"/><ComboBox Name="MemberCondition" DisplayMemberPath="Label" SelectedValuePath="Key" Width="120" Margin="4" AutomationProperties.Name="Condição do membro ZIP"/></StackPanel><StackPanel Orientation="Horizontal"><Button Name="MemberApply" Content="Filtrar" AutomationProperties.Name="Filtrar"/><Button Name="MemberPrev" Content="← Página ZIP" AutomationProperties.Name="Página anterior de membros ZIP"/><Button Name="MemberNext" Content="Página ZIP →" AutomationProperties.Name="Próxima página de membros ZIP"/><TextBlock Name="MemberInfo" Foreground="{DynamicResource BcSecondary}" VerticalAlignment="Center"/></StackPanel></WrapPanel></ScrollViewer><StackPanel DockPanel.Dock="Top" Margin="4"><WrapPanel><Button Name="MemberPreviousItem" Content="← Membro" ToolTip="Membro anterior na página atual" IsEnabled="False" AutomationProperties.Name="← Membro"/><Button Name="MemberNextItem" Content="Membro →" ToolTip="Próximo membro na página atual" IsEnabled="False" AutomationProperties.Name="Membro →"/><Button Name="MemberOpenDiff" Content="Abrir diff do membro" IsEnabled="False" ToolTip="Selecionar seção de diff já capturada deste membro" AutomationProperties.Name="Abrir diff do membro"/><Button Name="MemberOpenWorkbook" Content="Planilha do membro" IsEnabled="False" AutomationProperties.Name="Abrir planilha capturada do membro"/><Button Name="MemberOpenImage" Content="Imagem do membro" IsEnabled="False" AutomationProperties.Name="Abrir imagem capturada do membro"/><Button Name="MemberOpenPackage" Content="Abrir ZIP interno" Visibility="Collapsed" AutomationProperties.Name="Abrir membros observados do ZIP interno"/><Button Name="MemberBackPackage" Content="Voltar ao pacote" IsEnabled="False" AutomationProperties.Name="Limpar seleção do membro e voltar ao pacote"/></WrapPanel><TextBox Name="MemberContext" AutomationProperties.Name="Pacote e membro selecionado (caminho integral)" IsReadOnly="True" BorderThickness="0" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" VerticalAlignment="Center"/></StackPanel><Grid><Grid.RowDefinitions><RowDefinition Height="*" MinHeight="60"/><RowDefinition Height="5"/><RowDefinition Height="*" MinHeight="60"/></Grid.RowDefinitions>
+       <DataGrid Name="Members" AutomationProperties.Name="Entradas do ZIP"><DataGrid.Columns><DataGridTextColumn Header="Entrada" Binding="{Binding path}" Width="*" MinWidth="100"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip"><Setter.Value><ToolTip MaxWidth="720"><TextBlock Text="{Binding PlacementTarget.DataContext.path,RelativeSource={RelativeSource AncestorType={x:Type ToolTip}}}" TextWrapping="Wrap"/></ToolTip></Setter.Value></Setter><Setter Property="ToolTipService.ShowDuration" Value="30000"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Papel" Binding="{Binding roleLabel}" Width="110"/><DataGridTextColumn Header="Condição" Binding="{Binding conditionLabel}" Width="100"/><DataGridTextColumn Header="Tamanho A" Binding="{Binding ViewerSizeA}" SortMemberPath="SizeA" Width="100"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding ViewerBytesA}"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Tamanho B" Binding="{Binding ViewerSizeB}" SortMemberPath="SizeB" Width="100"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding ViewerBytesB}"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn></DataGrid.Columns></DataGrid>
+       <GridSplitter Grid.Row="1" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" Background="{DynamicResource BcDivider}" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" AutomationProperties.Name="Redimensionar navegador de membros ZIP"/><TextBox Name="MemberEvidence" Grid.Row="2" AutomationProperties.Name="Evidência da entrada ZIP" IsReadOnly="True" FontFamily="Consolas" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AcceptsReturn="True"/></Grid></DockPanel></TabItem>
+     <TabItem Name="StructureTab" Header="Estrutura XML" Visibility="Collapsed"><TabItem.HeaderTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Path Data="{StaticResource BcIconCode}" Width="13" Height="13" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType={x:Type TabItem}}}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBlock Text="{Binding}"/></StackPanel></DataTemplate></TabItem.HeaderTemplate><TextBox Name="Structure" AutomationProperties.Name="Estrutura XML e comentários" IsReadOnly="True" TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" AcceptsReturn="True"/></TabItem><TabItem Name="UuidTab" Header="UUID" Visibility="Collapsed"><TabItem.HeaderTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Path Data="{StaticResource BcIconLayers}" Width="13" Height="13" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType={x:Type TabItem}}}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBlock Text="{Binding}"/></StackPanel></DataTemplate></TabItem.HeaderTemplate><DockPanel>
+       <ScrollViewer DockPanel.Dock="Top" MaxHeight="120" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel Margin="0,4"><StackPanel Orientation="Horizontal"><TextBlock Text="Valor, campo ou posição" Foreground="{DynamicResource BcText}" VerticalAlignment="Center"/><TextBox Name="UuidQuery" Width="175" Margin="4" AutomationProperties.Name="Pesquisar UUID"/></StackPanel><StackPanel Orientation="Horizontal"><ComboBox Name="UuidSide" Width="85" DisplayMemberPath="Label" SelectedValuePath="Key" Margin="4" AutomationProperties.Name="Lado UUID"/><ComboBox Name="UuidResolution" Width="160" DisplayMemberPath="Label" SelectedValuePath="Key" Margin="4" AutomationProperties.Name="Resolução candidata"/></StackPanel><StackPanel Orientation="Horizontal"><Button Name="UuidApply" Content="Filtrar" AutomationProperties.Name="Filtrar"/><Button Name="UuidPrev" Content="← Pág. UUID" AutomationProperties.Name="Página anterior de UUID"/><Button Name="UuidNext" Content="Pág. UUID →" AutomationProperties.Name="Próxima página de UUID"/><TextBlock Name="UuidInfo" Foreground="{DynamicResource BcSecondary}" VerticalAlignment="Center"/></StackPanel></WrapPanel></ScrollViewer>
+       <TextBlock DockPanel.Dock="Top" Foreground="{DynamicResource BcSecondary}" Text="Ocorrências literais candidatas; não são erros nem pareamento de arquivos." TextWrapping="Wrap" Margin="4"/>
+       <DataGrid Name="UuidRows" AutomationProperties.Name="Inventário de UUIDs" IsReadOnly="True" AutoGenerateColumns="False" EnableRowVirtualization="True"><DataGrid.Columns><DataGridTextColumn Header="Lado" Binding="{Binding side}" Width="48"/><DataGridTextColumn Header="Campo" Binding="{Binding name}" Width="110"/><DataGridTextColumn Header="Valor" Binding="{Binding value}" Width="*"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding value}"/><Setter Property="ToolTipService.ShowDuration" Value="30000"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Posição" Binding="{Binding position}" Width="125"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding position}"/><Setter Property="ToolTipService.ShowDuration" Value="30000"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Contexto" Binding="{Binding ownerPosition}" Width="125"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding ownerPosition}"/><Setter Property="ToolTipService.ShowDuration" Value="30000"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Resolução" Binding="{Binding resolutionLabel}" Width="95"/><DataGridTextColumn Header="Declarações" Binding="{Binding declarationCount}" Width="85"/><DataGridTextColumn Header="Declaração única" Binding="{Binding uniqueDeclarationPosition}" Width="125"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding uniqueDeclarationPosition}"/><Setter Property="ToolTipService.ShowDuration" Value="30000"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn></DataGrid.Columns></DataGrid>
+     </DockPanel></TabItem><TabItem Name="RawTab" Header="Evidência JSON"><TabItem.HeaderTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Path Data="{StaticResource BcIconCode}" Width="13" Height="13" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType={x:Type TabItem}}}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBlock Text="{Binding}"/></StackPanel></DataTemplate></TabItem.HeaderTemplate><DockPanel><StackPanel DockPanel.Dock="Top" Margin="4"><WrapPanel><ComboBox Name="RawSource" DisplayMemberPath="label" Width="240" Margin="4" AutomationProperties.Name="Origem da evidência JSON"/><Button Name="RawPrev" Content="← Pág. JSON" AutomationProperties.Name="Página anterior do JSON" IsEnabled="False"/><Button Name="RawNext" Content="Pág. JSON →" AutomationProperties.Name="Próxima página do JSON" IsEnabled="False"/><TextBox Name="RawPage" Width="75" Margin="4" AutomationProperties.Name="Número da página JSON"/><Button Name="RawGo" Content="Ir à página" IsEnabled="False" AutomationProperties.Name="Ir à página"/></WrapPanel><TextBlock Name="RawInfo" Foreground="{DynamicResource BcSecondary}" TextWrapping="Wrap" Margin="4"/></StackPanel><TextBox Name="Raw" AutomationProperties.Name="Evidência JSON integral" IsReadOnly="True" TextWrapping="NoWrap" FontFamily="Consolas" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AcceptsReturn="True"/></DockPanel></TabItem>
     </TabControl>
-   </DockPanel>
+   </DockPanel></Border>
   </Grid>
- </DockPanel>
+    <Popup Name="SessionDetailsPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=ToggleSessionDetails}" StaysOpen="False" AllowsTransparency="True" IsOpen="{Binding IsExpanded,ElementName=SessionDetails,Mode=TwoWay}">
+     <Border VerticalAlignment="Top" HorizontalAlignment="Left" Width="445" Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="1" CornerRadius="6" Padding="5" Margin="0,1" Visibility="{Binding Visibility,ElementName=SessionDetails}">
+       <Expander Name="SessionDetails" Header="Detalhes da sessão" IsExpanded="False"><Expander.Style><Style TargetType="Expander"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><Trigger Property="IsExpanded" Value="True"><Setter Property="Visibility" Value="Visible"/></Trigger></Style.Triggers></Style></Expander.Style>
+      <Expander.Template><ControlTemplate TargetType="Expander">
+        <ContentPresenter x:Name="SessionDetailBody" Visibility="Collapsed" TextElement.Foreground="{DynamicResource BcText}"/>
+        <ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True"><Setter TargetName="SessionDetailBody" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Expander.Template><StackPanel><DockPanel Margin="4"><Button DockPanel.Dock="Right" Name="CopySessionDetails" Content="Copiar detalhes" AutomationProperties.Name="Copiar detalhes da sessão"/><TextBlock Name="SessionDetailsTitle" Text="Detalhes da sessão" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel><TextBlock Name="Summary" Visibility="Collapsed" TextWrapping="Wrap" Foreground="{DynamicResource BcSecondary}" Margin="4,2"/><ScrollViewer Name="SessionDetailScroll" MaxHeight="110" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><TextBox Name="Roots" IsReadOnly="True" TextWrapping="Wrap" Margin="4" AutomationProperties.Name="Detalhes da sessão selecionáveis"/></ScrollViewer></StackPanel></Expander>
+     </Border>
+    </Popup>
+    <Popup Name="ViewActionsPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=ShowViewActions}" StaysOpen="False" AllowsTransparency="True">
+      <Border Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="1" CornerRadius="5" Padding="5">
+        <StackPanel><TextBlock Text="Visualização" Margin="6,4" FontWeight="SemiBold"/><Button Name="ToggleListWide" Content="Lista ampla" ToolTip="Ampliar lista de arquivos" AutomationProperties.Name="Lista ampla"/><Button Name="ToggleSidebar" Content="Recolher arquivos" ToolTip="Ocultar ou restaurar a navegação" AutomationProperties.Name="Recolher arquivos"/><Button Name="ToggleFocus" Content="Expandir visualização" ToolTip="F11: alternar modo foco; Esc: restaurar" AutomationProperties.Name="Expandir visualização"/></StackPanel>
+      </Border>
+    </Popup>
+    <Popup Name="ExportPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=ShowExports}" StaysOpen="False" AllowsTransparency="True">
+      <Border Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="1" CornerRadius="5" Padding="5"><StackPanel Name="ExportPanel" Background="{DynamicResource BcSurface}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1" Visibility="Collapsed"><TextBlock Text="Exportações da sessão" FontWeight="SemiBold" Margin="6,4"/><Button Name="Export" Content="Exportar ZIP" AutomationProperties.Name="Exportar ZIP"/><Button Name="ExportList" Content="Exportar lista TXT" AutomationProperties.Name="Exportar lista TXT"/><Button Name="OpenExport" Content="Abrir pasta exportada" IsEnabled="False" AutomationProperties.Name="Abrir pasta exportada"/></StackPanel></Border>
+    </Popup>
+    <Grid Panel.ZIndex="5" Visibility="{Binding Visibility,ElementName=FilterBar}">
+     <Border Name="AdvancedPanel" VerticalAlignment="Top" Margin="0,1" Visibility="Collapsed" Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="1" Padding="4"><ScrollViewer Name="AdvancedFilterScroll" MaxHeight="110" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Arquivos • tipo" VerticalAlignment="Center"/><ComboBox Name="ContentKind" ToolTip="Tipo de conteúdo identificado na sessão, sem nova varredura." DisplayMemberPath="Label" SelectedValuePath="Key" AutomationProperties.Name="Tipo de conteúdo" Width="200" Margin="6,0"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Pesquisa • campo e modo" VerticalAlignment="Center"/><ComboBox AutomationProperties.Name="Campo da pesquisa global" Name="SearchField" ToolTip="Pesquisar caminho completo ou apenas nome." Width="125" Margin="4,0"/><ComboBox AutomationProperties.Name="Modo da pesquisa global" Name="SearchMode" ToolTip="Modo de correspondência do texto no campo escolhido." Width="115" Margin="4,0"/></StackPanel><StackPanel Orientation="Horizontal"><CheckBox Name="CaseSensitive" ToolTip="Considerar diferenças entre letras maiúsculas e minúsculas." Content="Distinguir caixa" VerticalAlignment="Center" Margin="4,0"/><CheckBox Name="IncompleteOnly" ToolTip="Exibir somente registros com cobertura incompleta." Content="Cobertura: somente incompletas" VerticalAlignment="Center" Margin="6,0"/></StackPanel></WrapPanel></ScrollViewer></Border>
+
+   </Grid>
+  </Grid>
+</DockPanel></DockPanel>
 </Window>
 '@
-    $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($xaml))
+    $reader=[Xml.XmlReader]::Create([IO.StringReader]::new((Expand-BcViewerXaml $xaml)))
     try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Dispose()}
+    Set-BcViewerTheme $window $false
     $controls=@{}
-    foreach($name in @('Roots','Summary','Category','ContentKind','Query','Apply','Status','Previous','Next','PageInfo','Files','Selected','Sections','Mode','DiffPrev','DiffNext','DiffInfo','Split','Unified','Raw','RawTab','RawSource','RawPrev','RawNext','RawPage','RawGo','RawInfo','Export','BrowseRoot','BrowseUp','Directory','FolderMode','ChangePrev','ChangeNext','Folders','Overview','Members','MemberEvidence','MembersTab','MemberQuery','MemberCondition','MemberApply','MemberPrev','MemberNext','MemberInfo','DiffQuery','DiffFind','FilterHighlights','FoldContext','CopyLine','IncompleteOnly','IncompleteDiagnostics','SessionNotice','StructureTab','Structure','EvidenceTabs','OverviewTab','ConfirmedMatchesTab','ConfirmedMatches','ConfirmedMatchesNotice','MatchesPrev','MatchesNext','MatchesPage','NoDiff','UuidTab','UuidQuery','UuidSide','UuidResolution','UuidApply','UuidPrev','UuidNext','UuidInfo','UuidRows','OpenExport','PackageFilter','ReviewFilter','InvestigationFilterPanel','InvestigationFilter','SearchField','SearchMode','CaseSensitive','ClearFilters','ExportList','WorkbookTab','WorkbookNotice','WorkbookSource','WorkbookSheet','WorkbookCategory','WorkbookCondition','WorkbookSearchMode','WorkbookQuery','WorkbookApply','WorkbookCellEvidence','WorkbookPrev','WorkbookNext','WorkbookInfo','WorkbookRows','ToggleSidebar','ToggleFocus','HeaderDetails','GlobalFilters','FileColumn','DividerColumn','EvidenceColumn','NavigationPanel','PanelDivider','EvidencePanel','WrapLines','ZoomOut','ZoomReset','ZoomIn','FilterBar','FilterInfo','ReviewNotice','ReviewInfo','SectionPrev','SectionNext','SectionPosition','MarkReviewed','ImageTab','ImageSource','ImageNotice','ImageLabelA','ImageLabelB','ImagePropertiesA','ImagePropertiesB','ImageWarningA','ImageWarningB','ImageA','ImageB')){
+    foreach($name in @('Roots','Summary','Category','ContentKind','Query','Apply','Status','Previous','Next','PageInfo','Files','Selected','Sections','Mode','DiffPrev','DiffNext','DiffInfo','Split','Unified','Raw','RawTab','RawSource','RawPrev','RawNext','RawPage','RawGo','RawInfo','Export','BrowseRoot','BrowseUp','Directory','FolderMode','ChangePrev','ChangeNext','Folders','Overview','Members','MemberEvidence','MembersTab','MemberQuery','MemberCondition','MemberApply','MemberPrev','MemberNext','MemberInfo','DiffQuery','DiffFind','FilterHighlights','FoldContext','CopyLine','IncompleteOnly','IncompleteDiagnostics','SessionNotice','StructureTab','Structure','EvidenceTabs','OverviewTab','ConfirmedMatchesTab','ConfirmedMatches','ConfirmedMatchesNotice','MatchesPrev','MatchesNext','MatchesPage','NoDiff','UuidTab','UuidQuery','UuidSide','UuidResolution','UuidApply','UuidPrev','UuidNext','UuidInfo','UuidRows','OpenExport','PackageFilter','ReviewFilter','InvestigationFilterPanel','InvestigationFilter','SearchField','SearchMode','CaseSensitive','ClearFilters','ExportList','WorkbookTab','WorkbookNotice','WorkbookSource','WorkbookSheet','WorkbookCategory','WorkbookCondition','WorkbookSearchMode','WorkbookQuery','WorkbookApply','WorkbookCellEvidence','WorkbookPrev','WorkbookNext','WorkbookInfo','WorkbookRows','ToggleSidebar','ToggleFocus','HeaderDetails','GlobalFilters','FileColumn','DividerColumn','EvidenceColumn','NavigationPanel','PanelDivider','EvidencePanel','WrapLines','ZoomOut','ZoomReset','ZoomIn','FilterBar','FilterInfo','ReviewNotice','ReviewInfo','SectionPrev','SectionNext','SectionPosition','MarkReviewed','ImageTab','ImageSource','ImageNotice','ImageLabelA','ImageLabelB','ImagePropertiesA','ImagePropertiesB','ImageWarningA','ImageWarningB','ImageA','ImageB','ThemeToggle','ToggleListWide','ColumnChooser','FitColumns','ShowAdvanced','AdvancedPanel','ShowExports','ExportPanel','FolderTreePanel','DiffToolbar','DiffTab','MemberContext','MemberOpenDiff','EvidenceFontPanel','MemberPreviousItem','MemberNextItem','MemberOpenWorkbook','MemberOpenImage','MemberOpenPackage','MemberBackPackage')){
         $controls[$name]=$window.FindName($name)
         if($null -eq $controls[$name]){throw "Missing viewer control: $name"}
     }
     $controls.FilePathMenu=$window.FindResource('FilePathMenu')
-    $state=[pscustomobject]@{offset=0;diffOffset=0;limit=100;total=0;diffTotal=0;directory='';changeIndex=-1;contextIndex=$null;splitFolded=$null;splitFull=$null;noTextDiffMessage='Selecione um arquivo para consultar a evidência.';package=$null;uuidOffset=0;uuidTotal=0;lastExportDirectory=$null;workbookOffset=0;workbookTotal=0;workbookQuery='';workbookSearchMode='Auto';workbookRefreshing=$false;appliedFilter=$null;memberEntries=@();memberOffset=0;memberTotal=0;memberQuery='';memberCondition='';sidebarHidden=$false;focusMode=$false;navigationWidth=[Windows.GridLength]::new(1,[Windows.GridUnitType]::Star);evidenceWidth=[Windows.GridLength]::new(3,[Windows.GridUnitType]::Star);evidenceFont=13.0;reviewRecordId=0;reviewed=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal);reviewRefresh=$false;loadingRecord=$false;selectedView=$null;matchesOffset=0;loadedDiffSection=$null;pagedDiffReady=$false;switchingDiffMode=$false;rawLoaded=$false;rawUpdating=$false;rawPageIndex=0;rawPageCount=0;structureLoaded=$false;uuidLoaded=$false;reviewableCount=0;memberPendingCount=0;memberWithoutText=0;exportListBusy=$false;resettingFilters=$false}
+    foreach($entry in @(@{Column=$controls.Split.Columns[1];Root=$Session.initial.rootA},@{Column=$controls.Split.Columns[4];Root=$Session.initial.rootB},@{Column=$controls.WorkbookRows.Columns[3];Root=$Session.initial.rootA},@{Column=$controls.WorkbookRows.Columns[4];Root=$Session.initial.rootB})){
+        $headerType=[Windows.Controls.Primitives.DataGridColumnHeader]
+        $parentStyle=if($entry.Column.HeaderStyle){$entry.Column.HeaderStyle}else{$window.FindResource($headerType)}
+        $headerStyle=[Windows.Style]::new($headerType,$parentStyle)
+        [void]$headerStyle.Setters.Add([Windows.Setter]::new([Windows.FrameworkElement]::ToolTipProperty,[string]$entry.Root))
+        $entry.Column.HeaderStyle=$headerStyle
+    }
+    $state=[pscustomobject]@{offset=0;diffOffset=0;limit=100;total=0;diffTotal=0;directory='';changeIndex=-1;contextIndex=$null;splitFolded=$null;splitFull=$null;noTextDiffMessage='Selecione um arquivo para consultar a evidência.';package=$null;uuidOffset=0;uuidTotal=0;lastExportDirectory=$null;workbookOffset=0;workbookTotal=0;workbookQuery='';workbookSearchMode='Auto';workbookRefreshing=$false;appliedFilter=$null;memberEntries=@();memberParent='';memberContainer=$null;memberHistory=[Collections.Generic.Stack[object]]::new();restoringMemberPage=$false;memberOffset=0;memberTotal=0;memberQuery='';memberCondition='';sidebarHidden=$false;railHidden=$false;focusMode=$false;listWide=$false;layoutMode='Balanced';navigationWidth=[Windows.GridLength]::new(3,[Windows.GridUnitType]::Star);evidenceWidth=[Windows.GridLength]::new(7,[Windows.GridUnitType]::Star);evidenceFont=13.0;reviewRecordId=0;reviewed=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal);reviewRefresh=$false;loadingRecord=$false;selectedView=$null;matchesOffset=0;loadedDiffSection=$null;pagedDiffReady=$false;switchingDiffMode=$false;rawLoaded=$false;rawUpdating=$false;rawPageIndex=0;rawPageCount=0;structureLoaded=$false;uuidLoaded=$false;reviewableCount=0;memberPendingCount=0;memberWithoutText=0;exportListBusy=$false;resettingFilters=$false}
     $presentationMetrics=[pscustomobject]@{selections=0;selectionTotalMs=0.0;selectionMaxMs=0.0;storeReadMs=0.0;jsonParseMs=0.0;projectionMs=0.0;remainingUiMs=0.0;largestRawUtf16Chars=0;selectionAttempts=0;selectionFailures=0;lastSelectionFailurePhase='';lastSelectionFailureType='';lastSelectionRecordLogicalBytes=0L;lastSelectionProjectedBytes=0L;largestProjectedBytes=0L;rawTabReads=0;rawTabTotalMs=0.0;xmlTabLoads=0;xmlTabTotalMs=0.0;uuidTabLoads=0;uuidTabTotalMs=0.0;diffPagedReads=0;diffPagedTotalMs=0.0;diffPagedMaxMs=0.0}
+    function Format-BcViewerUtc($Value){
+        if($null -eq $Value -or [string]::IsNullOrWhiteSpace([string]$Value)){return 'indisponível'}
+        $parsed=[DateTimeOffset]::MinValue
+        if([DateTimeOffset]::TryParse([string]$Value,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeUniversal,[ref]$parsed)){
+            return $parsed.UtcDateTime.ToString('dd/MM/yyyy HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)+' UTC'
+        }
+        return [string]$Value
+    }
+    $window.FindName('OpenSelectedZip').Add_Click({
+        if($controls.MembersTab.Visibility -eq 'Visible'){
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            [void]$controls.MemberQuery.Focus()
+        }
+    })
+    $sideMetadata=$window.FindName('SideMetadata')
+    $window.FindName('ToggleSideMetadata').Add_Click({
+        $controls.EvidenceTabs.SelectedItem=$controls.DiffTab
+        $sideMetadata.IsExpanded=-not $sideMetadata.IsExpanded
+    })
+    function Update-BcSideMetadata($Detail){
+        $sideMetadata.Visibility=if($Detail){'Visible'}else{'Collapsed'}
+        if($Detail){
+            $sideMetadata.IsExpanded=$window.Content.ActualHeight -ge 700
+        }
+        foreach($side in @('A','B')){
+            $field=$window.FindName('SideMetadata'+$side)
+            if($null -eq $Detail){$field.Clear();continue}
+            $opposite=if($side -ceq 'A'){'B'}else{'A'}
+            if($Detail.identity.Condition -ceq ('Only'+$opposite)){
+                $field.Text='Arquivo inexistente neste lado.'
+                continue
+            }
+            $entries=@($Detail.identity.$side | Where-Object {$_})
+            $entry=if($entries.Count -eq 1){$entries[0]}else{$null}
+            $size=$Detail.file.('Size'+$side)
+            $hash=$Detail.file.('Sha256'+$side)
+            if($Detail.exclusiveFile.side -ceq $side){
+                $size=$Detail.exclusiveFile.size
+                $hash=$Detail.exclusiveFile.sha256
+            }
+            $fields=@(
+                if($entry.RelativePath){'Caminho: '+$entry.RelativePath}
+                if($null -ne $size){'Tamanho: '+(Format-BcViewerSize $size -Exact)}
+                if($entry.LastWriteUtc){'Modificado em: '+(Format-BcViewerUtc $entry.LastWriteUtc)}
+                if($hash){'SHA-256: '+$hash}
+                if($Detail.package.scanVersion.('versionState'+$side) -ceq 'Present'){'Versão do editor: '+$Detail.package.scanVersion.('version'+$side)}
+            )
+            $field.Text=if($fields.Count){$fields -join [Environment]::NewLine}else{'Metadados indisponíveis na evidência selecionada.'}
+        }
+    }
     $controls.Roots.Text="A: $($Session.initial.rootA)"+[Environment]::NewLine+"B: $($Session.initial.rootB)"+[Environment]::NewLine+"Sessão: $($Session.id)"
     $controls.Summary.Text=(@($Session.counts.Keys|Sort-Object|ForEach-Object {"$(Get-BcFileConditionLabel $_): $($Session.counts[$_])"}) -join ' | ')
+    $window.FindName('SessionTotals').ItemsSource=@(
+        foreach($condition in @($Session.counts.Keys | Sort-Object)){
+            $count=[long]$Session.counts[$condition]
+            if($count -eq 0){continue}
+            [pscustomobject]@{
+                CountText=('{0:N0}' -f $count)
+                Condition=$condition
+                Label=(Get-BcFileConditionLabel $condition)
+            }
+        }
+    )
     if($Session.initial.scanScope){
         $controls.Roots.Text+=[Environment]::NewLine+('Escopo executado: '+$Session.initial.scanScope.summary)
+        $controls.Roots.Text+=[Environment]::NewLine+(Get-BcExecutedScanCoverageText $Session)
         $controls.Summary.Text+=' | '+(Get-BcExecutedScanCoverageText $Session)
+    }
+    if(-not $diagnosticOnly){
+        $controls.Roots.Text+=[Environment]::NewLine+$controls.SessionNotice.Text
+        $controls.SessionNotice.Text='Comparação concluída'
     }
     if($diagnosticOnly){
         $window.Title='Central BC - DIAGNÓSTICO PARCIAL - não homologado'
         $controls.SessionNotice.Text='DIAGNÓSTICO PARCIAL: evidências observadas, comparação incompleta; não substitui a sessão válida. Exportação ZIP e cópia de conteúdo desabilitadas; cópia de caminhos observados disponível. TXT somente de registros completos, marcado como diagnóstico.'
-        $controls.SessionNotice.Foreground=[Windows.Media.Brushes]::DarkRed
+        $window.FindName('SessionStateBadge').Visibility='Collapsed'
+        $warning=$window.FindName('PartialSessionWarning')
+        $warning.Text=$controls.SessionNotice.Text
+        $warning.Visibility='Visible'
         $controls.Export.IsEnabled=$false;$controls.CopyLine.IsEnabled=$false
+        [Windows.Automation.AutomationProperties]::SetName($window.FindName('SessionTotals'),'Totalizadores do diagnóstico parcial')
         $controls.Summary.Text='Pares incompletos: '+$Session.incompleteCount+' | Contagens diagnósticas: '+$controls.Summary.Text
     }
     $controls.IncompleteDiagnostics.IsEnabled=$true
-    if(-not $diagnosticOnly){$controls.IncompleteDiagnostics.Content='Execução e log técnico';$controls.IncompleteDiagnostics.ToolTip='Consultar métricas e exportar log técnico da sessão'}
-    if($Session.final.timings){
+    if($diagnosticOnly){$controls.IncompleteDiagnostics.Content='Diagnóstico'}
+    if(-not $diagnosticOnly){$controls.IncompleteDiagnostics.Content='Execuções';$controls.IncompleteDiagnostics.ToolTip='Consultar métricas e exportar log técnico da sessão'}
+    $window.FindName('SessionTimes').Text=('Início {0}  ·  Término {1}' -f (Format-BcViewerUtc $Session.initial.startedUtc),(Format-BcViewerUtc $Session.final.finishedUtc))
+    if($Session.final.timings -and $null -ne $Session.final.timings.totalMs){
         $duration=[TimeSpan]::FromMilliseconds([double]$Session.final.timings.totalMs)
-        $controls.Summary.Text+=' | Tempo: '+([TimeSpan]::FromSeconds([Math]::Floor($duration.TotalSeconds))).ToString('c')
-        $controls.Roots.Text+=[Environment]::NewLine+('Início UTC: {0} | Fim UTC: {1}' -f $Session.initial.startedUtc,$Session.final.finishedUtc)+[Environment]::NewLine+('Itens: {0} | Pares revalidados: {1} | Workers solicitados/iniciais/pico: {2}/{3}/{4} | Serialização: {5} | Armazenamento: {6}' -f $Session.observedCount,$Session.final.revalidatedPairs,$Session.initial.parameters.maxWorkers,$Session.initial.initialWorkerLimit,$Session.final.timings.peakActiveWorkers,$(if($Session.initial.serializationInWorker){'Workers'}else{'Coordinator'}),$Session.storageMode)
+        $window.FindName('SessionTimes').Text+='  ·  Tempo total '+([TimeSpan]::FromSeconds([Math]::Floor($duration.TotalSeconds))).ToString('c')
+        $controls.Roots.Text+=[Environment]::NewLine+('Itens: {0} | Pares revalidados: {1} | Workers solicitados/iniciais/pico: {2}/{3}/{4} | Serialização: {5} | Armazenamento: {6}' -f $Session.observedCount,$Session.final.revalidatedPairs,$Session.initial.parameters.maxWorkers,$Session.initial.initialWorkerLimit,$Session.final.timings.peakActiveWorkers,$(if($Session.initial.serializationInWorker){'Workers'}else{'Coordinator'}),$Session.storageMode)
     }
+    if(-not $Session.final.timings -or $null -eq $Session.final.timings.totalMs){$window.FindName('SessionTimes').Text+='  ·  Tempo total indisponível'}
+    $contextRail=$window.FindName('ContextRail')
+    $sessionDetails=$window.FindName('SessionDetails')
+    $window.FindName('ToggleRail').Add_Click({
+        $state.railHidden=-not $state.railHidden
+        Update-BcEvidenceLayout
+    })
+    $sessionPopup=$window.FindName('SessionDetailsPopup')
+    $exportPopup=$window.FindName('ExportPopup')
+    $viewPopup=$window.FindName('ViewActionsPopup')
+    $window.FindName('ShowViewActions').Add_Click({
+        $viewPopup.IsOpen=-not $viewPopup.IsOpen
+    })
+    $exportPopup.Add_Closed({$controls.ExportPanel.Visibility='Collapsed'})
+    $toggleSessionDetails={
+        param($sender,$e)
+        if($state.focusMode){$state.focusMode=$false;Update-BcEvidenceLayout}
+        $sessionPopup.PlacementTarget=$sender
+        $sessionDetails.IsExpanded=-not $sessionDetails.IsExpanded
+        if($sessionDetails.IsExpanded){[void]$controls.Roots.Focus()}
+    }
+    $window.FindName('ToggleSessionDetails').Add_Click($toggleSessionDetails)
+    $window.FindName('ShowPerformanceReport').Add_Click({
+        try{
+            $report=New-BcPerformanceReport $Session
+            Show-BcPerformanceReportWindow $Session $window $report $EngineeringClipboard $EngineeringExportSelection
+        }catch{$controls.Status.Text='Falha ao apresentar relatório de desempenho: '+$_.Exception.Message}
+    })
+    $manualPath=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../manuais/comparador-repositorios/index.html'))
+    $window.FindName('ViewerHelp').Add_Click({
+        try{Start-Process -FilePath $manualPath -ErrorAction Stop}
+        catch{$controls.Status.Text='Não foi possível abrir a ajuda: '+$_.Exception.Message}
+    })
+    $window.FindName('CopySessionDetails').Add_Click({
+        try{
+            Write-BcViewerClipboard ($controls.Roots.Text)
+            $controls.Status.Text='Detalhes da sessão copiados.'
+        }catch{$controls.Status.Text=$_.Exception.Message}
+    })
+    $window.FindName('ExportSessionLog').Add_Click({
+        try{
+            $sessionDetails.IsExpanded=$false
+            $exportPopup.IsOpen=$false
+            $controls.Status.Text='Escolha a pasta para exportar o log técnico.'
+            $result=Save-BcViewerSessionLog $Session $window $presentationMetrics $state.appliedFilter $EngineeringExportSelection
+            $controls.Status.Text=if($result){'Log técnico salvo em: '+$result.Path}else{'Exportação do log cancelada.'}
+        }catch{$controls.Status.Text='Falha ao exportar log técnico: '+$_.Exception.Message}
+    })
+    $controls.ThemeToggle.Add_Click({
+        $dark=$window.Tag -ne 'Dark'
+        Set-BcViewerTheme $window $dark
+        $controls.ThemeToggle.Content=if($dark){'Tema claro'}else{'Tema escuro'}
+    })
+    $sessionDetails.Add_Expanded({
+        $controls.AdvancedPanel.Visibility='Collapsed'
+        $exportPopup.IsOpen=$false
+        $controls.ExportPanel.Visibility='Collapsed'
+        Update-BcFilterInfo
+    })
+    $controls.ShowAdvanced.Add_Click({
+        $sessionDetails.IsExpanded=$false
+        $exportPopup.IsOpen=$false
+        $controls.ExportPanel.Visibility='Collapsed'
+        $controls.AdvancedPanel.Visibility=if($controls.AdvancedPanel.Visibility -eq 'Visible'){'Collapsed'}else{'Visible'}
+        Update-BcFilterInfo
+    })
+    $controls.ShowExports.Add_Click({
+        $sessionDetails.IsExpanded=$false
+        $controls.AdvancedPanel.Visibility='Collapsed'
+        Update-BcFilterInfo
+        $open=-not $exportPopup.IsOpen
+        $controls.ExportPanel.Visibility=if($open){'Visible'}else{'Collapsed'}
+        $exportPopup.IsOpen=$open
+    })
     # Layout-only state. Never rebuild the evidence or replace ItemsSource here.
     function Update-BcEvidenceLayout {
-        $hide=$state.sidebarHidden -or $state.focusMode
-        if($hide -and $controls.NavigationPanel.Visibility -eq [Windows.Visibility]::Visible){
+        $mode=if($state.focusMode -or $state.sidebarHidden){'Evidence'}elseif($state.listWide){'List'}else{'Balanced'}
+        if($state.layoutMode -eq 'Balanced' -and $mode -ne 'Balanced'){
             $state.navigationWidth=$controls.FileColumn.Width;$state.evidenceWidth=$controls.EvidenceColumn.Width
         }
-        if($hide){
-            $controls.NavigationPanel.Visibility='Collapsed';$controls.PanelDivider.Visibility='Collapsed'
-            $controls.FileColumn.MinWidth=0;$controls.FileColumn.Width=[Windows.GridLength]::new(0)
-            $controls.DividerColumn.Width=[Windows.GridLength]::new(0)
-            $controls.EvidenceColumn.Width=[Windows.GridLength]::new(1,[Windows.GridUnitType]::Star)
-            $controls.EvidencePanel.Margin=[Windows.Thickness]::new(0)
-        }else{
-            $controls.FileColumn.MinWidth=200;$controls.FileColumn.Width=$state.navigationWidth
-            $controls.DividerColumn.Width=[Windows.GridLength]::new(6)
-            $controls.EvidenceColumn.Width=$state.evidenceWidth
-            $controls.NavigationPanel.Visibility='Visible';$controls.PanelDivider.Visibility='Visible'
-            $controls.EvidencePanel.Margin=[Windows.Thickness]::new(8,0,0,0)
+        $controls.FileColumn.MinWidth=if($mode -eq 'Evidence'){0}else{200}
+        $controls.EvidenceColumn.MinWidth=if($mode -eq 'List'){0}else{360}
+        $controls.NavigationPanel.Visibility=if($mode -eq 'Evidence'){'Collapsed'}else{'Visible'}
+        $controls.EvidencePanel.Visibility=if($mode -eq 'List'){'Collapsed'}else{'Visible'}
+        $controls.PanelDivider.Visibility=if($mode -eq 'Balanced'){'Visible'}else{'Collapsed'}
+        $controls.DividerColumn.Width=[Windows.GridLength]::new($(if($mode -eq 'Balanced'){6}else{0}))
+        switch($mode){
+            'Evidence' {
+                $controls.FileColumn.Width=[Windows.GridLength]::new(0)
+                $controls.EvidenceColumn.Width=[Windows.GridLength]::new(1,[Windows.GridUnitType]::Star)
+                $controls.EvidencePanel.Margin=[Windows.Thickness]::new(0)
+            }
+            'List' {
+                $controls.FileColumn.Width=[Windows.GridLength]::new(1,[Windows.GridUnitType]::Star)
+                $controls.EvidenceColumn.Width=[Windows.GridLength]::new(0)
+            }
+            default {
+                $controls.FileColumn.Width=$state.navigationWidth;$controls.EvidenceColumn.Width=$state.evidenceWidth
+                $controls.EvidencePanel.Margin=[Windows.Thickness]::new(8,0,0,0)
+            }
         }
+        $state.layoutMode=$mode
         $controls.HeaderDetails.Visibility=if($state.focusMode){'Collapsed'}else{'Visible'}
+        $contextRail.Visibility=if($state.focusMode -or $state.railHidden){'Collapsed'}else{'Visible'}
         $controls.FilterBar.Visibility=if($state.focusMode){'Collapsed'}else{'Visible'}
         $controls.GlobalFilters.Visibility=if($state.focusMode){'Collapsed'}else{'Visible'}
-        # Keep diagnostic-only warning visible, even in focus mode.
+        # Never hide a diagnostic-only session warning.
         $controls.SessionNotice.Visibility=if($state.focusMode -and -not $diagnosticOnly){'Collapsed'}else{'Visible'}
+        $controls.ToggleListWide.IsEnabled=-not ($state.focusMode -or $state.sidebarHidden)
+        $controls.ToggleListWide.Content=if($state.listWide){'Restaurar painéis'}else{'Lista ampla'}
         $controls.ToggleSidebar.IsEnabled=-not $state.focusMode
         $controls.ToggleSidebar.Content=if($state.sidebarHidden){'Mostrar arquivos'}else{'Recolher arquivos'}
         $controls.ToggleFocus.Content=if($state.focusMode){'Restaurar visualização'}else{'Expandir visualização'}
@@ -153,15 +766,34 @@ function Show-BcComparisonViewer {
     }
     function Set-BcEvidenceFont([double]$Size){
         $state.evidenceFont=[Math]::Max(10,[Math]::Min(24,$Size))
-        foreach($control in @($controls.Split,$controls.Unified,$controls.WorkbookRows,$controls.Members,$controls.MemberEvidence,$controls.UuidRows,$controls.Overview,$controls.Structure,$controls.Raw)){$control.FontSize=$state.evidenceFont}
+        foreach($control in @($controls.Split,$controls.Unified,$controls.WorkbookRows,$controls.Members,$controls.MemberEvidence,$controls.UuidRows,$controls.ConfirmedMatches,$controls.Overview,$controls.Structure,$controls.Raw)){$control.FontSize=$state.evidenceFont}
         $controls.ZoomReset.Content=('{0:0}%' -f (100*$state.evidenceFont/13))
     }
-    $controls.ToggleSidebar.Add_Click({$state.sidebarHidden=-not $state.sidebarHidden;Update-BcEvidenceLayout})
-    $controls.ToggleFocus.Add_Click({$state.focusMode=-not $state.focusMode;Update-BcEvidenceLayout})
+    $controls.ToggleListWide.Add_Click({
+        $viewPopup.IsOpen=$false
+        if($state.focusMode -or $state.sidebarHidden){return}
+        $state.listWide=-not $state.listWide
+        Update-BcEvidenceLayout
+    })
+    $controls.ToggleSidebar.Add_Click({$viewPopup.IsOpen=$false;$state.sidebarHidden=-not $state.sidebarHidden;Update-BcEvidenceLayout})
+    $controls.ToggleFocus.Add_Click({$viewPopup.IsOpen=$false;$state.focusMode=-not $state.focusMode;Update-BcEvidenceLayout})
     $window.Add_PreviewKeyDown({param($sender,$e)
         if($e.Key -eq [Windows.Input.Key]::F11 -or ($state.focusMode -and $e.Key -eq [Windows.Input.Key]::Escape)){
             $state.focusMode=if($e.Key -eq [Windows.Input.Key]::Escape){$false}else{-not $state.focusMode};Update-BcEvidenceLayout;$e.Handled=$true
         }
+    })
+    $sessionDetailScroll=$window.FindName('SessionDetailScroll')
+    $advancedFilterScroll=$window.FindName('AdvancedFilterScroll')
+    $reviewScroll=$window.FindName('ReviewScroll')
+    $window.Content.Add_SizeChanged({
+        param($sender,$eventArgs)
+        $height=$eventArgs.NewSize.Height
+        $optionalHeight=if($height -lt 620){32}else{[Math]::Min(128,[Math]::Floor($height*0.12))}
+        $sessionDetailScroll.MaxHeight=$optionalHeight
+        $advancedFilterScroll.MaxHeight=$optionalHeight
+        $reviewScroll.MaxHeight=if($height -lt 620){16}else{42}
+        if($height -lt 620 -and $sideMetadata.IsExpanded){$sideMetadata.IsExpanded=$false}
+        $controls.DiffToolbar.MaxHeight=if($height -lt 620){32}else{[Math]::Min(96,[Math]::Floor($height*0.12))}
     })
     Update-BcDiffColumnLayout
     $controls.WrapLines.Add_Click({Update-BcDiffColumnLayout})
@@ -188,7 +820,7 @@ function Show-BcComparisonViewer {
         $controls.MarkReviewed.Content=if($null -ne $section -and $state.reviewed.Contains((Get-BcReviewKey $section))){'Desmarcar revisão'}else{'Marcar como revisada'}
         $controls.ReviewNotice.Visibility=if($null -ne $state.package -or $count -gt 0){'Visible'}else{'Collapsed'}
         $message=if($null -ne $state.package){'Membros ZIP não iguais/pendentes capturados (inclui contêineres aninhados): '+$state.memberPendingCount+' | Sem diff textual consultável: '+$state.memberWithoutText+' (consulte ZIP e demais abas). '}else{''}
-        $message+='Seções de diff: '+$count+' | Revisadas manualmente: '+$marked+'/'+$state.reviewableCount+'.'
+        $message+='Revisadas manualmente: '+$marked+'/'+$state.reviewableCount+'.'
         if($state.reviewableCount -gt $marked){$message+=' Restam '+($state.reviewableCount-$marked)+' seções com diferenças textuais para revisar.'}
         $controls.ReviewInfo.Text=$message+' Marcas locais não equivalem a aceite.'
     }
@@ -204,11 +836,17 @@ function Show-BcComparisonViewer {
             $prefix=if($section.status -ceq 'LiteralPreview'){'[Prévia sem diff] '}elseif(-not $reviewable){'[Sem diff] '}elseif($state.reviewed.Contains((Get-BcReviewKey $section))){'[Revisada] '}else{'[Pendente] '}
             $section|Add-Member -NotePropertyName reviewLabel -NotePropertyValue ($prefix+$section.label) -Force
         }
+        $confirmedDifferences=0
         for($i=0;$i -lt $state.memberEntries.Count;$i++){
-            if($state.memberEntries[$i].condition -ceq 'Equal'){continue}
+            $condition=$state.memberEntries[$i].condition
+            if($condition -ceq 'Equal'){continue}
+            if($condition -cin @('Different','OnlyA','OnlyB')){$confirmedDifferences++}
             $state.memberPendingCount++
             if(-not $ids.Contains($i+1)){$state.memberWithoutText++}
         }
+        $controls.MembersTab.Header=if($state.memberEntries.Count){
+            'Conteúdo ZIP ({0} observados, {1} divergentes)' -f $state.memberEntries.Count,$confirmedDifferences
+        }else{'Conteúdo ZIP'}
         $controls.Sections.ItemsSource=@($View.diffSections)
         Update-BcReviewNotice
     }
@@ -258,6 +896,47 @@ function Show-BcComparisonViewer {
     if($Session.initial.scanScope.coverage -ceq 'SelectedInvestigation' -or $Session.initial.scanScope.effective.ReviewEol -ceq 'Disregard' -or $Session.initial.scanScope.effective.ReviewVersion -ceq 'Disregard'){
         foreach($column in $controls.Files.Columns){if($column.Header -ceq 'Correspondências'){$column.Visibility='Visible'}}
     }
+    # WPF may still report DisplayIndex=-1 before first layout.
+    $columnDefaults=@(foreach($column in $controls.Files.Columns){
+        [pscustomobject]@{Column=$column;Visibility=$column.Visibility;Width=$column.Width}
+    })
+    $controls.ColumnChooser.Add_Click({
+        $menu=[Windows.Controls.ContextMenu]::new()
+        $controls.ColumnChooser.ContextMenu=$menu
+        $menu.PlacementTarget=$controls.ColumnChooser
+        foreach($column in $controls.Files.Columns){
+            $item=[Windows.Controls.MenuItem]::new();$item.Header=$column.Header
+            $item.IsCheckable=$true;$item.IsChecked=$column.Visibility -eq 'Visible';$item.Tag=$column
+            $item.Add_Click({param($sender,$e)
+                $sender.Tag.Visibility=if($sender.IsChecked){'Visible'}else{'Collapsed'}
+            })
+            if($column.Header -cin @('Caminho','Condição binária','Prioridade de revisão','Incompleto')){$item.IsEnabled=$false}
+            [void]$menu.Items.Add($item)
+        }
+        [void]$menu.Items.Add([Windows.Controls.Separator]::new())
+        $all=[Windows.Controls.MenuItem]::new();$all.Header='Mostrar todas'
+        $all.Add_Click({foreach($column in $controls.Files.Columns){$column.Visibility='Visible'}})
+        [void]$menu.Items.Add($all)
+        $reset=[Windows.Controls.MenuItem]::new();$reset.Header='Restaurar padrão visual'
+        $reset.Add_Click({
+            try{
+                for($index=0;$index -lt $columnDefaults.Count;$index++){
+                    $saved=$columnDefaults[$index]
+                    $saved.Column.DisplayIndex=$index
+                    $saved.Column.Width=$saved.Width
+                    $saved.Column.Visibility=$saved.Visibility
+                }
+                $controls.Status.Text='Padrão visual das colunas restaurado.'
+            }catch{$controls.Status.Text='Não foi possível restaurar as colunas: '+$_.Exception.Message}
+        })
+        [void]$menu.Items.Add($reset)
+        $menu.IsOpen=$true
+    })
+    $controls.FitColumns.Add_Click({
+        foreach($column in $controls.Files.Columns){
+            if($column.Visibility -eq 'Visible'){$column.Width=[Windows.Controls.DataGridLength]::new(1,[Windows.Controls.DataGridLengthUnitType]::SizeToCells)}
+        }
+    })
     $controls.SearchField.ItemsSource=@('Caminho','Nome do arquivo');$controls.SearchField.SelectedIndex=0
     $controls.SearchMode.ItemsSource=@('Contém','Exatamente','Começa com','Termina com');$controls.SearchMode.SelectedIndex=0
     $controls.Mode.ItemsSource=@('Lado a lado','Unificado')
@@ -285,16 +964,31 @@ function Show-BcComparisonViewer {
     $controls.UuidNext.Add_Click({try{if($state.uuidOffset+100 -lt $state.uuidTotal){$state.uuidOffset+=100;Update-BcUuidPage}}catch{$controls.Status.Text=$_.Exception.Message}})
     $controls.MemberCondition.ItemsSource=@(New-BcViewerChoices @('Different','Equal','OnlyA','OnlyB','ExceptEqual'))
     $controls.MemberCondition.SelectedIndex=0
+    function Reset-BcMemberSelection {
+        $controls.MemberEvidence.Text=if($state.memberTotal){'Selecione um membro para consultar a evidência capturada.'}else{'Nenhum membro no recorte atual.'}
+        $controls.MemberContext.Text=if($state.memberParent){$controls.Selected.Text+' > '+$state.memberParent}else{$controls.Selected.Text}
+        foreach($action in @('MemberOpenDiff','MemberOpenWorkbook','MemberOpenImage')){
+            $controls[$action].IsEnabled=$false
+            $controls[$action].Tag=$null
+        }
+        $controls.MemberOpenPackage.Visibility='Collapsed'
+        $controls.MemberBackPackage.IsEnabled=$state.memberHistory.Count -gt 0
+    }
     function Update-BcMemberPage {
-        $page=Get-BcPackageMemberPage -Entries $state.memberEntries -Query $state.memberQuery -Condition $state.memberCondition -Offset $state.memberOffset
+        $entries=$state.memberEntries
+        if($state.memberContainer){$entries=$state.memberContainer.nestedPackage.entries}
+        $page=Get-BcPackageMemberPage -Entries $entries -Query $state.memberQuery -Condition $state.memberCondition -Offset $state.memberOffset -ParentPath $state.memberParent -ParentKey $state.memberContainer.evidenceSegmentKey
         $state.memberTotal=$page.total
-        $controls.Members.ItemsSource=@($page.rows|Select-Object *,@{Name='roleLabel';Expression={Get-BcPresentationLabel $_.role}},@{Name='conditionLabel';Expression={Get-BcPresentationLabel $_.condition}})
-        $controls.MemberEvidence.Text=''
+        $controls.Members.ItemsSource=@($page.rows|Select-Object *,@{Name='roleLabel';Expression={Get-BcPresentationLabel $_.role}},@{Name='conditionLabel';Expression={Get-BcPresentationLabel $_.condition}},@{Name='ViewerSizeA';Expression={Format-BcViewerSize $_.sizeA}},@{Name='ViewerBytesA';Expression={Format-BcViewerSize $_.sizeA -Exact}},@{Name='ViewerSizeB';Expression={Format-BcViewerSize $_.sizeB}},@{Name='ViewerBytesB';Expression={Format-BcViewerSize $_.sizeB -Exact}})
+        Reset-BcMemberSelection
         $controls.MemberInfo.Text=Format-BcViewerRange $page.offset $page.rows.Count $page.total
         $controls.MemberPrev.IsEnabled=$state.memberOffset -gt 0
         $controls.MemberNext.IsEnabled=$state.memberOffset+100 -lt $page.total
+        $controls.MemberPreviousItem.IsEnabled=$false
+        $controls.MemberNextItem.IsEnabled=$controls.Members.Items.Count -gt 0
     }
     function Apply-BcMemberFilter {
+        if($state.restoringMemberPage){return}
         $state.memberOffset=0;$state.memberQuery=$controls.MemberQuery.Text
         $state.memberCondition=[string]$controls.MemberCondition.SelectedItem.Key
         Update-BcMemberPage
@@ -541,7 +1235,11 @@ function Show-BcComparisonViewer {
     }
     function Update-BcFilterInfo {
         if($null -eq $state.appliedFilter){return}
-        $controls.FilterInfo.Text=Get-BcExportFilterSummary $state.appliedFilter $state.total
+        $controls.FilterInfo.Text=(Get-BcExportFilterSummary $state.appliedFilter $state.total) -replace '^Filtro aplicado: \d+ registros \(todas as páginas\)\.\s*','Filtro aplicado: '
+        $filter=$state.appliedFilter
+        $advancedCount=@(if($filter.ContentKind){1};if($filter.NameOnly){1};if($filter.SearchMode -and $filter.SearchMode -cne 'Contains'){1};if($filter.CaseSensitive){1};if($filter.IncompleteOnly){1}).Count
+        $arrow=if($controls.AdvancedPanel.Visibility -eq 'Visible'){' ▴'}else{' ▾'}
+        $controls.ShowAdvanced.Content=$(if($advancedCount){'Filtros avançados ('+$advancedCount+')'}else{'Filtros avançados'})+$arrow
         if($controls.Query.Text -cne [string]$state.appliedFilter.Query){$controls.FilterInfo.Text+=' | Pesquisa editada: clique Filtrar ou pressione Enter para aplicar.'}
     }
     function Update-BcViewerList {
@@ -551,10 +1249,11 @@ function Show-BcComparisonViewer {
         $controls.Directory.Text=if($filter.FolderOnly){if($state.directory){$state.directory}else{'Raiz'}}else{'Pesquisa global'}
         $page=Get-BcPresentationPage $Session @filter -Offset $state.offset -Limit $state.limit
         $state.total=$page.total;$state.appliedFilter=$filter.Clone()
-        $controls.Files.ItemsSource=@($page.rows|Select-Object *,@{Name='CategoryLabel';Expression={Get-BcFileConditionLabel $_.Category}},@{Name='ContentKindLabel';Expression={Get-BcPresentationLabel $_.ContentKind}},@{Name='PackageConditionLabel';Expression={Get-BcPresentationLabel $_.PackageCondition}},@{Name='ReviewPriorityLabel';Expression={Get-BcPresentationLabel $_.ReviewPriority}},@{Name='ScanInvestigationLabel';Expression={Get-BcPresentationLabel $_.ScanInvestigation}},@{Name='CorrespondenceLabel';Expression={
+        $controls.Files.ItemsSource=@($page.rows|Select-Object *,@{Name='ViewerFileName';Expression={[IO.Path]::GetFileName($_.Path)}},@{Name='ViewerSizeA';Expression={Format-BcViewerSize $_.SizeA}},@{Name='ViewerBytesA';Expression={Format-BcViewerSize $_.SizeA -Exact}},@{Name='ViewerSizeB';Expression={Format-BcViewerSize $_.SizeB}},@{Name='ViewerBytesB';Expression={Format-BcViewerSize $_.SizeB -Exact}},@{Name='CategoryLabel';Expression={Get-BcFileConditionLabel $_.Category}},@{Name='ContentKindLabel';Expression={Get-BcPresentationLabel $_.ContentKind}},@{Name='PackageConditionLabel';Expression={Get-BcPresentationLabel $_.PackageCondition}},@{Name='ReviewPriorityLabel';Expression={Get-BcPresentationLabel $_.ReviewPriority}},@{Name='ScanInvestigationLabel';Expression={Get-BcPresentationLabel $_.ScanInvestigation}},@{Name='CorrespondenceLabel';Expression={
             $parts=@(if($_.ScanCorrespondence){$_.ScanCorrespondence};switch($_.ReviewPriority){'ReviewRecommendedVersion'{'Somente versão'} 'ReviewRecommendedEol'{'Somente EOL'} 'ReviewRecommendedVersionEol'{'Versão + EOL'}})
             $parts -join ' | '
         }})
+        $window.FindName('FilesHeading').Text=('Arquivos ({0:N0})' -f $page.total)
         $controls.PageInfo.Text=Format-BcViewerRange $page.offset $page.rows.Count $page.total
         $controls.Next.IsEnabled=($state.offset+$state.limit) -lt $state.total
         $controls.Previous.IsEnabled=$state.offset -gt 0
@@ -646,6 +1345,7 @@ function Show-BcComparisonViewer {
         }catch{$controls.Status.Text=$_.Exception.Message}
     })
     $controls.Export.Add_Click({
+        $exportPopup.IsOpen=$false
         if($diagnosticOnly){return}
         # Explicit destination and warning; never automatic or inside a source.
         try{
@@ -663,6 +1363,7 @@ function Show-BcComparisonViewer {
         finally{$controls.Export.IsEnabled=$true}
     })
     $controls.OpenExport.Add_Click({
+        $exportPopup.IsOpen=$false
         if($diagnosticOnly -or -not $state.lastExportDirectory){return}
         try{
             $dest=Resolve-BcSelectedFolder $state.lastExportDirectory 'Pasta exportada'
@@ -683,22 +1384,121 @@ function Show-BcComparisonViewer {
     })
     $controls.DiffQuery.Add_TextChanged({$state.changeIndex=-1})
     $controls.FoldContext.Add_Click({try{$state.diffOffset=0;Update-BcViewerDiff;Update-BcReviewNotice}catch{$controls.Status.Text=$_.Exception.Message}})
-    $controls.CopyLine.Add_Click({
+    function Write-BcViewerClipboard([string]$Value){
+        if([string]::IsNullOrEmpty($Value)){throw 'Nenhum texto disponível para copiar.'}
+        if($EngineeringClipboard){& $EngineeringClipboard $Value}
+        else{[Windows.Clipboard]::SetText($Value,[Windows.TextDataFormat]::UnicodeText)}
+    }
+    function Copy-BcSelectedDiffLines($Grid){
         if($diagnosticOnly){return}
         try{
-            $active=if($controls.Mode.SelectedIndex -eq 1){$controls.Unified}else{$controls.Split}
-            $literal=if($controls.Mode.SelectedIndex -eq 1){
-                if($null -eq $active.SelectedItem){throw 'Selecione uma linha de evidência.'}
-                Get-BcCapturedLineForCopy $active.SelectedItem
+            $split=$Grid -eq $controls.Split
+            $indices=[Collections.Generic.SortedSet[int]]::new()
+            $side=$null
+            if($split){
+                foreach($cell in $Grid.SelectedCells){
+                    if(-not $cell.IsValid){continue}
+                    $columnIndex=$Grid.Columns.IndexOf($cell.Column)
+                    if($columnIndex -lt 0){continue}
+                    $cellSide=if($columnIndex -lt 3){'A'}else{'B'}
+                    if($side -and $side -cne $cellSide){throw 'Selecione células de um único lado, A ou B.'}
+                    $side=$cellSide
+                    $index=$Grid.Items.IndexOf($cell.Item)
+                    if($index -ge 0){[void]$indices.Add($index)}
+                }
             }else{
-                if(-not $active.CurrentCell.IsValid -or $active.SelectedCells.Count -ne 1){throw 'Selecione uma célula A ou B.'}
-                $side=if($active.CurrentColumn.DisplayIndex -lt 3){'A'}else{'B'}
-                Get-BcSplitCapturedLineForCopy $active.CurrentCell.Item -Side $side
+                $hasA=$false;$hasB=$false
+                foreach($row in $Grid.SelectedItems){
+                    if($row.kind -ceq 'Context'){continue}
+                    $index=$Grid.Items.IndexOf($row)
+                    if($index -lt 0){continue}
+                    [void]$indices.Add($index)
+                    if($null -ne $row.lineA -and $null -eq $row.lineB){$hasA=$true}
+                    if($null -ne $row.lineB -and $null -eq $row.lineA){$hasB=$true}
+                }
+                if($hasA -and $hasB){throw 'Selecione linhas de um único lado, A ou B.'}
+                $side=if($hasB){'B'}elseif($hasA){'A'}else{'A/B'}
             }
-            if($literal.Length -eq 0){throw 'Linha sem conteúdo copiável.'}
-            [Windows.Clipboard]::SetText($literal,[Windows.TextDataFormat]::UnicodeText)
-            $controls.Status.Text='Linha capturada copiada. O aplicativo de destino pode normalizar terminadores.'
+            $capture=[Text.StringBuilder]::new()
+            $count=0
+            foreach($index in $indices){
+                $row=$Grid.Items[$index]
+                if($row.kind -ceq 'Context'){continue}
+                if($split){
+                    if($null -eq $row.('line'+$side)){continue}
+                    $literal=Get-BcSplitCapturedLineForCopy $row -Side $side
+                }else{$literal=Get-BcCapturedLineForCopy $row}
+                [void]$capture.Append($literal)
+                $count++
+            }
+            if($count -eq 0){throw 'Selecione pelo menos uma linha capturada.'}
+            Write-BcViewerClipboard $capture.ToString()
+            $controls.Status.Text=('{0} linha(s) do lado {1} copiadas, com os terminadores capturados.' -f $count,$side)
         }catch{$controls.Status.Text=$_.Exception.Message}
+    }
+    function Show-BcClickedDiffCopyMenu($Grid,$Cell){
+        if($diagnosticOnly -or $null -eq $Cell -or $null -eq $Cell.Column){return}
+        $row=$Cell.DataContext
+        if($null -eq $row -or -not $Grid.Items.Contains($row)){return}
+        $menu=[Windows.Controls.ContextMenu]::new()
+        $menu.PlacementTarget=$Cell
+        $menu.Background=$window.Resources['BcSurface'];$menu.Foreground=$window.Resources['BcText']
+        $isSelected=if($Grid -eq $controls.Split){$Grid.SelectedCells.Contains([Windows.Controls.DataGridCellInfo]::new($Cell))}else{$Grid.SelectedItems.Contains($row)}
+        if($isSelected){
+            $selection=[Windows.Controls.MenuItem]::new()
+            $selection.Header='Copiar seleção de linhas'
+            $selection.Tag=$Grid
+            $selection.Add_Click({param($sender,$e) Copy-BcSelectedDiffLines $sender.Tag})
+            [void]$menu.Items.Add($selection)
+        }
+        $index=$Grid.Columns.IndexOf($Cell.Column)
+        $sides=if($Grid -eq $controls.Split){if($index -lt 3){'A'}else{'B'}}else{
+            if($index -eq 0){'A'}elseif($index -eq 1){'B'}else{@('A','B')}
+        }
+        foreach($side in @($sides)){
+            try{
+                if($Grid -eq $controls.Split){$literal=Get-BcSplitCapturedLineForCopy $row -Side $side}
+                else{
+                    if($null -eq $row.('line'+$side) -or [string]::IsNullOrEmpty([string]$row.('line'+$side))){continue}
+                    $literal=Get-BcCapturedLineForCopy $row
+                }
+                if([string]::IsNullOrEmpty([string]$literal)){continue}
+                $item=[Windows.Controls.MenuItem]::new();$item.Header='Copiar linha '+$side;$item.Tag=[string]$literal
+                $item.Add_Click({param($sender,$e)
+                    if($diagnosticOnly){return}
+                    try{
+                        if($EngineeringClipboard){& $EngineeringClipboard ([string]$sender.Tag)}
+                        else{[Windows.Clipboard]::SetText([string]$sender.Tag,[Windows.TextDataFormat]::UnicodeText)}
+                        $controls.Status.Text='Linha capturada copiada. O aplicativo de destino pode normalizar terminadores.'
+                    }catch{$controls.Status.Text=$_.Exception.Message}
+                })
+                [void]$menu.Items.Add($item)
+            }catch{continue}
+        }
+        if($menu.Items.Count){$menu.IsOpen=$true}
+    }
+    foreach($grid in @($controls.Split,$controls.Unified)){
+        $grid.Add_PreviewKeyDown({
+            param($sender,$e)
+            if($e.Key -eq [Windows.Input.Key]::C -and [Windows.Input.Keyboard]::Modifiers -eq [Windows.Input.ModifierKeys]::Control){
+                Copy-BcSelectedDiffLines $sender
+                $e.Handled=$true
+            }
+        })
+        $grid.Add_PreviewMouseRightButtonDown({param($sender,$e)
+            if($diagnosticOnly){return}
+            $node=$e.OriginalSource
+            while($null -ne $node -and $node -isnot [Windows.Controls.DataGridCell]){
+                if($node -is [Windows.Media.Visual] -or $node -is [Windows.Media.Media3D.Visual3D]){$node=[Windows.Media.VisualTreeHelper]::GetParent($node)}
+                elseif($node -is [Windows.FrameworkContentElement]){$node=$node.Parent}
+                else{$node=$null}
+            }
+            if($node -is [Windows.Controls.DataGridCell]){Show-BcClickedDiffCopyMenu $sender $node;$e.Handled=$true}
+        })
+    }
+    $controls.CopyLine.Add_Click({
+        $active=if($controls.Mode.SelectedIndex -eq 1){$controls.Unified}else{$controls.Split}
+        Copy-BcSelectedDiffLines $active
     })
     $controls.ChangePrev.Add_Click({
         try{$section=$controls.Sections.SelectedItem;if($section){
@@ -717,6 +1517,15 @@ function Show-BcComparisonViewer {
             }elseif($controls.Mode.SelectedIndex -eq 0){Get-BcProjectedDifference -Rows $section.rows -Index (Get-BcActiveDiffIndex $section) -OriginalIndex $state.changeIndex}else{Get-BcNextDifference -Rows $section.rows -Index $state.changeIndex}
             if($index -ge 0){Move-BcViewerToOriginal $index}
         }}catch{$controls.Status.Text=$_.Exception.Message}
+    })
+    $filesPageSize=$window.FindName('FilesPageSize')
+    $filesPageSize.ItemsSource=@(25,50,100,200)
+    $filesPageSize.SelectedItem=$state.limit
+    $filesPageSize.Add_SelectionChanged({
+        if($null -eq $filesPageSize.SelectedItem -or $state.exportListBusy){return}
+        $state.limit=[int]$filesPageSize.SelectedItem
+        $state.offset=0
+        try{Update-BcViewerList -UseAppliedFilter}catch{$controls.Status.Text=$_.Exception.Message}
     })
     $controls.Query.Add_TextChanged({Update-BcFilterInfo})
     $controls.Query.Add_KeyDown({param($sender,$e) if($e.Key -eq [Windows.Input.Key]::Enter){try{$state.offset=0;Update-BcViewerList;$e.Handled=$true}catch{$controls.Status.Text=$_.Exception.Message}}})
@@ -753,6 +1562,7 @@ function Show-BcComparisonViewer {
         }catch{$controls.Status.Text=$_.Exception.Message}
     })
     $controls.ExportList.Add_Click({
+        $exportPopup.IsOpen=$false
         if($state.exportListBusy){return}
         $wasEnabled=$controls.GlobalFilters.IsEnabled
         try{
@@ -874,7 +1684,7 @@ function Show-BcComparisonViewer {
     }
     function Reset-BcImageSide([string]$Side){
         $controls[('Image'+$Side)].Source=$null
-        $controls[('ImageLabel'+$Side)].Text=''
+        $controls[('ImageLabel'+$Side)].Text='REPOSITÓRIO '+$Side
         $props=$controls[('ImageProperties'+$Side)]
         $props.Text='';$props.ToolTip=$null
         $warning=$controls[('ImageWarning'+$Side)]
@@ -897,7 +1707,7 @@ function Show-BcComparisonViewer {
         if($Decoded){
             $dimensions=('{0:0.###} × {1:0.###} px' -f $Decoded.width,$Decoded.height)
             $lines.Add(('Formato real: {0} | Dimensões: {1}' -f $Decoded.format,$dimensions))
-            $details.Add(('Formato real: {0} | Dimensões: {1}' -f $Decoded.format,$dimensions))
+
             $details.Add(('Decodificador: {0}' -f $Decoded.decoder))
             $allowed=switch -CaseSensitive ($Decoded.format){
                 'SVG' {@('.svg')}
@@ -917,7 +1727,7 @@ function Show-BcComparisonViewer {
                 Set-BcImageWarning $Side ('Extensão incompatível: '+$extension+' contém '+$Decoded.format+'.')
             }
         }
-        $props.Text=($lines -join [Environment]::NewLine)
+        $props.Text=(@($lines.ToArray()) + $details.ToArray()) -join [Environment]::NewLine
         $props.ToolTip=($details -join [Environment]::NewLine)
     }
     $controls.ImageSource.Add_SelectionChanged({
@@ -925,23 +1735,37 @@ function Show-BcComparisonViewer {
         $controls.ImageNotice.Text=''
         $section=$controls.ImageSource.SelectedItem
         if($null -eq $section){return}
+        foreach($side in @('A','B')){
+            $other=if($side -ceq 'A'){'B'}else{'A'}
+            $stateLabel=if($section.condition -ceq ('Only'+$other)){'arquivo inexistente'}else{'prévia não capturada neste lado'}
+            $controls[('ImageLabel'+$side)].Text='REPOSITÓRIO '+$side+' — '+$stateLabel
+        }
         if($section.localSources){
             foreach($side in @('A','B')){
                 $label=$controls[('ImageLabel'+$side)]
                 $source=$section.localSources[$side]
-                if($null -eq $source){$label.Text=$side+' — arquivo inexistente';continue}
+                if($null -eq $source){continue}
+                if($section.observationStatus -ceq 'Inconclusive'){
+                    $label.Text='REPOSITÓRIO '+$side+' — observação inconclusiva'
+                    Set-BcImageWarning $side $section.diagnostic
+                    continue
+                }
                 Set-BcImageProperties $side $source $null
+                if($null -ne $source.size -and $source.size -eq 0){
+                    $label.Text='REPOSITÓRIO '+$side+' — arquivo vazio (0 bytes)'
+                    continue
+                }
                 try{
                     $decoded=Get-BcLocalImageFrame $source $side
                     $controls[('Image'+$side)].Source=$decoded.frame
-                    $label.Text=('{0} — {1} | {2}' -f $side,$decoded.format,$decoded.decoder)
+                    $label.Text=('REPOSITÓRIO {0} — {1} | {2}' -f $side,$decoded.format,$decoded.decoder)
                     Set-BcImageProperties $side $source $decoded
                 }catch{
-                    $label.Text=$side+' — prévia indisponível'
+                    $label.Text='REPOSITÓRIO '+$side+' — prévia indisponível'
                     Set-BcImageWarning $side $_.Exception.Message
                 }
             }
-            $controls.ImageNotice.Text='Prévia local somente leitura; SHA-256 e tamanho conferidos antes de renderizar. Sem comparação de pixels. Passe o mouse sobre as propriedades para consultar os detalhes.'
+            $controls.ImageNotice.Text='A prévia local exige verificação do tamanho e do SHA-256.'
             return
         }
         $image=$section.preview
@@ -950,12 +1774,11 @@ function Show-BcComparisonViewer {
             $frame=Convert-BcWicImageFrame $bytes
             if($frame.PixelWidth -ne $image.width -or $frame.PixelHeight -ne $image.height){throw 'Dimensões da prévia não conferem.'}
             $controls[('Image'+$image.side)].Source=$frame
-            $controls.ImageLabelA.Text=if($image.side -ceq 'A'){'A — imagem capturada'}else{'A — arquivo inexistente'}
-            $controls.ImageLabelB.Text=if($image.side -ceq 'B'){'B — imagem capturada'}else{'B — arquivo inexistente'}
+            $controls[('ImageLabel'+$image.side)].Text='REPOSITÓRIO '+$image.side+' — imagem capturada'
             Set-BcImageProperties $image.side ([pscustomobject]@{path=$section.label;size=$bytes.Length;sha256=$section.sha256}) ([pscustomobject]@{format='PNG';width=$image.width;height=$image.height;decoder='WIC'})
-            $controls.ImageNotice.Text='Prévia PNG capturada na comparação. Sem comparação de pixels. Passe o mouse sobre as propriedades para consultar os detalhes.'
+            $controls.ImageNotice.Text='Prévia PNG capturada na comparação.'
         }catch{
-            $controls[('ImageLabel'+$image.side)].Text=$image.side+' — prévia indisponível'
+            $controls[('ImageLabel'+$image.side)].Text='REPOSITÓRIO '+$image.side+' — prévia indisponível'
             Set-BcImageWarning $image.side $_.Exception.Message
             $controls.ImageNotice.Text='Evidência binária preservada.'
         }
@@ -1020,13 +1843,16 @@ function Show-BcComparisonViewer {
         elseif($null -eq $state.selectedView){return}
         elseif($tab -eq $controls.ConfirmedMatchesTab -and $null -eq $controls.ConfirmedMatches.ItemsSource){
             Update-BcConfirmedMatchesPage
-            $controls.ConfirmedMatchesNotice.Text='Campos de registros confirmados (50 registros por lado por página; comentários: até 256 ocorrências por membro na primeira página). Ciano identifica valores positivos; exclusões não são ocorrências textuais. Para versão específica, esta aba mantém a evidência destacada mesmo sem diff ou quando a tag atravessa páginas. Borda vermelha identifica divergência simultânea. O realce literal no diff não comprova a combinação de critérios no mesmo registro. O histórico integral e seus índices permanecem na evidência JSON.'
+            $controls.ConfirmedMatchesNotice.Text='Campos de registros confirmados (50 registros por lado por página; comentários: até 256 ocorrências por membro na primeira página). O realce de correspondência identifica valores positivos; exclusões não são ocorrências textuais. Para versão específica, esta aba mantém a evidência destacada mesmo sem diff ou quando a tag atravessa páginas. Borda vermelha identifica divergência simultânea. O realce literal no diff não comprova a combinação de critérios no mesmo registro. O histórico integral e seus índices permanecem na evidência JSON.'
         }
         elseif($tab -eq $controls.StructureTab -and -not $state.structureLoaded){$controls.Structure.Text=Format-BcXmlEvidence $state.selectedView.detail -Session $Session -Id ([int]$state.reviewRecordId);$state.structureLoaded=$true;$presentationMetrics.xmlTabLoads++;$presentationMetrics.xmlTabTotalMs+=$clock.Elapsed.TotalMilliseconds}
         elseif($tab -eq $controls.UuidTab -and -not $state.uuidLoaded){Update-BcUuidPage;$state.uuidLoaded=$true;$presentationMetrics.uuidTabLoads++;$presentationMetrics.uuidTabTotalMs+=$clock.Elapsed.TotalMilliseconds}
     }
     $controls.EvidenceTabs.Add_SelectionChanged({param($sender,$e)
         if($e.OriginalSource -ne $controls.EvidenceTabs){return}
+        if($controls.EvidenceTabs.SelectedItem -is [Windows.Controls.TabItem]){$controls.EvidenceTabs.SelectedItem.BringIntoView()}
+        $controls.EvidenceFontPanel.Visibility=if($controls.EvidenceTabs.SelectedItem -eq $controls.ImageTab){'Collapsed'}else{'Visible'}
+        $controls.DiffToolbar.Visibility=if($controls.EvidenceTabs.SelectedItem -eq $controls.DiffTab){'Visible'}else{'Collapsed'}
         try{Update-BcDeferredEvidence}catch{$controls.Status.Text=$_.Exception.Message}
     })
     $controls.Files.Add_SelectionChanged({
@@ -1045,7 +1871,7 @@ function Show-BcComparisonViewer {
             $state.reviewableCount=0;$state.memberPendingCount=0;$state.memberWithoutText=0
             $controls.WorkbookSource.ItemsSource=$null;$controls.WorkbookQuery.Clear();$state.workbookQuery='';$state.workbookSearchMode='Auto';$controls.WorkbookSearchMode.SelectedValue='Auto';$controls.WorkbookCondition.SelectedIndex=0;$controls.WorkbookTab.Visibility='Collapsed';$state.package=$null;$state.uuidOffset=0;$controls.UuidTab.Visibility='Collapsed';Update-BcUuidPage
             $controls.ImageSource.ItemsSource=$null;foreach($side in @('A','B')){Reset-BcImageSide $side};$controls.ImageTab.Visibility='Collapsed';$controls.ImageNotice.Text=''
-            $state.diffOffset=0;$state.noTextDiffMessage='Selecione um arquivo para consultar a evidência.';$controls.Sections.ItemsSource=$null;$controls.Raw.Text='';$controls.Selected.Text='';$controls.Overview.Text='';$state.memberEntries=@();$controls.MemberQuery.Clear();$controls.MemberCondition.SelectedIndex=0;Apply-BcMemberFilter;$controls.MembersTab.Visibility='Collapsed';$controls.StructureTab.Visibility='Collapsed';$controls.Structure.Text=''
+            $state.diffOffset=0;$state.noTextDiffMessage='Selecione um arquivo para consultar a evidência.';$controls.Sections.ItemsSource=$null;$controls.Raw.Text='';$controls.Selected.Text='';$controls.Overview.Text='';Update-BcSideMetadata $null;$state.memberEntries=@();$state.memberParent='';$state.memberContainer=$null;$state.memberHistory.Clear();$controls.MemberQuery.Clear();$controls.MemberCondition.SelectedIndex=0;Apply-BcMemberFilter;$controls.MembersTab.Visibility='Collapsed';$controls.StructureTab.Visibility='Collapsed';$controls.Structure.Text=''
             if($null -ne $row){
                 $controls.Selected.Text=$row.Path
                 $controls.Overview.Text=('Carregando evidência autenticada: '+$row.Path)
@@ -1063,6 +1889,7 @@ function Show-BcComparisonViewer {
                 $phase='DetailBinding'
                 $state.selectedView=$view;$controls.Selected.Text=$row.Path
                 $controls.Overview.Text=$view.overview.summary
+                Update-BcSideMetadata $view.detail
                 if($view.detail.package.scanInvestigationDecision -ceq 'Match' -or $view.detail.package.scanVersion){$controls.ConfirmedMatchesTab.Visibility='Visible'}
                 $images=@(Get-BcViewerImageSections $view)
                 $controls.ImageSource.ItemsSource=$images
@@ -1136,11 +1963,83 @@ function Show-BcComparisonViewer {
         }
         finally{$state.loadingRecord=$false;$controls.Files.IsEnabled=$true}
     })
+    $controls.MemberPreviousItem.Add_Click({if($controls.Members.SelectedIndex -gt 0){$controls.Members.SelectedIndex--; $controls.Members.ScrollIntoView($controls.Members.SelectedItem)}})
+    $controls.MemberNextItem.Add_Click({if($controls.Members.SelectedIndex+1 -lt $controls.Members.Items.Count){$controls.Members.SelectedIndex++; $controls.Members.ScrollIntoView($controls.Members.SelectedItem)}})
     $controls.Members.Add_SelectionChanged({
         try{
-            $entry=$controls.Members.SelectedItem;$controls.MemberEvidence.Text=''
-            if($null -ne $entry){$controls.MemberEvidence.Text=Format-BcEntryEvidence $entry -Session $Session -Id ([int]$state.reviewRecordId) -ScanHistory $state.package.scanHistory}
+            $controls.MemberPreviousItem.IsEnabled=$controls.Members.SelectedIndex -gt 0
+            $controls.MemberNextItem.IsEnabled=$controls.Members.SelectedIndex+1 -lt $controls.Members.Items.Count
+            $entry=$controls.Members.SelectedItem
+            Reset-BcMemberSelection
+            if($null -ne $entry){
+                $controls.MemberContext.Text=$controls.Selected.Text+' > '+$entry.path+' | '+$entry.conditionLabel
+                $controls.MemberBackPackage.IsEnabled=$true
+                if($entry.nestedPackage.entries.Count -gt 0){$controls.MemberOpenPackage.Visibility='Visible'}
+                $book=@($controls.WorkbookSource.Items|Where-Object {$_.memberPath -and $_.memberPath -ceq $entry.path}|Select-Object -First 1)
+                if($book.Count){$controls.MemberOpenWorkbook.Tag=$book[0];$controls.MemberOpenWorkbook.IsEnabled=$true}
+                $image=@($controls.ImageSource.Items|Where-Object {$_.memberPath -and $_.memberPath -ceq $entry.path}|Select-Object -First 1)
+                if($image.Count){$controls.MemberOpenImage.Tag=$image[0];$controls.MemberOpenImage.IsEnabled=$true}
+                $controls.MemberEvidence.Text=Format-BcEntryEvidence $entry -Session $Session -Id ([int]$state.reviewRecordId) -ScanHistory $state.package.scanHistory
+                $match=@($controls.Sections.Items|Where-Object {$_.memberPath -and $_.memberPath -ceq $entry.path -and ($_.rowCount -gt 0 -or $_.rows.Count -gt 0)}|Select-Object -First 1)
+                if($match.Count){$controls.MemberOpenDiff.Tag=$match[0];$controls.MemberOpenDiff.IsEnabled=$true}
+            }
         }catch{$controls.Status.Text=$_.Exception.Message}
+    })
+    function Set-BcMemberLocation($Location){
+        $state.restoringMemberPage=$true
+        try{
+            $state.memberParent=$Location.parent
+            $state.memberContainer=$Location.container
+            $state.memberOffset=$Location.offset
+            $state.memberQuery=$Location.query
+            $state.memberCondition=$Location.condition
+            $controls.MemberQuery.Text=$Location.editedQuery
+            $controls.MemberCondition.SelectedValue=$Location.condition
+        }finally{$state.restoringMemberPage=$false}
+        Update-BcMemberPage
+        if($Location.selectedPath){
+            foreach($row in $controls.Members.Items){
+                if($row.path -ceq $Location.selectedPath){
+                    $controls.Members.SelectedItem=$row
+                    $controls.Members.ScrollIntoView($row)
+                    break
+                }
+            }
+        }
+    }
+    $controls.MemberOpenPackage.Add_Click({
+        $entry=$controls.Members.SelectedItem
+        if($null -eq $entry -or $entry.nestedPackage.entries.Count -lt 1){return}
+        $state.memberHistory.Push(@{container=$state.memberContainer;parent=$state.memberParent;offset=$state.memberOffset;query=$state.memberQuery;condition=$state.memberCondition;editedQuery=$controls.MemberQuery.Text;selectedPath=$entry.path})
+        Set-BcMemberLocation @{container=$entry;parent=$entry.path;offset=0;query='';condition='';editedQuery=''}
+        [void]$controls.Members.Focus()
+    })
+    $controls.MemberBackPackage.Add_Click({
+        if($state.memberHistory.Count){
+            Set-BcMemberLocation ($state.memberHistory.Pop())
+        }else{
+            $controls.Members.SelectedIndex=-1
+            Reset-BcMemberSelection
+        }
+        [void]$controls.Members.Focus()
+    })
+    $controls.MemberOpenWorkbook.Add_Click({
+        if($controls.MemberOpenWorkbook.IsEnabled -and $controls.WorkbookSource.Items.Contains($controls.MemberOpenWorkbook.Tag)){
+            $controls.WorkbookSource.SelectedItem=$controls.MemberOpenWorkbook.Tag
+            $controls.EvidenceTabs.SelectedItem=$controls.WorkbookTab
+        }
+    })
+    $controls.MemberOpenImage.Add_Click({
+        if($controls.MemberOpenImage.IsEnabled -and $controls.ImageSource.Items.Contains($controls.MemberOpenImage.Tag)){
+            $controls.ImageSource.SelectedItem=$controls.MemberOpenImage.Tag
+            $controls.EvidenceTabs.SelectedItem=$controls.ImageTab
+        }
+    })
+    $controls.MemberOpenDiff.Add_Click({
+        if($controls.MemberOpenDiff.IsEnabled -and $controls.Sections.Items.Contains($controls.MemberOpenDiff.Tag)){
+            $controls.Sections.SelectedItem=$controls.MemberOpenDiff.Tag
+            $controls.EvidenceTabs.SelectedItem=$controls.DiffTab
+        }
     })
     $controls.Sections.Add_SelectionChanged({if($state.reviewRefresh -or $state.loadingRecord){return};try{$state.diffOffset=0;$state.changeIndex=-1;$state.contextIndex=$null;$state.splitFolded=$null;$state.splitFull=$null;Update-BcViewerDiff;Update-BcReviewNotice}catch{$controls.Status.Text=$_.Exception.Message}})
     function Update-BcConfirmedMatchesPage {
@@ -1180,28 +2079,28 @@ function Show-BcIncompleteDiagnostics {
     param($Session,$Owner,[scriptblock]$EngineeringInteractionTest,$PresentationMetrics,[hashtable]$AppliedFilter)
     $summary=Get-BcIncompleteSummary $Session
     $diagnosticXaml=@'
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="Central BC - Diagnóstico de incompletudes" Width="1100" Height="680" MinWidth="780" MinHeight="480" WindowStartupLocation="CenterOwner" Background="#ffffff" FontFamily="Segoe UI" FontSize="13">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Central BC - Diagnóstico de incompletudes" Width="1100" Height="680" MinWidth="780" MinHeight="480" WindowStartupLocation="CenterOwner" Background="{DynamicResource BcWindow}" Foreground="{DynamicResource BcText}" FontFamily="Segoe UI" FontSize="13">
  <Window.Resources>
-  <Style TargetType="Button"><Setter Property="Padding" Value="12,5"/><Setter Property="Margin" Value="4"/></Style>
-  <Style TargetType="DataGrid"><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="CanUserAddRows" Value="False"/><Setter Property="CanUserDeleteRows" Value="False"/><Setter Property="EnableRowVirtualization" Value="True"/><Setter Property="SelectionMode" Value="Single"/><Setter Property="GridLinesVisibility" Value="Horizontal"/></Style>
+  <!-- BcSharedStyles -->
  </Window.Resources>
- <Grid Margin="16">
+ <Grid Margin="8">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="2*"/><RowDefinition Height="Auto"/><RowDefinition Height="2*"/><RowDefinition Height="2*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <StackPanel Margin="0,0,0,8"><TextBlock FontSize="20" FontWeight="SemiBold" Text="Diagnóstico de incompletudes"/><TextBlock Name="Totals" Margin="0,4" TextWrapping="Wrap"/><TextBlock Foreground="#57606a" TextWrapping="Wrap" Text="Causas reconhecidas no diagnóstico original; um arquivo pode ter mais de uma causa. Valores em unidades do parâmetro (bytes, linhas, nós etc.); — = indisponível. Sugestões não são aplicadas automaticamente."/></StackPanel>
-  <DataGrid Name="Causes" Grid.Row="1">
+  <StackPanel Margin="0,0,0,8"><TextBlock FontSize="20" FontWeight="SemiBold" Text="Diagnóstico de incompletudes"/><TextBlock Name="Totals" Margin="0,4" TextWrapping="Wrap"/><TextBlock Foreground="{DynamicResource BcSecondary}" TextWrapping="Wrap" Text="Causas reconhecidas no diagnóstico original; um arquivo pode ter mais de uma causa. Valores em unidades do parâmetro (bytes, linhas, nós etc.); — = indisponível. Sugestões não são aplicadas automaticamente."/></StackPanel>
+  <DataGrid Name="Causes" AutomationProperties.Name="Causas de incompletude" SelectionMode="Single" Grid.Row="1">
    <DataGrid.Columns><DataGridTextColumn Header="Causa" Binding="{Binding Label}" Width="2*"/><DataGridTextColumn Header="Arquivos" Binding="{Binding Files}" Width="70"/><DataGridTextColumn Header="Parâmetro" Binding="{Binding Parameter}" Width="155"/><DataGridTextColumn Header="Efetivo" Binding="{Binding Effective}" Width="100"/><DataGridTextColumn Header="Observado (máx.)" Binding="{Binding Observed}" Width="125"/><DataGridTextColumn Header="Ajuste sugerido" Binding="{Binding Suggested}" Width="2*"/><DataGridTextColumn Header="Configurável" Binding="{Binding Configurable}" Width="145"/></DataGrid.Columns>
   </DataGrid>
   <DockPanel Grid.Row="2" Margin="0,10,0,4"><TextBlock Name="Affected" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
-  <DataGrid Name="Paths" Grid.Row="3">
-   <DataGrid.Columns><DataGridTextColumn Header="Caminho relativo" Binding="{Binding Path}" Width="*"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell"><Setter Property="ToolTip" Value="{Binding Path}"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Tipo" Binding="{Binding ContentKind}" Width="150"/><DataGridTextColumn Header="Observado" Binding="{Binding ObservedLabel}" Width="130"/></DataGrid.Columns>
+  <DataGrid Name="Paths" AutomationProperties.Name="Arquivos afetados" SelectionMode="Single" Grid.Row="3">
+   <DataGrid.Columns><DataGridTextColumn Header="Caminho relativo" Binding="{Binding Path}" Width="*"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="ToolTip" Value="{Binding Path}"/></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="Tipo" Binding="{Binding ContentKind}" Width="150"/><DataGridTextColumn Header="Observado" Binding="{Binding ObservedLabel}" Width="130"/></DataGrid.Columns>
   </DataGrid>
   <DockPanel Grid.Row="4" Margin="0,8,0,0"><TextBlock DockPanel.Dock="Top" FontWeight="SemiBold" Text="Evidência causal do arquivo selecionado"/><TextBox Name="CauseDetail" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Detalhamento técnico de causas"/></DockPanel>
-  <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right"><Button Name="ExportDiagnostic" Content="Exportar log técnico"/><Button Name="Locate" Content="Localizar arquivo no comparador" IsEnabled="False"/><Button Name="Close" Content="Fechar"/></StackPanel>
+  <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right"><Button Name="ExportDiagnostic" Content="Exportar log técnico" AutomationProperties.Name="Exportar log técnico"/><Button Name="Locate" Content="Localizar arquivo no comparador" IsEnabled="False" AutomationProperties.Name="Localizar arquivo no comparador"/><Button Name="Close" Content="Fechar" AutomationProperties.Name="Fechar"/></StackPanel>
  </Grid>
 </Window>
 '@
-    $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($diagnosticXaml))
+    $reader=[Xml.XmlReader]::Create([IO.StringReader]::new((Expand-BcViewerXaml $diagnosticXaml)))
     try{$dialog=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Dispose()}
+    Set-BcViewerTheme $dialog ($Owner -and $Owner.Tag -eq 'Dark')
     if($Owner){$dialog.Owner=$Owner}
     $dc=@{};foreach($name in @('Totals','Causes','Affected','Paths','CauseDetail','ExportDiagnostic','Locate','Close')){$dc[$name]=$dialog.FindName($name)}
     $selection=[pscustomobject]@{Path=$null}
@@ -1238,14 +2137,8 @@ function Show-BcIncompleteDiagnostics {
     $dc.Locate.Add_Click({if($dc.Paths.SelectedItem){$selection.Path=[string]$dc.Paths.SelectedItem.Path;$dialog.Close()}})
     $dc.ExportDiagnostic.Add_Click({
         try{
-            $dest=$Session.workspaceDirectory
-            if(-not $dest){
-                $choice=Show-BcDirectorySelection -Mode Export -ExportFormat TXT -ExportSummary 'Log técnico de execução (não é relatório de comparação).' -RootA $Session.initial.rootA -RootB $Session.initial.rootB -Owner $dialog
-                if(-not $choice){return}
-                $dest=$choice.Directory
-            }
-            $result=Export-BcIncompleteDiagnosticLog $Session $dest -PresentationMetrics $PresentationMetrics -AppliedFilter $AppliedFilter
-            [void][Windows.MessageBox]::Show($dialog,('Log técnico salvo em:'+[Environment]::NewLine+$result.Path),'Central BC','OK','Information')
+            $result=Save-BcViewerSessionLog $Session $dialog $PresentationMetrics $AppliedFilter
+            if($result){[void][Windows.MessageBox]::Show($dialog,('Log técnico salvo em:'+[Environment]::NewLine+$result.Path),'Central BC','OK','Information')}
         }catch{[void][Windows.MessageBox]::Show($dialog,$_.Exception.Message,'Falha ao exportar diagnóstico','OK','Error')}
     })
     $dc.Close.Add_Click({$dialog.Close()})
@@ -1255,4 +2148,57 @@ function Show-BcIncompleteDiagnostics {
     if($EngineeringInteractionTest){try{& $EngineeringInteractionTest $dialog $dc $summary}finally{$dialog.Close()}}
     else{[void]$dialog.ShowDialog()}
     return $selection.Path
+}
+
+
+function Show-BcPerformanceReportWindow($Session,$Owner,[string]$Report,[scriptblock]$Clipboard,[scriptblock]$SelectDestination,[scriptblock]$EngineeringInteractionTest){
+    $markup=@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Desempenho e Volumetria — Central BC" Width="1020" Height="700" MinWidth="450" MinHeight="320"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource BcWindow}" Foreground="{DynamicResource BcText}" FontFamily="Segoe UI">
+  <Window.Resources><!-- BcSharedStyles --></Window.Resources>
+  <DockPanel Margin="12">
+    <StackPanel DockPanel.Dock="Bottom">
+      <WrapPanel HorizontalAlignment="Right" Margin="0,6,0,0">
+        <Button Name="CopyReport" Content="Copiar relatório completo"/>
+        <Button Name="ExportReport" Content="Exportar TXT"/>
+        <Button Name="CloseReport" Content="Fechar" IsCancel="True"/>
+      </WrapPanel>
+      <TextBox Name="ReportStatus" IsReadOnly="True" TextWrapping="Wrap" AutomationProperties.Name="Resultado da ação"/>
+    </StackPanel>
+    <TextBox Name="Report" FontFamily="Consolas" FontSize="13" IsReadOnly="True" TextWrapping="NoWrap"
+             HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Relatório de desempenho e volumetria"/>
+  </DockPanel>
+</Window>
+'@
+    $reader=[Xml.XmlReader]::Create([IO.StringReader]::new((Expand-BcViewerXaml $markup)))
+    try{$dialog=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Dispose()}
+    $dialog.Owner=$Owner
+    Set-BcViewerTheme $dialog ($Owner.Tag -eq 'Dark')
+    $reportBox=$dialog.FindName('Report')
+    $status=$dialog.FindName('ReportStatus')
+    $reportBox.Text=$Report
+    $dialog.FindName('CopyReport').Add_Click({
+        try{
+            if($Clipboard){& $Clipboard $Report}
+            else{[Windows.Clipboard]::SetText($Report,[Windows.TextDataFormat]::UnicodeText)}
+            $status.Text='Relatório copiado.'
+        }catch{$status.Text='Falha ao copiar: '+$_.Exception.Message}
+    })
+    $dialog.FindName('ExportReport').Add_Click({
+        try{
+            $description='Relatório operacional de desempenho, com caminhos de origem omitidos.'
+            $choice=if($SelectDestination){& $SelectDestination $description}else{
+                Show-BcDirectorySelection -Mode Export -ExportFormat TXT -ExportSummary $description -RootA $Session.initial.rootA -RootB $Session.initial.rootB -Owner $dialog
+            }
+            if(-not $choice){$status.Text='Exportação cancelada.';return}
+            $published=Export-BcPerformanceReport $Session $choice.Directory $Report
+            $status.Text='Relatório salvo em: '+$published.Path
+        }catch{$status.Text='Falha ao exportar: '+$_.Exception.Message}
+    })
+    $dialog.FindName('CloseReport').Add_Click({$dialog.Close()})
+    if($EngineeringInteractionTest){
+        try{& $EngineeringInteractionTest $dialog}
+        finally{$dialog.Close()}
+    }else{[void]$dialog.ShowDialog()}
 }
