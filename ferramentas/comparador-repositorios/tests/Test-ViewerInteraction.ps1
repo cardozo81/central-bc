@@ -279,7 +279,8 @@ try{
         $pathWidth=$pathColumn.Width
         $pathColumn.DisplayIndex=3
         $pathColumn.Width=[Windows.Controls.DataGridLength]::new(250)
-        $controls.Files.Columns[4].Visibility='Collapsed'
+        $zipColumn=@($controls.Files.Columns | Where-Object Header -ceq 'ZIP')[0]
+        $zipColumn.Visibility='Collapsed'
         $controls.ColumnChooser.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $columnsMenu=$controls.ColumnChooser.ContextMenu
         $restore=@($columnsMenu.Items|Where-Object Header -ceq 'Restaurar padrão visual')[0]
@@ -288,7 +289,7 @@ try{
         for($index=0;$index -lt $controls.Files.Columns.Count;$index++){
             Assert-True ($controls.Files.Columns[$index].DisplayIndex -eq $index) 'Visual reset restores valid declarative column order'
         }
-        Assert-True ($pathColumn.Width.Equals($pathWidth) -and $controls.Status.Text.Contains('restaurado')) 'Visual reset restores width and stays in result window'
+        Assert-True ($pathColumn.Width.Equals($pathWidth) -and $zipColumn.Visibility -eq 'Visible' -and $controls.Status.Text.Contains('restaurado')) 'Visual reset restores width and stays in result window'
         $window.FindName('ExportSessionLog').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $logs=@(Get-ChildItem -LiteralPath $logDirectory -File)
         Assert-True ($logs.Count -eq 1 -and $controls.Status.Text.Contains($logs[0].FullName) -and [IO.File]::ReadAllText($logs[0].FullName).Contains($session.id)) ('Log click saves technical log in chosen directory: '+$controls.Status.Text)

@@ -415,9 +415,8 @@ function Show-BcComparisonViewer {
   <DockPanel Name="WorkSurface" Margin="6">
   <StackPanel Name="Header" DockPanel.Dock="Top">
    <DockPanel LastChildFill="True"><WrapPanel DockPanel.Dock="Right" MaxWidth="650">
-      <Border Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcGridLine}" BorderThickness="1" CornerRadius="5" Margin="2" Padding="2,0">
-        <StackPanel Orientation="Horizontal"><TextBlock Text="Visualização" Foreground="{DynamicResource BcSecondary}" Margin="4,0" VerticalAlignment="Center"/><Button Name="ToggleListWide" Content="Lista ampla" ToolTip="Ampliar lista de arquivos" AutomationProperties.Name="Lista ampla"/><Button Name="ToggleSidebar" Content="Recolher arquivos" ToolTip="Ocultar ou restaurar a navegação" AutomationProperties.Name="Recolher arquivos"/><Button Name="ToggleFocus" Content="Expandir visualização" ToolTip="F11: alternar modo foco; Esc: restaurar" AutomationProperties.Name="Expandir visualização"/></StackPanel>
-      </Border>
+      <Button Name="ShowViewActions" Content="Visualização ▾" ToolTip="Opções de exibição da janela de resultados" AutomationProperties.Name="Opções de visualização"/>
+
       <Button Name="ToggleSessionDetails" Content="Sessão" ToolTip="Mostrar ou ocultar detalhes da sessão" AutomationProperties.Name="Detalhes da sessão"/>
       <Border Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcGridLine}" BorderThickness="1" CornerRadius="5" Margin="2" Padding="2,0">
         <StackPanel Orientation="Horizontal" AutomationProperties.Name="Exportação"><Button Name="ExportSessionLog" Content="Exportar log" ToolTip="Salvar log técnico desta sessão" AutomationProperties.Name="Exportar log técnico da sessão"/><Button Name="ShowExports" Content="Exportações ▾" AutomationProperties.Name="Opções de exportação"/></StackPanel>
@@ -438,7 +437,7 @@ function Show-BcComparisonViewer {
    <StackPanel Name="GlobalFilters" Margin="0,2"><WrapPanel><StackPanel Orientation="Horizontal"><Path Data="{StaticResource BcIconSearch}" Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource BcAction}" StrokeThickness="1.5" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"/><TextBox Name="Query" AutomationProperties.Name="Pesquisar arquivo" Width="172" Margin="6,0"/><Button Name="Apply" Content="Filtrar" AutomationProperties.Name="Filtrar"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Condição" VerticalAlignment="Center"/><ComboBox Name="Category" DisplayMemberPath="Label" SelectedValuePath="Key" AutomationProperties.Name="Condição dos arquivos" Width="170" ToolTip="Todas as divergências e pendências: inclui arquivos diferentes, exclusivos A/B, conflito de tipo e inconclusivos; exclui iguais e diretórios comuns. Arquivos diferentes: somente pares A/B com diferença binária comprovada." Margin="6,0"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Revisão" VerticalAlignment="Center"/><ComboBox Name="ReviewFilter" ToolTip="Prioridade calculada; não altera classificação nem revisão humana." DisplayMemberPath="Label" SelectedValuePath="Key" AutomationProperties.Name="Prioridade de revisão" Width="147" Margin="6,0"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Conteúdo ZIP" VerticalAlignment="Center"/><ComboBox AutomationProperties.Name="Condição do conteúdo ZIP" Name="PackageFilter" ToolTip="Condição do conteúdo ZIP, distinta da condição binária." DisplayMemberPath="Label" SelectedValuePath="Key" Width="134" Margin="6,0"/></StackPanel><StackPanel Name="InvestigationFilterPanel" Orientation="Horizontal" Visibility="Collapsed"><TextBlock Text="Correspondências" VerticalAlignment="Center"/><ComboBox Name="InvestigationFilter" DisplayMemberPath="Label" SelectedValuePath="Key" Width="135" Margin="6,0" AutomationProperties.Name="Correspondência de investigação" ToolTip="Filtra somente a evidência já capturada. Para alterar os critérios executados, inicie nova varredura."/></StackPanel><Button Name="ClearFilters" Content="Limpar filtros" ToolTip="Restaurar os seletores padrão, mantendo o diretório atual." AutomationProperties.Name="Limpar filtros"/><Button Name="ShowAdvanced" Content="Filtros avançados ▾" ToolTip="Abrir ou recolher os demais filtros" AutomationProperties.Name="Filtros avançados ▾"/></WrapPanel></StackPanel></StackPanel></Border>
   </StackPanel>
    <TextBlock Name="PartialSessionWarning" DockPanel.Dock="Top" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,3" Foreground="{DynamicResource BcRemoveText}"/>
-  <TextBox Name="Status" DockPanel.Dock="Bottom" MaxHeight="52" VerticalScrollBarVisibility="Auto" IsReadOnly="True" TextWrapping="Wrap" Margin="0,3" Padding="3,1" BorderThickness="0" Background="{DynamicResource BcWindow}" Foreground="{DynamicResource BcSecondary}" AutomationProperties.Name="Status e localização dos arquivos exportados"/>
+  <TextBox Name="Status" DockPanel.Dock="Bottom" MaxHeight="40" VerticalScrollBarVisibility="Auto" IsReadOnly="True" TextWrapping="Wrap" Margin="0,3" Padding="3,1" BorderThickness="0" Background="{DynamicResource BcWindow}" Foreground="{DynamicResource BcSecondary}" AutomationProperties.Name="Status e localização dos arquivos exportados"/>
   <Grid>
   <Grid Name="ResultsPanels">
    <Grid.ColumnDefinitions><ColumnDefinition Name="FileColumn" Width="3*" MinWidth="200"/><ColumnDefinition Name="DividerColumn" Width="6"/><ColumnDefinition Name="EvidenceColumn" Width="7*" MinWidth="360"/></Grid.ColumnDefinitions>
@@ -508,6 +507,11 @@ function Show-BcComparisonViewer {
         <ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True"><Setter TargetName="SessionDetailBody" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Expander.Template><StackPanel><DockPanel Margin="4"><Button DockPanel.Dock="Right" Name="CopySessionDetails" Content="Copiar detalhes" AutomationProperties.Name="Copiar detalhes da sessão"/><TextBlock Name="SessionDetailsTitle" Text="Detalhes da sessão" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel><TextBlock Name="Summary" Visibility="Collapsed" TextWrapping="Wrap" Foreground="{DynamicResource BcSecondary}" Margin="4,2"/><ScrollViewer Name="SessionDetailScroll" MaxHeight="110" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><TextBox Name="Roots" IsReadOnly="True" TextWrapping="Wrap" Margin="4" AutomationProperties.Name="Detalhes da sessão selecionáveis"/></ScrollViewer></StackPanel></Expander>
      </Border>
+    </Popup>
+    <Popup Name="ViewActionsPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=ShowViewActions}" StaysOpen="False" AllowsTransparency="True">
+      <Border Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="1" CornerRadius="5" Padding="5">
+        <StackPanel><TextBlock Text="Visualização" Margin="6,4" FontWeight="SemiBold"/><Button Name="ToggleListWide" Content="Lista ampla" ToolTip="Ampliar lista de arquivos" AutomationProperties.Name="Lista ampla"/><Button Name="ToggleSidebar" Content="Recolher arquivos" ToolTip="Ocultar ou restaurar a navegação" AutomationProperties.Name="Recolher arquivos"/><Button Name="ToggleFocus" Content="Expandir visualização" ToolTip="F11: alternar modo foco; Esc: restaurar" AutomationProperties.Name="Expandir visualização"/></StackPanel>
+      </Border>
     </Popup>
     <Popup Name="ExportPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=ShowExports}" StaysOpen="False" AllowsTransparency="True">
       <Border Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="1" CornerRadius="5" Padding="5"><StackPanel Name="ExportPanel" Background="{DynamicResource BcSurface}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1" Visibility="Collapsed"><TextBlock Text="Exportações da sessão" FontWeight="SemiBold" Margin="6,4"/><Button Name="Export" Content="Exportar ZIP" AutomationProperties.Name="Exportar ZIP"/><Button Name="ExportList" Content="Exportar lista TXT" AutomationProperties.Name="Exportar lista TXT"/><Button Name="OpenExport" Content="Abrir pasta exportada" IsEnabled="False" AutomationProperties.Name="Abrir pasta exportada"/></StackPanel></Border>
@@ -639,6 +643,10 @@ function Show-BcComparisonViewer {
     })
     $sessionPopup=$window.FindName('SessionDetailsPopup')
     $exportPopup=$window.FindName('ExportPopup')
+    $viewPopup=$window.FindName('ViewActionsPopup')
+    $window.FindName('ShowViewActions').Add_Click({
+        $viewPopup.IsOpen=-not $viewPopup.IsOpen
+    })
     $exportPopup.Add_Closed({$controls.ExportPanel.Visibility='Collapsed'})
     $toggleSessionDetails={
         param($sender,$e)
@@ -759,12 +767,13 @@ function Show-BcComparisonViewer {
         $controls.ZoomReset.Content=('{0:0}%' -f (100*$state.evidenceFont/13))
     }
     $controls.ToggleListWide.Add_Click({
+        $viewPopup.IsOpen=$false
         if($state.focusMode -or $state.sidebarHidden){return}
         $state.listWide=-not $state.listWide
         Update-BcEvidenceLayout
     })
-    $controls.ToggleSidebar.Add_Click({$state.sidebarHidden=-not $state.sidebarHidden;Update-BcEvidenceLayout})
-    $controls.ToggleFocus.Add_Click({$state.focusMode=-not $state.focusMode;Update-BcEvidenceLayout})
+    $controls.ToggleSidebar.Add_Click({$viewPopup.IsOpen=$false;$state.sidebarHidden=-not $state.sidebarHidden;Update-BcEvidenceLayout})
+    $controls.ToggleFocus.Add_Click({$viewPopup.IsOpen=$false;$state.focusMode=-not $state.focusMode;Update-BcEvidenceLayout})
     $window.Add_PreviewKeyDown({param($sender,$e)
         if($e.Key -eq [Windows.Input.Key]::F11 -or ($state.focusMode -and $e.Key -eq [Windows.Input.Key]::Escape)){
             $state.focusMode=if($e.Key -eq [Windows.Input.Key]::Escape){$false}else{-not $state.focusMode};Update-BcEvidenceLayout;$e.Handled=$true
