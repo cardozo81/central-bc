@@ -21,6 +21,7 @@ function Get-BcPresentationLabel {
         'ReviewRecommendedVersionEol' {'Revisão recomendada — versão do editor e EOL'}
         'ReviewHigh' {'Revisão altamente necessária'}
         'ReviewIdeal' {'Revisão ideal'}
+        'ReviewStandaloneEolOnly' {'Somente EOL comprovado — arquivo externo'}
         'ReviewPoint' {'Revisão pontual'}
         'ReviewUndetermined' {'Revisão indeterminada'}
         'NoReviewTrigger' {'Sem prioridade de revisão'}
@@ -110,11 +111,16 @@ function Get-BcPresentationPage {
     param([Parameter(Mandatory)]$Session,[string]$Category,[string]$ContentKind,[string]$Query,
           [ValidateRange(0,1000000)][int]$Offset=0,[ValidateRange(1,500)][int]$Limit=100,[switch]$IncompleteOnly,
           [string]$PackageCondition,[string]$ReviewPriority,[ValidateSet('','Match','NoMatch','Indeterminate','NotApplicable')][string]$ScanInvestigation,[switch]$FolderOnly,[string]$Directory='',[switch]$NameOnly,
-          [ValidateSet('Contains','Exact','Starts','Ends')][string]$SearchMode='Contains',[switch]$CaseSensitive)
+          [ValidateSet('Contains','Exact','Starts','Ends')][string]$SearchMode='Contains',[switch]$CaseSensitive,
+          [ValidateSet('','Pending','Reviewed')][string]$HumanReview,[Collections.Generic.ISet[int]]$ReviewedIds,[switch]$IncludeHumanReviewCounts)
     Assert-BcReadablePresentationSession $Session
-    $total=$Session.store.QueryCount($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$ReviewPriority,$ScanInvestigation)
-    [pscustomobject]@{sessionId=$Session.id;total=$total;offset=$Offset;limit=$Limit;
-        rows=@($Session.store.QueryPage($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$Offset,$Limit,$ReviewPriority,$ScanInvestigation))}
+    $reviewCounts=$null
+    if($IncludeHumanReviewCounts -or $HumanReview){
+        $reviewCounts=$Session.store.QueryHumanReviewCounts($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$ReviewPriority,$ScanInvestigation,$HumanReview,$ReviewedIds)
+        $total=$reviewCounts[0]
+    }else{$total=$Session.store.QueryCount($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$ReviewPriority,$ScanInvestigation)}
+    [pscustomobject]@{sessionId=$Session.id;total=$total;offset=$Offset;limit=$Limit;reviewCounts=$reviewCounts;
+        rows=@($Session.store.QueryPage($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$Offset,$Limit,$ReviewPriority,$ScanInvestigation,$HumanReview,$ReviewedIds))}
 }
 # Shared coverage label; never imply that complete scope means a successful full analysis.
 function Get-BcExecutedScanCoverageText($Session){
@@ -143,7 +149,8 @@ function Get-BcExportFilterSummary([hashtable]$Filter,[int]$Total){
     $folder=if($Filter.FolderOnly){if($Filter.Directory){$Filter.Directory}else{'Raiz'}}else{'Pesquisa global'}
     $search=if($Filter.Query){$mode=switch($Filter.SearchMode){'Exact'{'Exatamente'} 'Starts'{'Começa com'} 'Ends'{'Termina com'} default{'Contém'}}; $field=if($Filter.NameOnly){'Nome'}else{'Caminho'}; $field+' '+$mode+' "'+$Filter.Query+'"'+$(if($Filter.CaseSensitive){' (distingue caixa)'})}else{'Sem pesquisa'}
     $investigation=if($Filter.ScanInvestigation){'; investigação: '+(Get-BcPresentationLabel $Filter.ScanInvestigation)}else{''}
-    return ("Filtro aplicado: $Total registros (todas as páginas). Condição: $category; tipo: $kind; ZIP: $zip; prioridade de revisão: $review; local: $folder; $search; somente incompletos: "+$(if($Filter.IncompleteOnly){'Sim'}else{'Não'})+$investigation+'.')
+    $human=switch($Filter.HumanReview){'Reviewed'{'; revisão humana: revisados'} 'Pending'{'; revisão humana: pendentes'} default{''}}
+    return ("Filtro aplicado: $Total registros (todas as páginas). Condição: $category; tipo: $kind; ZIP: $zip; prioridade de revisão: $review; local: $folder; $search; somente incompletos: "+$(if($Filter.IncompleteOnly){'Sim'}else{'Não'})+$investigation+$human+'.')
 }
 function Get-BcDisplaySegments {
     param([AllowEmptyString()][string]$Original,[int]$BodyLength,[object[]]$Spans,[string]$Kind)

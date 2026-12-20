@@ -8,6 +8,20 @@ $runtime=Join-Path $PSScriptRoot '../runtime'
 . (Join-Path $runtime 'comparison-worker.ps1')
 . (Join-Path $runtime 'worker-progress.ps1')
 function Assert-True($condition,[string]$message){if(-not $condition){throw $message}}
+function Open-BcDiffCellMenuFixture($Grid,$Row,$Column){
+    $Grid.ScrollIntoView($Row,$Column)
+    $Grid.UpdateLayout()
+    $cell=$Column.GetCellContent($Row)
+    while($null -ne $cell -and $cell -isnot [Windows.Controls.DataGridCell]){
+        $cell=[Windows.Media.VisualTreeHelper]::GetParent($cell)
+    }
+    Assert-True ($null -ne $cell) 'Diff target cell is realized'
+    $menu=[Windows.Controls.ContextMenuService]::GetContextMenu($cell)
+    Assert-True ($null -ne $menu) 'WPF context menu is attached to the diff cell'
+    $menu.PlacementTarget=$cell
+    $menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent))
+    $menu
+}
 function Save-BcViewerRender($Window,[string]$Name,[int]$Width,[int]$Height,[double]$Scale){
     if(-not $env:BC_VIEWER_CAPTURE_DIRECTORY){return}
     [void][IO.Directory]::CreateDirectory($env:BC_VIEWER_CAPTURE_DIRECTORY)
@@ -259,9 +273,18 @@ try{
     $session=New-BcComparisonSession -A $a -B $b
     Assert-True ($session.status -ceq 'ObservedStable') 'WPF fixture stable'
     $capturedCopies=[Collections.Generic.List[string]]::new()
+    $clipboardProbe=@{blocked=1;attempts=0}
     $logDirectory=Join-Path $root 'session logs'
     [void][IO.Directory]::CreateDirectory($logDirectory)
-    Show-BcComparisonViewer $session -EngineeringClipboard {param($value) $capturedCopies.Add($value)} -EngineeringExportSelection {param($scope) @{Directory=$logDirectory}} -EngineeringInteractionTest {
+    Show-BcComparisonViewer $session -EngineeringClipboard {
+        param($value)
+        $clipboardProbe.attempts++
+        if($clipboardProbe.blocked){
+            $clipboardProbe.blocked--
+            throw [Runtime.InteropServices.COMException]::new('Synthetic clipboard contention',-2147221040)
+        }
+        $capturedCopies.Add($value)
+    } -EngineeringExportSelection {param($scope) @{Directory=$logDirectory}} -EngineeringInteractionTest {
         param($window,$controls)
         Assert-True ($controls.Category.SelectedItem.Key -ceq 'ExceptEqual' -and $controls.Category.SelectedItem.Label -ceq 'Todas as divergências e pendências' -and $controls.Files.Items.Count -eq 1) 'Default ExceptEqual applied before initial display'
         Assert-True ($controls.Category.Items[1].Key -ceq 'Different' -and $controls.Category.Items[1].Label -ceq 'Arquivos diferentes') 'Translated filter label retains contract key'
@@ -313,7 +336,11 @@ try{
         $aligned=@($controls.Split.ItemsSource|Where-Object {$_.kind -ceq 'Aligned'})
         Assert-True ($aligned.Count -eq 1 -and $aligned[0].textA -ceq 'before' -and $aligned[0].textB -ceq 'after') 'Native split official aligned pair'
         Assert-True (-not $controls.Split.CanUserReorderColumns) 'Split columns fixed to preserve side identity'
-        Assert-True ($window.FindName('SideMetadataA').Text.Contains('sample.skye') -and $window.FindName('SideMetadataB').Text.Contains('SHA-256:')) 'Bilateral fields display sealed paths and hashes'
+        $metadataA=$window.FindName('SideMetadataA')
+        $metadataB=$window.FindName('SideMetadataB')
+        $textA=[Windows.Documents.TextRange]::new($metadataA.Document.ContentStart,$metadataA.Document.ContentEnd).Text
+        $textB=[Windows.Documents.TextRange]::new($metadataB.Document.ContentStart,$metadataB.Document.ContentEnd).Text
+        Assert-True ($textA.Contains('sample.skye') -and $textB.Contains('SHA-256:')) 'Bilateral fields display sealed paths and hashes'
         $themeClick=[Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)
         $preserved=$controls.Files.SelectedItem
         $controls.ThemeToggle.RaiseEvent($themeClick)
@@ -328,7 +355,7 @@ try{
         $window.FindName('ToggleSessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($window.FindName('SessionDetailsPopup').PlacementTarget -eq $window.FindName('ToggleSessionDetails')) 'Session details follow the header trigger'
         $window.FindName('CopySessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
-        Assert-True ($capturedCopies[0] -ceq $controls.Roots.Text) 'Session details copy selectable captured information'
+        Assert-True ($capturedCopies[0] -ceq $controls.Roots.Text -and $clipboardProbe.attempts -eq 2) 'Session details copy selectable captured information'
         Assert-True ($controls.ExportPanel.Visibility -eq 'Collapsed' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed') 'Opening session details leaves both optional panels closed'
         $window.FindName('SessionDetails').IsExpanded=$false
         if($env:BC_VIEWER_CAPTURE_DIRECTORY){
@@ -353,7 +380,8 @@ try{
             $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Set-BcViewerTheme $window $true
             Save-BcViewerRender $window 'escuro-filtros' 1366 768 1.5
-            Assert-True ($window.FindName('Header').ActualHeight -gt 0 -and $controls.Split.ActualHeight -gt 0 -and $controls.AdvancedPanel.ActualHeight -gt 0) "Advanced panel remains reachable at effective 150% scale: header=$($window.FindName('Header').ActualHeight), filters=$($controls.AdvancedPanel.ActualHeight), diff=$($controls.Split.ActualHeight)"
+            Save-BcViewerRender ([pscustomobject]@{Content=$controls.AdvancedPanel}) 'escuro-filtros-painel' 900 260 1.5
+            Assert-True ($window.FindName('Header').ActualHeight -gt 0 -and $controls.Split.ActualHeight -gt 0 -and $window.FindName('AdvancedPopup').PlacementTarget -eq $controls.ShowAdvanced) "Advanced panel remains reachable at effective 150% scale: header=$($window.FindName('Header').ActualHeight), filters=$($controls.AdvancedPanel.ActualHeight), diff=$($controls.Split.ActualHeight)"
             $controls.ShowAdvanced.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Set-BcViewerTheme $window $false
         }
@@ -370,7 +398,18 @@ try{
         $controls.WrapLines.IsChecked=$true;$controls.WrapLines.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Split.Tag -ceq 'Wrap' -and $controls.Split.Columns[1].Width.IsStar -and [object]::ReferenceEquals($source,$controls.Split.ItemsSource)) 'Visual wrapping does not reproject evidence'
         $controls.WrapLines.IsChecked=$false;$controls.WrapLines.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
-        Assert-True ($controls.Split.Columns[1].Width.IsSizeToCells -and $controls.Split.Tag -ceq 'Scroll') 'Long line mode uses content width with local scrolling'
+        $horizontalA=$window.FindName('SplitScrollA')
+        $horizontalB=$window.FindName('SplitScrollB')
+        Assert-True ($controls.Split.Columns[1].Width.IsStar -and $controls.Split.Tag -ceq 'Scroll' -and $horizontalA.Visibility -eq 'Visible') 'Independent horizontal scrolling retains bounded split columns'
+        $horizontalA.Maximum=100;$horizontalB.Maximum=200
+        $horizontalA.Value=25
+        Assert-True ($horizontalB.Value -eq 0) 'Side B remains unchanged while synchronization is off'
+        $window.FindName('SyncSplitScroll').IsChecked=$true
+        $horizontalA.Value=50
+        Assert-True ($horizontalB.Value -eq 100) 'A to B proportional alignment'
+        $horizontalB.Value=150
+        Assert-True ($horizontalA.Value -eq 75) 'B to A proportional alignment'
+        $window.FindName('SyncSplitScroll').IsChecked=$false
         $controls.ZoomIn.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($controls.Split.FontSize -eq 14 -and $controls.WorkbookRows.FontSize -eq 14 -and $controls.ConfirmedMatches.FontSize -eq 14) 'Evidence zoom applies across tabs'
         $controls.ZoomReset.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
@@ -396,6 +435,12 @@ try{
         $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[0],$controls.Split.Columns[4]))
         $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($capturedCopies.Count -eq 2 -and $controls.Status.Text.Contains('único lado')) 'Mixed A/B selection is rejected without changing clipboard'
+        $copyRowsB=@($controls.Split.Items | Where-Object {$null -ne $_.lineB} | Select-Object -First 2)
+        $controls.Split.SelectedCells.Clear()
+        foreach($row in $copyRowsB){$controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($row,$controls.Split.Columns[4]))}
+        $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $literalB=($copyRowsB|ForEach-Object {Get-BcSplitCapturedLineForCopy $_ -Side B}) -join ''
+        Assert-True ($capturedCopies.Count -eq 3 -and $capturedCopies[2] -ceq $literalB -and $controls.CopyLine.Content.Contains('B')) 'Multiple captured lines from B retain the displayed order and side'
         $controls.FoldContext.IsChecked=$true
         $controls.FoldContext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $controls.Mode.SelectedIndex=1
@@ -411,14 +456,83 @@ try{
         foreach($row in $unifiedCopyRows){[void]$controls.Unified.SelectedItems.Add($row)}
         $controls.CopyLine.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $literalUnified=($unifiedCopyRows|ForEach-Object {Get-BcCapturedLineForCopy $_}) -join ''
-        Assert-True ($capturedCopies.Count -eq 3 -and $capturedCopies[2] -ceq $literalUnified) ('Unified mode preserves multiline selection: '+$controls.Status.Text)
+        Assert-True ($capturedCopies.Count -eq 4 -and $capturedCopies[3] -ceq $literalUnified) ('Unified mode preserves multiline selection: '+$controls.Status.Text)
         $controls.FoldContext.IsChecked=$true
         $controls.FoldContext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True (@($controls.Unified.ItemsSource|Where-Object {$_.kind -ceq 'Context'}).Count -eq 2) 'Refold context event'
         $controls.Files.SelectedIndex=-1;$controls.Files.SelectedIndex=0
         Assert-True ($controls.Mode.SelectedIndex -eq 1 -and $controls.Unified.ItemsSource.Count -gt 0) 'User diff mode survives reselection'
+        $human=$window.FindName('HumanReviewFilter')
+        $mark=$window.FindName('MarkFileReviewed')
+        $reviewClick=[Windows.Controls.Primitives.ButtonBase]::ClickEvent
+        $mark.RaiseEvent([Windows.RoutedEventArgs]::new($reviewClick))
+        Assert-True ($controls.Files.SelectedItem.HumanReviewLabel -ceq 'Revisado' -and $controls.Files.SelectedItem.ReviewPriority -ceq 'ReviewHigh') 'Human review is independent of automatic priority'
+        $human.SelectedValue='Pending'
+        Assert-True ($controls.Files.Items.Count -eq 0) ("Reviewed file leaves the pending recorte: items={0}; active={1}; selected={2}; marked={3}; status={4}" -f $controls.Files.Items.Count,$viewerState.appliedFilter.HumanReview,$human.SelectedItem.Key,$viewerState.reviewedFiles.Count,$controls.Status.Text)
+        $human.SelectedValue='Reviewed'
+        Assert-True ($controls.Files.Items.Count -eq 1 -and $controls.Files.Items[0].HumanReviewLabel -ceq 'Revisado') 'Reviewed filter restores the recorded status'
+        $controls.Files.SelectedIndex=0
+        $mark.RaiseEvent([Windows.RoutedEventArgs]::new($reviewClick))
+        Assert-True ($controls.Files.Items.Count -eq 0) 'Undo removes the reviewed row'
+        $human.SelectedValue='Pending'
+        Assert-True ($controls.Files.Items.Count -eq 1) 'Undone review returns to pending'
+        $human.SelectedIndex=0
+        if($env:GITHUB_ACTIONS -eq 'true'){
+            $literal="café 漢字" + [char]9 + "     `r`n`nfinal"
+            try{
+                [Windows.Clipboard]::SetText($literal,[Windows.TextDataFormat]::UnicodeText)
+                Assert-True ([Windows.Clipboard]::GetText([Windows.TextDataFormat]::UnicodeText) -ceq $literal) 'Windows clipboard round trip preserves Unicode, spaces and mixed terminators'
+                Write-Host 'PASS native clipboard round trip'
+            }catch{
+                $cause=$_.Exception
+                while($cause.InnerException){$cause=$cause.InnerException}
+                if($cause.HResult -ne -2147221040){throw}
+                Write-Host 'SKIP native clipboard round trip: Windows clipboard busy'
+            }
+        }
         $performanceReport=New-BcPerformanceReport $session
         $window.Show()
+        $controls.Files.SelectedIndex=0
+        $controls.EvidenceTabs.SelectedItem=$controls.DiffTab
+        $controls.Mode.SelectedIndex=0
+        $controls.WrapLines.IsChecked=$true
+        $controls.WrapLines.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $window.UpdateLayout()
+        $split=$controls.Split
+        $changed=@($split.Items|Where-Object {$_.kind -ceq 'Aligned'})[0]
+        $context=@($split.Items|Where-Object {$_.kind -ceq 'Context'})[0]
+        Assert-True ($null -ne $changed -and $null -ne $context) 'Split diff has a changed row and folded context'
+        $priorCell=[Windows.Controls.DataGridCellInfo]::new($context,$split.Columns[1])
+        $split.SelectedCells.Clear()
+        $split.SelectedCells.Add($priorCell)
+        foreach($side in @('A','B')){
+            $column=if($side -eq 'A'){$split.Columns[1]}else{$split.Columns[4]}
+            $menu=Open-BcDiffCellMenuFixture $split $changed $column
+            Assert-True ($menu.Items.Count -eq 1 -and $menu.Items[0].Header -ceq ('Copiar linha '+$side)) 'Split menu uses the clicked side of the unselected row'
+            $copyCount=$capturedCopies.Count
+            $menu.Items[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+            Assert-True ($capturedCopies.Count -eq $copyCount+1 -and $capturedCopies[$copyCount] -ceq (Get-BcSplitCapturedLineForCopy $changed -Side $side)) 'Split menu copies the clicked row literally'
+            Assert-True ($split.SelectedCells.Count -eq 1 -and $split.SelectedCells.Contains($priorCell)) 'Context copy preserves the prior selection'
+            $menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::ClosedEvent))
+            $menu.ClearValue([Windows.Controls.ContextMenu]::PlacementTargetProperty)
+        }
+        $menu=Open-BcDiffCellMenuFixture $split $context $split.Columns[1]
+        Assert-True ($menu.Items.Count -eq 1 -and -not $menu.Items[0].IsEnabled) 'Folded context explains why there is no copy action'
+        $menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::ClosedEvent))
+        $menu.ClearValue([Windows.Controls.ContextMenu]::PlacementTargetProperty)
+        $controls.Mode.SelectedIndex=1
+        $window.UpdateLayout()
+        $unified=$controls.Unified
+        $target=@($unified.Items|Where-Object {$_.original -ceq ('after'+[char]10)})[0]
+        Assert-True ($null -ne $target) 'Unified diff has a captured addition'
+        $unified.SelectedItems.Clear()
+        $menu=Open-BcDiffCellMenuFixture $unified $target $unified.Columns[2]
+        Assert-True ($menu.Items.Count -eq 1 -and $menu.Items[0].Header -ceq 'Copiar linha B') 'Unified menu offers the captured side only'
+        $copyCount=$capturedCopies.Count
+        $menu.Items[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+        Assert-True ($capturedCopies.Count -eq $copyCount+1 -and $capturedCopies[$copyCount] -ceq $target.original) 'Unified menu copies the literal addition'
+        $menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::ClosedEvent))
+        $menu.ClearValue([Windows.Controls.ContextMenu]::PlacementTargetProperty)
         Show-BcPerformanceReportWindow $session $window $performanceReport {param($value) $capturedCopies.Add($value)} {param($scope) @{Directory=$logDirectory}} {
             param($reportWindow)
             $click=[Windows.Controls.Primitives.ButtonBase]::ClickEvent
