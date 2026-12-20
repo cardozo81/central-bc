@@ -2327,6 +2327,12 @@ function Show-BcComparisonViewer {
             $controls.MemberPreviousItem.IsEnabled=$controls.Members.SelectedIndex -gt 0
             $controls.MemberNextItem.IsEnabled=$controls.Members.SelectedIndex+1 -lt $controls.Members.Items.Count
             $entry=$controls.Members.SelectedItem
+            if($null -ne $entry){
+                $logical=[string]$entry.path
+                if($state.memberParent -and -not $logical.StartsWith([string]$state.memberParent+' > ',[StringComparison]::Ordinal)){$logical=[string]$state.memberParent+' > '+$logical}
+                $memberPathMenu.Items[0].Tag=$logical;$memberPathMenu.Items[0].IsEnabled=-not [string]::IsNullOrWhiteSpace($logical)
+                try{$physical=Get-BcFilePathCopyOptions $Session $controls.Files.SelectedItem;$memberPathMenu.Items[1].Tag=$physical.A;$memberPathMenu.Items[2].Tag=$physical.B;$memberPathMenu.Items[3].Tag=$physical.Both;for($n=1;$n -lt 4;$n++){$memberPathMenu.Items[$n].IsEnabled=-not [string]::IsNullOrWhiteSpace([string]$memberPathMenu.Items[$n].Tag)}}catch{}
+            }
             Reset-BcMemberSelection
             if($null -ne $entry){
                 $controls.MemberContext.Text=$controls.Selected.Text+' > '+$entry.path+' | '+$entry.conditionLabel
