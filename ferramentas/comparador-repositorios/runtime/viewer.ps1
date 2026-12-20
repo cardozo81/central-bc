@@ -1414,7 +1414,7 @@ function Show-BcComparisonViewer {
             PackageCondition=[string]$controls.PackageFilter.SelectedItem.Key;ReviewPriority=[string]$controls.ReviewFilter.SelectedItem.Key;ScanInvestigation=[string]$controls.InvestigationFilter.SelectedItem.Key;Query=$controls.Query.Text
             IncompleteOnly=[bool]$controls.IncompleteOnly.IsChecked;FolderOnly=[bool]$controls.FolderMode.IsChecked;Directory=$state.directory
             NameOnly=($controls.SearchField.SelectedIndex -eq 1);SearchMode=@('Contains','Exact','Starts','Ends')[$controls.SearchMode.SelectedIndex]
-            CaseSensitive=[bool]$controls.CaseSensitive.IsChecked;HumanReview=[string]$humanFilter.SelectedValue
+            CaseSensitive=[bool]$controls.CaseSensitive.IsChecked;HumanReview=[string]$humanFilter.SelectedItem.Key
         }
     }
     function Update-BcFilterInfo {

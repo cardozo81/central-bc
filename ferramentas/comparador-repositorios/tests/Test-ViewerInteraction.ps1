@@ -454,7 +454,7 @@ try{
         $mark.RaiseEvent([Windows.RoutedEventArgs]::new($reviewClick))
         Assert-True ($controls.Files.SelectedItem.HumanReviewLabel -ceq 'Revisado' -and $controls.Files.SelectedItem.ReviewPriority -ceq 'ReviewHigh') 'Human review is independent of automatic priority'
         $human.SelectedValue='Pending'
-        Assert-True ($controls.Files.Items.Count -eq 0) 'Reviewed file leaves the pending recorte'
+        Assert-True ($controls.Files.Items.Count -eq 0) ("Reviewed file leaves the pending recorte: items={0}; active={1}; selected={2}; marked={3}; status={4}" -f $controls.Files.Items.Count,$viewerState.appliedFilter.HumanReview,$human.SelectedItem.Key,$viewerState.reviewedFiles.Count,$controls.Status.Text)
         $human.SelectedValue='Reviewed'
         Assert-True ($controls.Files.Items.Count -eq 1 -and $controls.Files.Items[0].HumanReviewLabel -ceq 'Revisado') 'Reviewed filter restores the recorded status'
         $controls.Files.SelectedIndex=0
@@ -463,6 +463,19 @@ try{
         $human.SelectedValue='Pending'
         Assert-True ($controls.Files.Items.Count -eq 1) 'Undone review returns to pending'
         $human.SelectedIndex=0
+        if($env:GITHUB_ACTIONS -eq 'true'){
+            $literal="café 漢字" + [char]9 + "     `r`n`nfinal"
+            try{
+                [Windows.Clipboard]::SetText($literal,[Windows.TextDataFormat]::UnicodeText)
+                Assert-True ([Windows.Clipboard]::GetText([Windows.TextDataFormat]::UnicodeText) -ceq $literal) 'Windows clipboard round trip preserves Unicode, spaces and mixed terminators'
+                Write-Host 'PASS native clipboard round trip'
+            }catch{
+                $cause=$_.Exception
+                while($cause.InnerException){$cause=$cause.InnerException}
+                if($cause.HResult -ne -2147221040){throw}
+                Write-Host 'SKIP native clipboard round trip: Windows clipboard busy'
+            }
+        }
         $performanceReport=New-BcPerformanceReport $session
         $window.Show()
         Show-BcPerformanceReportWindow $session $window $performanceReport {param($value) $capturedCopies.Add($value)} {param($scope) @{Directory=$logDirectory}} {
