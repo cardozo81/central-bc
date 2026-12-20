@@ -573,6 +573,9 @@ function Show-BcComparisonViewer {
         if($null -eq $controls[$name]){throw "Missing viewer control: $name"}
     }
     $controls.FilePathMenu=$window.FindResource('FilePathMenu')
+    $memberPathMenu=[Windows.Controls.ContextMenu]::new()
+    foreach($label in @('Copiar caminho lógico do membro','Copiar ZIP físico A','Copiar ZIP físico B','Copiar caminhos ZIP físicos A e B')){$item=[Windows.Controls.MenuItem]::new();$item.Header=$label;[void]$memberPathMenu.Items.Add($item)}
+    $controls.Members.ContextMenu=$memberPathMenu
     $fullHeaders=@{'Corr.'='Correspondências';'ZIP'='Condição do conteúdo ZIP';'Incompleto'='Cobertura de análise incompleta';'EOL'='Terminador de linha';'EOL A'='Terminador de linha do repositório A';'EOL B'='Terminador de linha do repositório B'}
     $headerType=[Windows.Controls.Primitives.DataGridColumnHeader]
     foreach($grid in @($controls.Files,$controls.Split,$controls.Unified,$controls.WorkbookRows,$controls.Members,$controls.UuidRows,$controls.ConfirmedMatches)){
@@ -604,6 +607,29 @@ function Show-BcComparisonViewer {
         }
     })
     $sideMetadata=$window.FindName('SideMetadata')
+    foreach($metadataSide in @('A','B')){
+        $field=$window.FindName('SideMetadata'+$metadataSide)
+        $menu=[Windows.Controls.ContextMenu]::new()
+        foreach($label in @('Copiar caminho completo','Copiar diretório','Copiar caminho relativo','Copiar nome do arquivo')){
+            $item=[Windows.Controls.MenuItem]::new();$item.Header=$label;[void]$menu.Items.Add($item)
+        }
+        $both=[Windows.Controls.MenuItem]::new();$both.Header='Copiar caminhos completos A e B';[void]$menu.Items.Add($both)
+        $menu.Add_Opened({
+            param($sender,$e)
+            $target=$sender.PlacementTarget;$side=[string]$target.Tag.side
+            $full=[string]$target.Tag.full;$relative=[string]$target.Tag.relative
+            $values=@($full,$(if($full){[IO.Path]::GetDirectoryName($full)}else{$null}),$relative,$(if($relative){[IO.Path]::GetFileName($relative)}else{$null}),[string]$target.Tag.both)
+            for($n=0;$n -lt $sender.Items.Count;$n++){$sender.Items[$n].Tag=$values[$n];$sender.Items[$n].IsEnabled=-not [string]::IsNullOrWhiteSpace([string]$values[$n])}
+        })
+        foreach($item in $menu.Items){$item.Add_Click({param($sender,$e)
+            if(-not $sender.IsEnabled){return}
+            try{if($EngineeringClipboard){& $EngineeringClipboard ([string]$sender.Tag)}else{[Windows.Clipboard]::SetText([string]$sender.Tag,[Windows.TextDataFormat]::UnicodeText)};$controls.Status.Text='Informação copiada para a área de transferência.'}catch{$controls.Status.Text='Falha ao copiar informação: '+$_.Exception.Message}
+        })}
+        $field.ContextMenu=$menu
+        $field.Add_PreviewMouseRightButtonDown({param($sender,$e)
+            $sender.Tag=[pscustomobject]@{side=$sender.Name.Substring('SideMetadata'.Length);full=$sender.Tag.full;relative=$sender.Tag.relative;both=$sender.Tag.both}
+        })
+    }
     $window.FindName('ToggleSideMetadata').Add_Click({
         $controls.EvidenceTabs.SelectedItem=$controls.DiffTab
         $sideMetadata.IsExpanded=-not $sideMetadata.IsExpanded
@@ -618,8 +644,11 @@ function Show-BcComparisonViewer {
             $entry=@($Detail.identity.$side | Where-Object {$_})
             $physical=if($entry.Count -eq 1){$entry[0]}
             $exclusive=$Detail.exclusiveFile.side -ceq $side
+            $relative=if($physical){[string]$physical.RelativePath}elseif($exclusive){[string]$Detail.exclusiveFile.path}else{$null}
+            $full=$null
+            if($relative){try{$full=Resolve-BcCopyAbsolutePath ([string]$Session.initial.('root'+$side)) $relative}catch{$full=$null}}
             $values[$side]=[ordered]@{
-                'Caminho'=$physical.RelativePath
+                'Caminho completo'=$full
                 'Tamanho'=$(if($exclusive){$Detail.exclusiveFile.size}else{$Detail.file.('Size'+$side)})
                 'Modificado em'=$physical.LastWriteUtc
                 'SHA-256'=$(if($exclusive){$Detail.exclusiveFile.sha256}else{$Detail.file.('Sha256'+$side)})
@@ -630,6 +659,13 @@ function Show-BcComparisonViewer {
         foreach($side in @('A','B')){
             $field=$window.FindName('SideMetadata'+$side)
             $field.Document.Blocks.Clear()
+            $relative=[string]$values[$side]['Caminho completo']
+            $entry=@($Detail.identity.$side | Where-Object {$_})
+            $relativePath=if($entry.Count -eq 1){[string]$entry[0].RelativePath}elseif($Detail.exclusiveFile.side -ceq $side){[string]$Detail.exclusiveFile.path}else{$null}
+            $fullPath=[string]$values[$side]['Caminho completo']
+            $bothPaths=if($values.A['Caminho completo'] -and $values.B['Caminho completo']){'A: '+$values.A['Caminho completo']+[Environment]::NewLine+'B: '+$values.B['Caminho completo']}else{$null}
+            $field.Tag=[pscustomobject]@{side=$side;full=$fullPath;relative=$relativePath;both=$bothPaths}
+            $field.ToolTip=if($fullPath){$fullPath}elseif($relativePath){'Caminho relativo observado: '+$relativePath}else{'Caminho indisponível para este lado.'}
             if($null -eq $Detail){continue}
             $other=if($side -ceq 'A'){'B'}else{'A'}
             if($Detail.identity.Condition -ceq ('Only'+$other)){
@@ -640,6 +676,7 @@ function Show-BcComparisonViewer {
                 $value=$values[$side][$key]
                 $known=$null -ne $value -and [string]$value -ne ''
                 $display=if(-not $known){'indisponível'}elseif($key -ceq 'Tamanho'){Format-BcViewerSize $value -Exact}elseif($key -ceq 'Modificado em'){Format-BcViewerUtc $value}else{[string]$value}
+                if($key -ceq 'Caminho completo' -and $known -and $display.Length -gt 105){$display=$display.Substring(0,42)+'…'+$display.Substring($display.Length-60)}
                 $run=[Windows.Documents.Run]::new($key+': '+$display)
                 $opposite=$values[$other][$key]
                 if($known -and $null -ne $opposite -and [string]$opposite -ne '' -and $value -cne $opposite){
@@ -1531,6 +1568,20 @@ function Show-BcComparisonViewer {
             foreach($item in $sender.Items){if($item -is [Windows.Controls.MenuItem]){$item.IsEnabled=-not [string]::IsNullOrEmpty([string]$item.Tag)}}
         }catch{$controls.Status.Text='Não foi possível preparar a cópia do caminho: '+$_.Exception.Message}
     })
+    $memberPathMenu.Add_Opened({param($sender,$e)
+        foreach($item in $sender.Items){$item.Tag=$null;$item.IsEnabled=$false}
+        $target=$sender.PlacementTarget
+        if($target -isnot [Windows.Controls.DataGridRow] -or $null -eq $target.DataContext -or -not $controls.Members.Items.Contains($target.DataContext)){return}
+        $entry=$target.DataContext
+        $logical=[string]$entry.path
+        if($state.memberParent -and -not $logical.StartsWith([string]$state.memberParent+' > ',[StringComparison]::Ordinal)){$logical=[string]$state.memberParent+' > '+$logical}
+        $sender.Items[0].Tag=$logical;$sender.Items[0].IsEnabled=-not [string]::IsNullOrWhiteSpace($logical)
+        try{$physical=Get-BcFilePathCopyOptions $Session $controls.Files.SelectedItem;$sender.Items[1].Tag=$physical.A;$sender.Items[2].Tag=$physical.B;$sender.Items[3].Tag=$physical.Both;for($n=1;$n -lt 4;$n++){$sender.Items[$n].IsEnabled=-not [string]::IsNullOrWhiteSpace([string]$sender.Items[$n].Tag)}}catch{}
+    })
+    foreach($item in $memberPathMenu.Items){$item.Add_Click({param($sender,$e)
+        if(-not $sender.IsEnabled){return}
+        try{if($EngineeringClipboard){& $EngineeringClipboard ([string]$sender.Tag)}else{[Windows.Clipboard]::SetText([string]$sender.Tag,[Windows.TextDataFormat]::UnicodeText)};$controls.Status.Text='Localização copiada para a área de transferência.'}catch{$controls.Status.Text='Falha ao copiar localização: '+$_.Exception.Message}
+    })}
     foreach($item in $controls.FilePathMenu.Items){
         if($item -isnot [Windows.Controls.MenuItem]){continue}
         $item.Add_Click({

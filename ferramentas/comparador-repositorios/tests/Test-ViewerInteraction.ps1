@@ -341,6 +341,21 @@ try{
         $textA=[Windows.Documents.TextRange]::new($metadataA.Document.ContentStart,$metadataA.Document.ContentEnd).Text
         $textB=[Windows.Documents.TextRange]::new($metadataB.Document.ContentStart,$metadataB.Document.ContentEnd).Text
         Assert-True ($textA.Contains('sample.skye') -and $textB.Contains('SHA-256:')) 'Bilateral fields display sealed paths and hashes'
+        $fullA=Resolve-BcCopyAbsolutePath ([string]$session.initial.rootA) 'sample.skye'
+        $fullB=Resolve-BcCopyAbsolutePath ([string]$session.initial.rootB) 'sample.skye'
+        Assert-True ($textA.Contains('Caminho completo:') -and $metadataA.ToolTip -ceq $fullA -and $metadataB.ToolTip -ceq $fullB) 'Metadata shows complete observed paths and integral tooltips'
+        $metadataMenu=$metadataA.ContextMenu
+        Assert-True ($metadataMenu.Items.Count -eq 5 -and $metadataMenu.Items[0].Header -ceq 'Copiar caminho completo') 'Metadata contextual copy offers physical path operations'
+        $metadataMenu.PlacementTarget=$metadataA
+        $metadataMenu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent))
+        Assert-True ($metadataMenu.Items[0].IsEnabled -and $metadataMenu.Items[0].Tag -ceq $fullA -and $metadataMenu.Items[4].Tag.Contains('A: '+$fullA) -and $metadataMenu.Items[4].Tag.Contains('B: '+$fullB)) 'Metadata menu resolves clicked side and both complete paths'
+        $copyCount=$capturedCopies.Count
+        $metadataMenu.Items[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+        Assert-True ($capturedCopies.Count -eq $copyCount+1 -and $capturedCopies[$copyCount] -ceq $fullA) 'Metadata contextual copy preserves complete path literal'
+        Assert-True ($metadataMenu.Items[1].Tag -ceq (Split-Path -Parent $fullA) -and $metadataMenu.Items[2].Tag -ceq 'sample.skye' -and $metadataMenu.Items[3].Tag -ceq 'sample.skye') 'Metadata menu exposes directory, relative path and filename'
+        $copyCount=$capturedCopies.Count
+        $metadataMenu.Items[4].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+        Assert-True ($capturedCopies.Count -eq $copyCount+1 -and $capturedCopies[$copyCount] -ceq ('A: '+$fullA+[Environment]::NewLine+'B: '+$fullB)) 'Metadata copies both sides with explicit labels'
         $themeClick=[Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)
         $preserved=$controls.Files.SelectedItem
         $controls.ThemeToggle.RaiseEvent($themeClick)
@@ -672,6 +687,14 @@ try{
             $controls.Files.SelectedItem=@($controls.Files.Items | Where-Object Path -ceq 'packaging.zip')[0]
 
             Assert-True ($controls.Members.Items.Count -eq 100 -and $viewerState.memberTotal -eq 102 -and $controls.MemberNext.IsEnabled) 'ZIP members bounded first page'
+            $memberRow=$controls.Members.Items[0]
+            $controls.Members.SelectedItem=$memberRow;$controls.Members.ScrollIntoView($memberRow);$controls.Members.UpdateLayout()
+            $memberContainer=$controls.Members.ItemContainerGenerator.ContainerFromItem($memberRow)
+            Assert-True ($null -ne $memberContainer -and $null -ne $controls.Members.ContextMenu) 'ZIP member exposes contextual location actions'
+            $memberMenu=$controls.Members.ContextMenu;$memberMenu.PlacementTarget=$memberContainer
+            $memberMenu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent))
+            $zipPhysicalA=Resolve-BcCopyAbsolutePath ([string]$zipSession.initial.rootA) 'packaging.zip'
+            Assert-True ($memberMenu.Items[0].IsEnabled -and $memberMenu.Items[0].Tag -ceq [string]$memberRow.path -and $memberMenu.Items[1].Tag -ceq $zipPhysicalA) 'ZIP menu distinguishes logical member from physical archive path'
             $controls.MemberQuery.Text='pending-no-match'
             $controls.MemberNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.Members.Items.Count -eq 2 -and $viewerState.memberOffset -eq 100 -and -not $viewerState.memberQuery) 'ZIP next page preserves applied filter'
