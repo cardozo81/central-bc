@@ -30,7 +30,7 @@ function Get-ViewerContrast($First,$Second){
 }
 function Assert-ViewerContrast($Window){
     if([Windows.SystemParameters]::HighContrast){return}
-    foreach($pair in @(@('BcText','BcSurface'),@('BcText','BcHeader'),@('BcSecondary','BcSurface'),@('BcSelectionText','BcSelection'),@('BcRemoveText','BcRemove'),@('BcAddText','BcAdd'),@('BcAttentionText','BcAttention'),@('BcMatchText','BcMatch'),@('BcUnknownText','BcUnknown'),@('BcText','BcHover'),@('BcNavigationText','BcNavigation'),@('BcNavigationText','BcNavigationActive'),@('BcAccentText','BcAccent'),@('BcSideAText','BcSideA'),@('BcSideBText','BcSideB'))){
+    foreach($pair in @(@('BcText','BcSurface'),@('BcText','BcHeader'),@('BcSecondary','BcSurface'),@('BcSelectionText','BcSelection'),@('BcRemoveText','BcRemove'),@('BcAddText','BcAdd'),@('BcAttentionText','BcAttention'),@('BcMatchText','BcMatch'),@('BcUnknownText','BcUnknown'),@('BcText','BcHover'),@('BcNavigationText','BcNavigation'),@('BcNavigationText','BcNavigationActive'),@('BcAccentText','BcAccent'),@('BcSideAText','BcSideA'),@('BcSideBText','BcSideB'),@('BcSideHeaderText','BcSideAHeader'),@('BcSideHeaderText','BcSideBHeader'))){
         if((Get-ViewerContrast $Window.Resources[$pair[0]] $Window.Resources[$pair[1]]) -lt 4.5){throw "Text contrast: $($pair -join '/')"}
     }
     foreach($pair in @(@('BcDivider','BcSurface'),@('BcAction','BcSurface'))){
