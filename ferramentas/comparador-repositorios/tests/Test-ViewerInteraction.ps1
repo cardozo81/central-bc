@@ -307,7 +307,7 @@ try{
             foreach($capture in $captures){
                 Set-BcViewerTheme $window $capture.dark
                 Save-BcViewerRender $window $capture.name $capture.width $capture.height $capture.scale
-                Assert-True ($controls.Split.ActualHeight -gt 0 -and $controls.Files.ActualWidth -gt 0) "Visible evidence and file list: $($capture.name)"
+                Assert-True ($controls.Split.ActualHeight -gt 0 -and $controls.Files.ActualWidth -gt 0) "Visible evidence and file list: $($capture.name), window=$($window.Content.ActualHeight), work=$($window.FindName('WorkSurface').ActualHeight), panels=$($window.FindName('ResultsPanels').ActualHeight), tab=$($controls.EvidenceTabs.ActualHeight), toolbar=$($controls.DiffToolbar.ActualHeight), files=$($controls.Files.ActualWidth), diff=$($controls.Split.ActualHeight)"
             }
             Set-BcViewerTheme $window $false
             $window.FindName('SideMetadata').IsExpanded=$true
