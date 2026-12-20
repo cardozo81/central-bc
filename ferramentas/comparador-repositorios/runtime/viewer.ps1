@@ -1691,13 +1691,11 @@ function Show-BcComparisonViewer {
             }
         }
     }
-    function Show-BcClickedDiffCopyMenu($Grid,$Cell){
-        if($diagnosticOnly -or $null -eq $Cell -or $null -eq $Cell.Column){return}
+    function Set-BcDiffCopyMenu($menu,$Grid,$Cell){
+        $menu.Items.Clear()
+        if($diagnosticOnly -or $Cell -isnot [Windows.Controls.DataGridCell] -or $null -eq $Cell.Column){return}
         $row=$Cell.DataContext
-        if($null -eq $row -or -not $Grid.Items.Contains($row)){return}
-        $menu=[Windows.Controls.ContextMenu]::new()
-        $menu.PlacementTarget=$Cell
-        $menu.Background=$window.Resources['BcSurface'];$menu.Foreground=$window.Resources['BcText']
+        if($null -eq $row -or -not $Grid.Items.Contains($row) -or -not $Grid.Columns.Contains($Cell.Column)){return}
         $isSelected=if($Grid -eq $controls.Split){$Grid.SelectedCells.Contains([Windows.Controls.DataGridCellInfo]::new($Cell))}else{$Grid.SelectedItems.Contains($row)}
         if($isSelected){
             foreach($side in @('A','B')){
@@ -1735,7 +1733,6 @@ function Show-BcComparisonViewer {
                 [void]$menu.Items.Add($item)
             }catch{continue}
         }
-        if($menu.Items.Count){$menu.IsOpen=$true}
     }
     foreach($grid in @($controls.Split,$controls.Unified)){
         $grid.Add_PreviewKeyDown({
@@ -1749,19 +1746,40 @@ function Show-BcComparisonViewer {
             param($sender,$e)
             if($sender.Visibility -eq 'Visible'){Update-BcCopySelection $sender}
         })
-        $grid.Add_PreviewMouseRightButtonUp({param($sender,$e)
-            if($diagnosticOnly){return}
-            $node=$e.OriginalSource
-            while($null -ne $node -and $node -isnot [Windows.Controls.DataGridCell]){
-                if($node -is [Windows.Media.Visual] -or $node -is [Windows.Media.Media3D.Visual3D]){$node=[Windows.Media.VisualTreeHelper]::GetParent($node)}
-                elseif($node -is [Windows.FrameworkContentElement]){$node=$node.Parent}
-                else{$node=$null}
+        if($diagnosticOnly){continue}
+        # Let ContextMenuService open the menu from the owning cell. This
+        # handles standard mouse, touchpad and keyboard context-menu gestures.
+        $menu=[Windows.Controls.ContextMenu]::new()
+        $menu.Tag=$grid
+        $menu.SetResourceReference([Windows.Controls.Control]::BackgroundProperty,'BcSurface')
+        $menu.SetResourceReference([Windows.Controls.Control]::ForegroundProperty,'BcText')
+        $menu.Add_Opened({
+            param($sender,$e)
+            try{
+                Set-BcDiffCopyMenu $sender $sender.Tag $sender.PlacementTarget
+            }catch{
+                $sender.Items.Clear()
+                $controls.Status.Text='Falha ao preparar as ações de cópia: '+$_.Exception.Message
             }
-            if($node -is [Windows.Controls.DataGridCell]){
-                try{Show-BcClickedDiffCopyMenu $sender $node;$e.Handled=$true}
-                catch{$controls.Status.Text='Falha ao abrir ações de cópia: '+$_.Exception.Message}
+            if($sender.Items.Count -eq 0){
+                $unavailable=[Windows.Controls.MenuItem]::new()
+                $unavailable.Header='Nenhuma linha capturada nesta célula'
+                $unavailable.IsEnabled=$false
+                [void]$sender.Items.Add($unavailable)
             }
         })
+        $menu.Add_Closed({
+            param($sender,$e)
+            # MenuItem can dispatch Click after the popup starts closing.
+            $clearItems=[Action]{if(-not $sender.IsOpen){$sender.Items.Clear()}}.GetNewClosure()
+            [void]$sender.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background,$clearItems)
+        })
+        foreach($column in $grid.Columns){
+            $baseStyle=if($column.CellStyle){$column.CellStyle}else{$window.FindResource('BcEvidenceCell')}
+            $cellStyle=[Windows.Style]::new([Windows.Controls.DataGridCell],$baseStyle)
+            [void]$cellStyle.Setters.Add([Windows.Setter]::new([Windows.FrameworkElement]::ContextMenuProperty,$menu))
+            $column.CellStyle=$cellStyle
+        }
     }
     foreach($grid in @($controls.Members,$controls.UuidRows,$controls.ConfirmedMatches,$controls.WorkbookRows)){
         $grid.SelectionMode='Extended'

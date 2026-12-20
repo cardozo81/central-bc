@@ -8,6 +8,20 @@ $runtime=Join-Path $PSScriptRoot '../runtime'
 . (Join-Path $runtime 'comparison-worker.ps1')
 . (Join-Path $runtime 'worker-progress.ps1')
 function Assert-True($condition,[string]$message){if(-not $condition){throw $message}}
+function Open-BcDiffCellMenuFixture($Grid,$Row,$Column){
+    $Grid.ScrollIntoView($Row,$Column)
+    $Grid.UpdateLayout()
+    $cell=$Column.GetCellContent($Row)
+    while($null -ne $cell -and $cell -isnot [Windows.Controls.DataGridCell]){
+        $cell=[Windows.Media.VisualTreeHelper]::GetParent($cell)
+    }
+    Assert-True ($null -ne $cell) 'Diff target cell is realized'
+    $menu=[Windows.Controls.ContextMenuService]::GetContextMenu($cell)
+    Assert-True ($null -ne $menu) 'WPF context menu is attached to the diff cell'
+    $menu.PlacementTarget=$cell
+    $menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent))
+    $menu
+}
 function Save-BcViewerRender($Window,[string]$Name,[int]$Width,[int]$Height,[double]$Scale){
     if(-not $env:BC_VIEWER_CAPTURE_DIRECTORY){return}
     [void][IO.Directory]::CreateDirectory($env:BC_VIEWER_CAPTURE_DIRECTORY)
@@ -478,6 +492,47 @@ try{
         }
         $performanceReport=New-BcPerformanceReport $session
         $window.Show()
+        $controls.Files.SelectedIndex=0
+        $controls.EvidenceTabs.SelectedItem=$controls.DiffTab
+        $controls.Mode.SelectedIndex=0
+        $controls.WrapLines.IsChecked=$true
+        $controls.WrapLines.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $window.UpdateLayout()
+        $split=$controls.Split
+        $changed=@($split.Items|Where-Object {$_.kind -ceq 'Aligned'})[0]
+        $context=@($split.Items|Where-Object {$_.kind -ceq 'Context'})[0]
+        Assert-True ($null -ne $changed -and $null -ne $context) 'Split diff has a changed row and folded context'
+        $priorCell=[Windows.Controls.DataGridCellInfo]::new($context,$split.Columns[1])
+        $split.SelectedCells.Clear()
+        $split.SelectedCells.Add($priorCell)
+        foreach($side in @('A','B')){
+            $column=if($side -eq 'A'){$split.Columns[1]}else{$split.Columns[4]}
+            $menu=Open-BcDiffCellMenuFixture $split $changed $column
+            Assert-True ($menu.Items.Count -eq 1 -and $menu.Items[0].Header -ceq ('Copiar linha '+$side)) 'Split menu uses the clicked side of the unselected row'
+            $copyCount=$capturedCopies.Count
+            $menu.Items[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+            Assert-True ($capturedCopies.Count -eq $copyCount+1 -and $capturedCopies[$copyCount] -ceq (Get-BcSplitCapturedLineForCopy $changed -Side $side)) 'Split menu copies the clicked row literally'
+            Assert-True ($split.SelectedCells.Count -eq 1 -and $split.SelectedCells.Contains($priorCell)) 'Context copy preserves the prior selection'
+            $menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::ClosedEvent))
+            $menu.ClearValue([Windows.Controls.ContextMenu]::PlacementTargetProperty)
+        }
+        $menu=Open-BcDiffCellMenuFixture $split $context $split.Columns[1]
+        Assert-True ($menu.Items.Count -eq 1 -and -not $menu.Items[0].IsEnabled) 'Folded context explains why there is no copy action'
+        $menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::ClosedEvent))
+        $menu.ClearValue([Windows.Controls.ContextMenu]::PlacementTargetProperty)
+        $controls.Mode.SelectedIndex=1
+        $window.UpdateLayout()
+        $unified=$controls.Unified
+        $target=@($unified.Items|Where-Object {$_.original -ceq ('after'+[char]10)})[0]
+        Assert-True ($null -ne $target) 'Unified diff has a captured addition'
+        $unified.SelectedItems.Clear()
+        $menu=Open-BcDiffCellMenuFixture $unified $target $unified.Columns[2]
+        Assert-True ($menu.Items.Count -eq 1 -and $menu.Items[0].Header -ceq 'Copiar linha B') 'Unified menu offers the captured side only'
+        $copyCount=$capturedCopies.Count
+        $menu.Items[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+        Assert-True ($capturedCopies.Count -eq $copyCount+1 -and $capturedCopies[$copyCount] -ceq $target.original) 'Unified menu copies the literal addition'
+        $menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::ClosedEvent))
+        $menu.ClearValue([Windows.Controls.ContextMenu]::PlacementTargetProperty)
         Show-BcPerformanceReportWindow $session $window $performanceReport {param($value) $capturedCopies.Add($value)} {param($scope) @{Directory=$logDirectory}} {
             param($reportWindow)
             $click=[Windows.Controls.Primitives.ButtonBase]::ClickEvent
