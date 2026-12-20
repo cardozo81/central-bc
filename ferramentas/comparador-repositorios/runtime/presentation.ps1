@@ -591,20 +591,31 @@ function Get-BcPackageDisplayEntries($Package,[string]$Prefix='',$SegmentPath=$n
 function Get-BcPackageMemberPage {
     param([AllowEmptyCollection()][object[]]$Entries=@(),[string]$Query,
         [ValidateSet('','Equal','Different','OnlyA','OnlyB','ExceptEqual')][string]$Condition='',
-        [ValidateRange(0,1000000)][int]$Offset=0,[ValidateRange(1,500)][int]$Limit=100)
+        [ValidateRange(0,1000000)][int]$Offset=0,[ValidateRange(1,500)][int]$Limit=100,[string]$ParentPath='',$ParentKey=$null)
     $rows=[Collections.Generic.List[object]]::new();$total=0
-    if(-not $Query -and -not $Condition){
-        $total=$Entries.Count
-        for($i=$Offset;$i -lt [Math]::Min($total,$Offset+$Limit);$i++){$rows.Add($Entries[$i])}
-    }else{
-        foreach($entry in $Entries){
+    $unfiltered=-not $Query -and -not $Condition
+    $start=if($unfiltered){$Offset}else{0}
+    $end=if($unfiltered){[Math]::Min($Entries.Count,$Offset+$Limit)}else{$Entries.Count}
+    for($i=$start;$i -lt $end;$i++){
+        $entry=$Entries[$i]
+        if(-not $unfiltered){
             if($Condition -ceq 'ExceptEqual'){if($entry.condition -ceq 'Equal'){continue}}
             elseif($Condition -and $entry.condition -cne $Condition){continue}
-            if($Query -and ([string]$entry.path).IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
-            if($total -ge $Offset -and $rows.Count -lt $Limit){$rows.Add($entry)}
+            if($Query){
+                $path=if($ParentPath){$ParentPath+' > '+$entry.path}else{[string]$entry.path}
+                if($path.IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
+            }
             $total++
+            if($total -le $Offset -or $rows.Count -ge $Limit){continue}
         }
+        if($ParentPath){
+            $child=$entry | Select-Object *
+            $child.path=$ParentPath+' > '+$entry.path
+            if($ParentKey){$child | Add-Member -NotePropertyName evidenceSegmentKey -NotePropertyValue ($ParentKey+'/nestedPackage/entries/'+$i) -Force}
+            $rows.Add($child)
+        }else{$rows.Add($entry)}
     }
+    if($unfiltered){$total=$Entries.Count}
     [pscustomobject]@{rows=$rows.ToArray();total=$total;offset=$Offset}
 }
 function Get-BcLiteralPreviewSections($Preview,[int]$Id,[string]$Label){

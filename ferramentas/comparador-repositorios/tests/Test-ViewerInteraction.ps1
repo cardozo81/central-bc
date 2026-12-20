@@ -550,6 +550,53 @@ try{
             Assert-True ($viewerState.reviewed.Count -eq 0 -and $controls.ReviewInfo.Text.Contains('0/3')) 'Review reversible'
         }
     }finally{if($reviewSession.store){$reviewSession.store.Dispose()}}
+    # One page of siblings puts the internal package on the second results page.
+    foreach($side in @('A','B')){
+        $fixture=Join-Path $root ('nested-'+$side)
+        foreach($folder in @('leaf','middle','outer','repo')){
+            [void][IO.Directory]::CreateDirectory((Join-Path $fixture $folder))
+        }
+        [IO.File]::WriteAllText((Join-Path $fixture 'leaf/leaf.txt'),$side)
+        [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $fixture 'leaf'),(Join-Path $fixture 'middle/deep.zip'))
+        [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $fixture 'middle'),(Join-Path $fixture 'outer/box-z.zip'))
+        $archive=Join-Path $fixture 'repo/outer.zip'
+        [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $fixture 'outer'),$archive)
+        $zip=[IO.Compression.ZipFile]::Open($archive,[IO.Compression.ZipArchiveMode]::Update)
+        try{for($i=0;$i -lt 100;$i++){[void]$zip.CreateEntry(('box-{0:D3}.bin' -f $i))}}
+        finally{$zip.Dispose()}
+    }
+    $nestedSession=New-BcComparisonSession -A (Join-Path $root 'nested-A/repo') -B (Join-Path $root 'nested-B/repo')
+    try{
+        Show-BcComparisonViewer $nestedSession -EngineeringInteractionTest {
+            param($window,$controls,$viewerState)
+            $click=[Windows.Controls.Primitives.ButtonBase]::ClickEvent
+            $controls.Query.Text='outer.zip'
+            $controls.Apply.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $controls.Files.SelectedIndex=0
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            $controls.MemberQuery.Text='box-'
+            $controls.MemberApply.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $controls.MemberNext.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $controls.Members.SelectedItem=@($controls.Members.Items|Where-Object path -ceq 'box-z.zip')[0]
+            Assert-True ($viewerState.memberOffset -eq 100 -and $controls.MemberOpenPackage.Visibility -eq 'Visible') 'Open observed package on second page'
+            $controls.MemberQuery.Text='edited'
+            $controls.MemberOpenPackage.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($controls.Members.Items.Count -eq 1 -and $controls.MemberContext.Text -ceq 'outer.zip > box-z.zip') 'Only direct captured children at first nested level'
+            $controls.MemberCondition.SelectedValue='Different'
+            $controls.Members.SelectedIndex=0
+            $controls.MemberOpenPackage.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $controls.Members.SelectedIndex=0
+            Assert-True ($controls.Members.Items.Count -eq 1 -and $controls.MemberContext.Text.Contains('outer.zip > box-z.zip > deep.zip > leaf.txt') -and $controls.MemberOpenPackage.Visibility -eq 'Collapsed') 'Second nested level and leaf breadcrumb'
+            Assert-True ($controls.MemberEvidence.Text.Contains('REPOSITÓRIO A') -and $controls.MemberEvidence.Text.Contains('REPOSITÓRIO B') -and $controls.MemberOpenDiff.IsEnabled) 'Sealed bilateral member evidence'
+            $controls.MemberOpenDiff.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.DiffTab -and $controls.Sections.SelectedItem.memberPath -ceq 'box-z.zip > deep.zip > leaf.txt') 'Open matching nested diff'
+            $controls.EvidenceTabs.SelectedItem=$controls.MembersTab
+            $controls.MemberBackPackage.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($controls.Members.SelectedItem.path -ceq 'box-z.zip > deep.zip' -and $controls.MemberCondition.SelectedValue -ceq 'Different') 'Restore parent condition and selection'
+            $controls.MemberBackPackage.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Assert-True ($viewerState.memberOffset -eq 100 -and $controls.Members.SelectedItem.path -ceq 'box-z.zip' -and $viewerState.memberQuery -ceq 'box-' -and $controls.MemberQuery.Text -ceq 'edited' -and $viewerState.appliedFilter.Query -ceq 'outer.zip') 'Restore root page, applied search, pending edit and external filter'
+        }
+    }finally{if($nestedSession.store){$nestedSession.store.Dispose()}}
     $imageA=Join-Path $root 'image-A';$imageB=Join-Path $root 'image-B'
     foreach($dir in @($imageA,$imageB)){[void][IO.Directory]::CreateDirectory($dir)}
     $png=[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC')

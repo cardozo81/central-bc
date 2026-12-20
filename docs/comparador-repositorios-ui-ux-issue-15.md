@@ -19,7 +19,7 @@ A matriz relaciona os controles e as projeções em `runtime/viewer.ps1` e `runt
 | UX11 | Detalhes | Diagnóstico, execução, filtros e exportações sob demanda | Xaml, Interaction | Retorno de foco |
 | UX12 | Métricas | Duração efetiva e datas UTC no viewer e log técnico | Presentation, Interaction | Leitura de sessão parcial |
 | UX13 | Acessibilidade | Foco, nomes acessíveis, contraste por tema e metadados selecionáveis | DesignSystem, Interaction | Leitor de tela, alto contraste e 100/125/150% DPI |
-| UX14 | Evidências | Navegação de membros por caminho capturado e propriedades bilaterais de imagem | Presentation, Interaction | Troca de abas, estados vazios e ZIP aninhado |
+| UX14 | Evidências | Entrada por nível nos ZIPs observados, retorno com seleção, página e filtros, diff do membro e propriedades bilaterais de imagem | Presentation, Interaction | Troca de abas, estados vazios e ZIP aninhado |
 
 R02 abrange o layout adaptável e a leitura bilateral. R03 requer acesso a cada recurso inventariado, inclusive por teclado. R04 reúne os recursos cromáticos locais, a navegação de pacotes a partir da evidência capturada e o resumo compacto da sessão.
 
