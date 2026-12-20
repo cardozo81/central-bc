@@ -351,7 +351,7 @@ try{
         Assert-True ($metadataMenu.Items[0].IsEnabled -and $metadataMenu.Items[0].Tag -ceq $fullA -and $metadataMenu.Items[4].Tag.Contains('A: '+$fullA) -and $metadataMenu.Items[4].Tag.Contains('B: '+$fullB)) 'Metadata menu resolves clicked side and both complete paths'
         $copyCount=$capturedCopies.Count
         $metadataMenu.Items[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
-        Assert-True ($capturedCopies.Count -eq $copyCount+1 -and $capturedCopies[$copyCount] -ceq $fullA) 'Metadata contextual copy preserves complete path literal'
+        Assert-True ($capturedCopies.Count -eq $copyCount+1 -and $capturedCopies[$copyCount] -ceq $fullA) ('Metadata contextual copy preserves complete path literal; count='+$capturedCopies.Count+' expected='+($copyCount+1)+' copied='+$(if($capturedCopies.Count -gt $copyCount){[string]$capturedCopies[$copyCount]}else{'<none>'})+' status='+$controls.Status.Text)
         Assert-True ($metadataMenu.Items[1].Tag -ceq (Split-Path -Parent $fullA) -and $metadataMenu.Items[2].Tag -ceq 'sample.skye' -and $metadataMenu.Items[3].Tag -ceq 'sample.skye') 'Metadata menu exposes directory, relative path and filename'
         $copyCount=$capturedCopies.Count
         $metadataMenu.Items[4].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
