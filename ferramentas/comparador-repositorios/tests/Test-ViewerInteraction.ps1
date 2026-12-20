@@ -418,6 +418,7 @@ try{
         $controls.Files.SelectedIndex=-1;$controls.Files.SelectedIndex=0
         Assert-True ($controls.Mode.SelectedIndex -eq 1 -and $controls.Unified.ItemsSource.Count -gt 0) 'User diff mode survives reselection'
         $performanceReport=New-BcPerformanceReport $session
+        $window.Show()
         Show-BcPerformanceReportWindow $session $window $performanceReport {param($value) $capturedCopies.Add($value)} {param($scope) @{Directory=$logDirectory}} {
             param($reportWindow)
             $click=[Windows.Controls.Primitives.ButtonBase]::ClickEvent

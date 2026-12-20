@@ -221,7 +221,7 @@ function New-BcComparisonSession {
         }
         if($null -eq $state.initial -or $state.incomplete -ne 0 -or $CancellationToken.IsCancellationRequested){throw 'Session cannot be sealed.'}
         $store.Seal($state.initial.pairCount)
-            $state.final | Add-Member -NotePropertyName sessionClock -NotePropertyValue ([pscustomobject]@{startedUtc=$sessionStartedUtc;finishedUtc=[DateTime]::UtcNow;elapsedMs=$clock.Elapsed.TotalMilliseconds})
+        $state.final | Add-Member -NotePropertyName sessionClock -NotePropertyValue ([pscustomobject]@{startedUtc=$sessionStartedUtc;finishedUtc=[DateTime]::UtcNow;elapsedMs=$clock.Elapsed.TotalMilliseconds})
         $keep=$true
         [pscustomobject]@{contractVersion=1;id=$id;status='ObservedStable';publishable=$false;initial=$state.initial;final=$state.final;observedCount=$state.count;counts=$store.Counts();store=$store;storageMode=$storageMode;workspaceDirectory=$workspacePath;payloadBytes=$store.PayloadBytes;logicalPayloadBytes=$store.LogicalPayloadBytes;maxEvidenceBytes=$MaxEvidenceBytes;supplementaryDiagnostics=$state.supplementary.ToArray();diagnostic='Experimental in-process session only; dispose when finished.'}
     }catch{

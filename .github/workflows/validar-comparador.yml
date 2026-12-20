@@ -122,6 +122,28 @@ jobs:
             }
             if ($LASTEXITCODE -ne 0) { throw "$test failed" }
           }
+      - name: Compare elapsed time with the pre-instrumentation build
+        if: github.ref_name == 'feat/comparador-ui-ux-design-system' && matrix.shell == 'pwsh'
+        timeout-minutes: 4
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'bc-report-benchmark'
+          New-Item -ItemType Directory $root | Out-Null
+          $archive = Join-Path $root 'baseline.zip'
+          git archive --format=zip --output=$archive 8d5e580
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot archive benchmark baseline' }
+          $baseline = Join-Path $root 'baseline'
+          Expand-Archive -LiteralPath $archive -DestinationPath $baseline
+          $fixture = Join-Path $root 'fixture'
+          $tests = Resolve-Path ferramentas/comparador-repositorios/tests/Measure-PerformanceReportOverhead.ps1
+          $currentRuntime = Resolve-Path ferramentas/comparador-repositorios/runtime
+          $before = pwsh -NoProfile -File $tests -Runtime (Join-Path $baseline 'ferramentas/comparador-repositorios/runtime') -Fixture $fixture -CreateFixture
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline benchmark failed' }
+          $after = pwsh -NoProfile -File $tests -Runtime $currentRuntime -Fixture $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Instrumented benchmark failed' }
+          $result = [ordered]@{baseline=($before | ConvertFrom-Json);current=($after | ConvertFrom-Json)}
+          $summary = $result | ConvertTo-Json -Depth 5 -Compress
+          Write-Host "::notice title=Performance benchmark::$summary"
+          $summary | Set-Content -Encoding utf8 (Join-Path (Join-Path $env:RUNNER_TEMP 'viewer-dpi') 'benchmark.json')
       - name: Preserve synthetic WPF renders
         if: github.ref_name == 'feat/comparador-ui-ux-design-system' && matrix.shell == 'pwsh'
         uses: actions/upload-artifact@v4
