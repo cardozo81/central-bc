@@ -379,6 +379,11 @@ try{
         $controls.FoldContext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $copyRows=@($controls.Split.Items|Where-Object {$null -ne $_.lineA} | Select-Object -First 2)
         Assert-True ($copyRows.Count -eq 2) 'Representative split copy rows are available'
+        # On the unshown test window, initialize the distinct WPF column slots
+        # before populating SelectedCells programmatically.
+        for($columnIndex=0;$columnIndex -lt $controls.Split.Columns.Count;$columnIndex++){
+            $controls.Split.Columns[$columnIndex].DisplayIndex=$columnIndex
+        }
         $controls.Split.SelectedCells.Clear()
         $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[1],$controls.Split.Columns[1]))
         $controls.Split.SelectedCells.Add([Windows.Controls.DataGridCellInfo]::new($copyRows[0],$controls.Split.Columns[1]))
