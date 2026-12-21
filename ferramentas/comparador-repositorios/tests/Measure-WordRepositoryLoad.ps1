@@ -29,6 +29,7 @@ $legacyA=New-LegacyDocFixture -Text ('Prazo de 12 meses'+$legacyContext) -Note '
 $legacyB=New-LegacyDocFixture -Text ('Prazo de 24 meses'+$legacyContext) -Note 'Nota'
 $shapeA=New-LegacyDocFixture -Text 'Imagem' -ShapeX 100 -Picture64 $png -AnchoredPicture
 $shapeB=New-LegacyDocFixture -Text 'Imagem' -ShapeX 120 -Picture64 $png -AnchoredPicture
+$boxHead='Primeira caixa'+[char]13
 $corpus=@(
     @{Name='00-text.docx';A=$modernA;B=$modernB},
     @{Name='01-text.doc';A=$legacyA;B=$legacyB},
@@ -43,7 +44,8 @@ $corpus=@(
     @{Name='08-drawing.docx';A=(New-WordDrawingFixture);B=(New-WordDrawingFixture -X 98000)},
     @{Name='09-other.txt';A=[Text.Encoding]::UTF8.GetBytes('linha A');B=[Text.Encoding]::UTF8.GetBytes('linha B')},
     @{Name='10-boxes.docx';A=(New-WordChainedFixture);B=(New-WordChainedFixture -Reverse)},
-    @{Name='11-boxes.doc';A=(New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText 'A');B=(New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText 'B')},
+    @{Name='11-boxes.doc';A=(New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText ($boxHead+'Texto A') -BoxBreak $boxHead.Length -BoxGroup);
+        B=(New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText ($boxHead+'Texto B') -BoxBreak $boxHead.Length -BoxGroup -ReusableBoxSentinel)},
     @{Name='12-table.docx';A=(New-WordStyledTableResidualFixture);B=(New-WordStyledTableResidualFixture -Fill 'FFAA33' -NestedText 'Interna alterada')},
     @{Name='13-group.doc';A=(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1);B=(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1 -GroupRotation 45)}
 )

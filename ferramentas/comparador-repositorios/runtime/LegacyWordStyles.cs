@@ -6,7 +6,8 @@ namespace CentralBC.Comparator {
     public static partial class LegacyWord {
         private sealed class WordStyle {
             public int Parent,Kind,BuiltIn;
-            public SortedDictionary<string,string> Paragraph,Character;
+            public SortedDictionary<string,string> Paragraph,Character,Row;
+            public bool TableConditions;
         }
 
         private sealed class LegacyStyles {
@@ -17,6 +18,7 @@ namespace CentralBC.Comparator {
             public bool Incomplete {get;private set;}
             public LegacyList[] Lists=new LegacyList[0];
             public bool ListsIncomplete {get;private set;}
+            public bool TableStylesIncomplete {get;private set;}
 
             public LegacyStyles(WordStyle[] definitions=null){
                 this.definitions=definitions??new WordStyle[0];
@@ -71,10 +73,12 @@ namespace CentralBC.Comparator {
                     chain.Add(definitions[current]);
                     current=definitions[current].Parent;
                 }
-                var result=new WordStyle{Paragraph=NewWordPropertyMap(),Character=NewWordPropertyMap()};
+                var result=new WordStyle{Paragraph=NewWordPropertyMap(),Character=NewWordPropertyMap(),Row=NewWordPropertyMap()};
                 for(int i=chain.Count-1;i>=0;i--){
                     ApplyWordProperties(result.Paragraph,chain[i].Paragraph);
                     ApplyWordProperties(result.Character,chain[i].Character);
+                    ApplyWordProperties(result.Row,chain[i].Row);
+                    result.TableConditions|=chain[i].TableConditions;
                 }
                 int builtIn=definitions[index].BuiltIn;
                 if(kind==1 && builtIn>=1 && builtIn<=9)result.Paragraph["Nivel do titulo"]=builtIn.ToString();
@@ -108,6 +112,21 @@ namespace CentralBC.Comparator {
                 return FormatWordProperties(effective);
             }
 
+            public string TableRowFormat(FormatSpan row){
+                WordStyle style=null;
+                // Zero/no style is also used for the default table style.
+                if(row.TableStyle>0 && row.TableStyle<4095){
+                    style=Resolve(row.TableStyle,3);
+                    if(style==null)TableStylesIncomplete=true;
+                }
+                if(row.TableConditions || style!=null && style.TableConditions)TableStylesIncomplete=true;
+                if(style==null && row.RowProperties==null)return "";
+                var effective=NewWordPropertyMap();
+                ApplyWordProperties(effective,style==null?null:style.Row);
+                ApplyWordProperties(effective,row.RowProperties);
+                return FormatWordProperties(effective);
+            }
+
             public string CharacterFormat(FormatSpan paragraph,FormatSpan run){
                 var paragraphStyle=Resolve(paragraph==null||paragraph.Style<0?0:paragraph.Style,1);
                 var runStyle=Resolve(run==null?-1:run.Style,2);
@@ -134,7 +153,7 @@ namespace CentralBC.Comparator {
                 int end=offset+bytes;
                 int kindAndParent=U16(source,offset+2),blocks=U16(source,offset+4)&15;
                 int kind=kindAndParent&15;
-                if(kind==1 || kind==2){
+                if(kind==1 || kind==2 || kind==3){
                     var style=new WordStyle{Kind=kind,Parent=kindAndParent>>4,BuiltIn=U16(source,offset)&4095};
                     int name=offset+fixedSize,characters=U16(source,name);
                     int pos=name+2+2*(characters+1);
@@ -143,7 +162,14 @@ namespace CentralBC.Comparator {
                         Require(pos<=end-2,"Truncated DOC style properties.");
                         int size=U16(source,pos);pos+=2;
                         Require(size<=end-pos,"Invalid DOC style properties.");
-                        if(kind==1 && j==0 && size>=2)style.Paragraph=DecodeFormatting(source,pos+2,pos+size).Properties;
+                        if(kind==3 && j==0){
+                            try{
+                                var table=DecodeFormatting(source,pos,pos+size);
+                                style.Row=table.RowProperties;
+                                style.TableConditions=table.TableConditions;
+                            }catch(System.IO.InvalidDataException){style.TableConditions=true;}
+                        }
+                        else if(kind==1 && j==0 && size>=2)style.Paragraph=DecodeFormatting(source,pos+2,pos+size).Properties;
                         else if((kind==1 && j==1) || (kind==2 && j==0))style.Character=DecodeFormatting(source,pos,pos+size).Properties;
                         pos+=size+(size&1);
                     }

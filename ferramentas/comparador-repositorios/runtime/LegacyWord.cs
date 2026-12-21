@@ -22,6 +22,8 @@ namespace CentralBC.Comparator {
         public string Objects {get;internal set;}
         public string Preview {get;internal set;}
         public string TableLocation {get;internal set;}
+        public string TextBoxLocation {get;internal set;}
+        internal int SourceStart {get;set;}
     }
     public sealed class LegacyWordRun {
         public int Start {get;internal set;}
@@ -52,7 +54,10 @@ namespace CentralBC.Comparator {
             public int PictureOffset=-1;
             public int TableDepth;
             public bool InTable,RowEnd,InnerCellEnd,InnerRowEnd;
-            public string[] CellGeometry;
+            public string[] CellGeometry,CellShading;
+            public SortedDictionary<string,string> RowProperties;
+            public int TableStyle=-1;
+            public bool TableConditions;
         }
         private sealed class TablePosition {
             public readonly int Number;
@@ -66,13 +71,18 @@ namespace CentralBC.Comparator {
                 Paragraphs.Add(paragraph);Columns.Add(Column-1);
                 if(cellEnd)Column++;
             }
-            public void NextRow(string[] geometry){
-                if(geometry!=null){
-                    for(int i=0;i<Paragraphs.Count;i++){
-                        if(Columns[i]>=geometry.Length)continue;
-                        var paragraph=Paragraphs[i];
-                        paragraph.Format=(paragraph.Format+"\n"+geometry[Columns[i]]).Trim();
-                    }
+            public void NextRow(FormatSpan row,LegacyStyles styles){
+                string rowFormat=styles.TableRowFormat(row);
+                for(int i=0;i<Paragraphs.Count;i++){
+                    int column=Columns[i];
+                    string geometry=row.CellGeometry!=null && column<row.CellGeometry.Length?row.CellGeometry[column]:null;
+                    string shading=row.CellShading!=null && column<row.CellShading.Length?row.CellShading[column]:null;
+                    var paragraph=Paragraphs[i];
+                    if(rowFormat.Length==0 && geometry==null && shading==null)continue;
+                    if(rowFormat.Length>0)paragraph.Format+="\n"+rowFormat;
+                    if(geometry!=null)paragraph.Format+="\n"+geometry;
+                    if(shading!=null)paragraph.Format+="\n"+shading;
+                    paragraph.Format=paragraph.Format.TrimStart('\n');
                 }
                 Row++;Column=1;Paragraphs.Clear();Columns.Clear();
             }
@@ -344,6 +354,23 @@ namespace CentralBC.Comparator {
                     }
                 }
             }
+            public IEnumerable<KeyValuePair<int,string>> AnchoredShapes(int root){
+                var pending=new Stack<KeyValuePair<int,string>>();
+                pending.Push(new KeyValuePair<int,string>(root,""));
+                int count=0;
+                while(pending.Count>0){
+                    token.ThrowIfCancellationRequested();
+                    Require(++count<=24000,"DOC text shape chain budget exceeded.");
+                    var item=pending.Pop();
+                    yield return item;
+                    OfficeShape shape;
+                    if(!shapes.TryGetValue(item.Key,out shape))continue;
+                    for(int i=shape.Children.Count-1;i>=0;i--){
+                        string child="elemento "+(i+1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        pending.Push(new KeyValuePair<int,string>(shape.Children[i],item.Value.Length==0?child:item.Value+" / "+child));
+                    }
+                }
+            }
             public int TextId(int shape){
                 int id;
                 return textBindings.TryGetValue(shape,out id)?id:0;
@@ -503,14 +530,24 @@ namespace CentralBC.Comparator {
                 string story=logicalText.Substring(start,length);
                 if(index==6 || index==7){
                     try{
-                        int textIndex=index==6?56:58,anchorIndex=index==6?40:41;
-                        var boxes=ReadTextBoxes(ReadFibTable(word,table,pairs,textIndex),ReadFibTable(word,table,pairs,anchorIndex),length,anchored,token);
+                        int textIndex=index==6?56:58,anchorIndex=index==6?40:41,breakIndex=index==6?75:76;
+                        var boxes=ReadTextBoxes(ReadFibTable(word,table,pairs,textIndex),ReadFibTable(word,table,pairs,anchorIndex),
+                            ReadFibTable(word,table,pairs,breakIndex),length,anchored,token);
                         if(boxes.Count!=0){
                             int order=0;
                             foreach(var box in boxes){
                                 string label=labels[index]+" "+(++order);
                                 AddStory(stories,label,story.Substring(box.Start,box.End-box.Start),false,start+box.Start,characterSpans,paragraphSpans,pictures,styles,token);
-                                stories[stories.Count-1].Anchor=box.Anchor;
+                                var captured=stories[stories.Count-1];
+                                captured.Anchor=box.Anchor;
+                                if(box.SegmentStarts!=null){
+                                    foreach(var paragraph in captured.Paragraphs){
+                                        int position=BoxPosition(box.SegmentStarts,paragraph.SourceStart-start,true)-1;
+                                        if(position>=0 && position<box.LinkedAnchors.Count)
+                                            paragraph.TextBoxLocation="posição "+(position+1)+" · "+box.LinkedAnchors[position];
+                                    }
+                                    captured.Anchor=null;
+                                }
                                 if(box.Sequence!=null)sections[label+" / Ancoras da cadeia"]=box.Sequence;
                             }
                             continue;
@@ -553,6 +590,7 @@ namespace CentralBC.Comparator {
                     AddStory(stories,labels[index],story,index==4,start,characterSpans,paragraphSpans,pictures,styles,token);
                 }
             }
+            if(styles.TableStylesIncomplete)diagnostics.Add("DOC: estilo ou condição de tabela parcialmente interpretados.");
             if(styles.ListsIncomplete)diagnostics.Add("DOC: nivel de lista sem definicao verificada.");
             if(styles.Incomplete)diagnostics.Add("DOC: heranca de um ou mais estilos indisponivel.");
             if(pictures.Incomplete)diagnostics.Add("DOC: uma ou mais imagens inline indisponiveis ou em formato nao suportado.");
@@ -606,7 +644,7 @@ namespace CentralBC.Comparator {
             var runs=new List<LegacyWordRun>();
             var fields=new Stack<FieldProjection>();
             var objects=new List<string>();
-            int hidden=0,tableCount=0;
+            int hidden=0,tableCount=0,paragraphStart=firstCp;
             var tables=new List<TablePosition>();
             FormatSpan paragraphProperties=null,lastChp=null,lastPap=null;
             string preview=null,characterFormat=null;
@@ -644,7 +682,8 @@ namespace CentralBC.Comparator {
                     continue;
                 }
                 if(ch=='\r' || ch==0x07){
-                    AddParagraph(result,tables,ref tableCount,paragraphProperties,ch==0x07,text,runs,objects,preview,styles);
+                    AddParagraph(result,tables,ref tableCount,paragraphProperties,ch==0x07,text,runs,objects,preview,styles,paragraphStart);
+                    paragraphStart=cp+1;
                     text.Length=0;runs.Clear();objects.Clear();paragraphProperties=null;preview=null;
                     continue;
                 }
@@ -657,11 +696,11 @@ namespace CentralBC.Comparator {
                 text.Append(ch==0x0b?'\u2028':ch);
             }
             if(text.Length>0 || objects.Count>0 || result.Count==0)
-                AddParagraph(result,tables,ref tableCount,paragraphProperties,false,text,runs,objects,preview,styles);
+                AddParagraph(result,tables,ref tableCount,paragraphProperties,false,text,runs,objects,preview,styles,paragraphStart);
             return result.ToArray();
         }
         private static void AddParagraph(List<LegacyWordParagraph> result,List<TablePosition> tables,ref int tableCount,
-            FormatSpan properties,bool cellMark,StringBuilder text,List<LegacyWordRun> runs,List<string> objects,string preview,LegacyStyles styles){
+            FormatSpan properties,bool cellMark,StringBuilder text,List<LegacyWordRun> runs,List<string> objects,string preview,LegacyStyles styles,int paragraphStart){
             int depth=properties==null?0:properties.TableDepth;
             if(depth==0 && properties!=null && properties.InTable)depth=1;
             while(tables.Count>depth)tables.RemoveAt(tables.Count-1);
@@ -671,11 +710,11 @@ namespace CentralBC.Comparator {
             if(!rowEnd || text.Length>0 || objects.Count>0){
                 Require(result.Count<12000,"DOC paragraph budget exceeded.");
                 var paragraph=new LegacyWordParagraph{Text=text.ToString(),Format=styles.ParagraphFormat(properties),
-                    Runs=runs.ToArray(),Objects=String.Join("\n",objects.ToArray()),Preview=preview};
+                    Runs=runs.ToArray(),Objects=String.Join("\n",objects.ToArray()),Preview=preview,SourceStart=paragraphStart};
                 if(table!=null)table.Add(paragraph,cellMark||properties.InnerCellEnd);
                 result.Add(paragraph);
             }
-            if(rowEnd)table.NextRow(properties.CellGeometry);
+            if(rowEnd)table.NextRow(properties,styles);
         }
         private static List<FormatSpan> ReadFormatting(byte[] word,byte[] plc,List<Piece> pieces,bool paragraph,Lazy<byte[]> dataStream,CancellationToken token){
             var spans=new List<FormatSpan>();
@@ -730,7 +769,8 @@ namespace CentralBC.Comparator {
                             Format=info.Format,Deleted=info.Deleted,Inserted=info.Inserted,
                             PictureOffset=info.PictureOffset,NonPictureObject=info.NonPictureObject,
                             Properties=info.Properties,Style=info.Style,TableDepth=info.TableDepth,InTable=info.InTable,RowEnd=info.RowEnd,
-                            InnerCellEnd=info.InnerCellEnd,InnerRowEnd=info.InnerRowEnd,CellGeometry=info.CellGeometry
+                            InnerCellEnd=info.InnerCellEnd,InnerRowEnd=info.InnerRowEnd,CellGeometry=info.CellGeometry,
+                            RowProperties=info.RowProperties,CellShading=info.CellShading,TableStyle=info.TableStyle,TableConditions=info.TableConditions
                         });
                         Require(spans.Count<=60000,"DOC formatting run budget exceeded.");
                     }
@@ -742,6 +782,7 @@ namespace CentralBC.Comparator {
         }
         private static FormatSpan DecodeFormatting(byte[] word,int pos,int end){
             var result=new FormatSpan();
+            SortedDictionary<string,string> row=null;
             var values=new SortedDictionary<string,string>(StringComparer.Ordinal);
             while(pos<end){
                 Require(pos<=end-2,"Truncated DOC formatting opcode.");
@@ -754,7 +795,27 @@ namespace CentralBC.Comparator {
                     size=checked(1+U16(word,pos));
                     Require(pos<=end-size,"Invalid DOC table modifier length.");
                 }else size=SprmOperandSize(word,pos,end,code);
+                if(code==0x9407 || code==0x9601 || code==0x9602 || code==0x3403 || code==0x3466 || code==0x3404){
+                    if(row==null)row=NewWordPropertyMap();
+                    switch(code){
+                        case 0x9407:
+                            int height=unchecked((short)U16(word,pos));
+                            if(height==0)row["Altura da linha"]="automática";
+                            else row["Altura da linha"]=Math.Abs(height)+" twips ("+(height<0?"exata":"mínima")+")";
+                            break;
+                        case 0x9601:row["Recuo da linha"]=unchecked((short)U16(word,pos))+" twips";break;
+                        case 0x9602:row["Espaço entre células"]=2*U16(word,pos)+" twips";break;
+                        case 0x3403:case 0x3466:row["Divisão da linha entre páginas"]=word[pos]==0?"permitida":"bloqueada";break;
+                        case 0x3404:row["Linha de cabeçalho"]=word[pos]==0?"não":"sim";break;
+                    }
+                }
                 switch(code){
+                    case 0xd66a:result.TableConditions=true;break;
+                    case 0x563a:result.TableStyle=U16(word,pos);break;
+                    case 0xd612:case 0xd616:case 0xd60c:
+                        if(result.CellShading==null)result.CellShading=new string[63];
+                        ApplyCellShading(result.CellShading,word,pos+1,pos+size,code==0xd612?0:code==0xd616?22:44);
+                        break;
                     case 0x0800:result.Deleted=word[pos]==1;break;
                     case 0x0801:result.Inserted=word[pos]==1;break;
                     case 0x6a03:result.PictureOffset=I32(word,pos);break;
@@ -794,8 +855,24 @@ namespace CentralBC.Comparator {
             }
             Require(result.TableDepth>=0 && result.TableDepth<=63,"Invalid DOC table nesting.");
             result.Properties=values;
+            result.RowProperties=row;
             result.Format=FormatWordProperties(values);
             return result;
+        }
+        private static void ApplyCellShading(string[] cells,byte[] data,int start,int end,int first){
+            int length=end-start;
+            Require(length>=0 && length%10==0 && length/10<=22,"Invalid DOC row shading table.");
+            for(int i=0;i<length/10 && first+i<cells.Length;i++){
+                int offset=start+i*10,pattern=U16(data,offset+8);
+                int foreground=I32(data,offset),background=I32(data,offset+4);
+                if(pattern==0 && foreground==-1 && background==-1)continue;
+                cells[first+i]="Sombreamento: fundo "+DocColor(background)+
+                    (pattern==0?" (sólido)":"; padrão "+pattern+"; frente "+DocColor(foreground));
+            }
+        }
+        private static string DocColor(int value){
+            if(((uint)value>>24)!=0)return "automático";
+            return "#"+(value&255).ToString("X2")+((value>>8)&255).ToString("X2")+((value>>16)&255).ToString("X2");
         }
         private static string[] ReadCellGeometry(byte[] data,int start,int end){
             Require(start<end,"Missing DOC row cell count.");
@@ -818,9 +895,10 @@ namespace CentralBC.Comparator {
         private sealed class TextBoxRange {
             public int Start,End,Drawing,Position=int.MaxValue;
             public string Anchor,Sequence;
-            public readonly SortedDictionary<int,int> LinkedAnchors=new SortedDictionary<int,int>();
+            public int[] SegmentStarts;
+            public readonly SortedDictionary<int,string> LinkedAnchors=new SortedDictionary<int,string>();
         }
-        private static List<TextBoxRange> ReadTextBoxes(byte[] plc,byte[] anchors,int length,AnchoredPictures drawings,CancellationToken token){
+        private static List<TextBoxRange> ReadTextBoxes(byte[] plc,byte[] anchors,byte[] breaks,int length,AnchoredPictures drawings,CancellationToken token){
             var output=new List<TextBoxRange>();
             if(plc.Length==0)return output;
             const int recordSize=22;
@@ -832,8 +910,13 @@ namespace CentralBC.Comparator {
             for(int i=0;i<count;i++){
                 token.ThrowIfCancellationRequested();
                 int first=I32(plc,4*i),last=I32(plc,4*(i+1)),record=records+recordSize*i;
-                Require(first>=0 && first<=last && last<=length+2,"Invalid textbox character positions.");
-                if(U16(plc,record+8)!=0 || first>=Math.Min(last,length))continue;
+                Require(first>=0 && first<=length && first<=last,"Invalid textbox character positions.");
+                // Word can put a document-wide terminal CP after the final reusable record.
+                // That entry has no live textbox text.
+                bool terminal=i==count-1 && first>=length-1 && I32(plc,record)==-1 && I32(plc,record+14)==0;
+                if(terminal || U16(plc,record+8)!=0)continue;
+                Require(last<=length+2,"Live textbox extends past its story.");
+                if(first>=Math.Min(last,length))continue;
                 var range=new TextBoxRange{Start=first,End=Math.Min(last,length),Drawing=I32(plc,record+14)};
                 ranges[i]=range;output.Add(range);
                 if(range.Drawing>0){
@@ -844,36 +927,82 @@ namespace CentralBC.Comparator {
             Require(I32(plc,count*4)>=length,"Unindexed DOC textbox text.");
             if(anchors.Length!=0){
                 Require(anchors.Length>=4 && (anchors.Length-4)%30==0 && (anchors.Length-4)/30<=12000,"Invalid shape anchor table.");
-                int total=(anchors.Length-4)/30,firstRecord=(total+1)*4;
+                int total=(anchors.Length-4)/30,firstRecord=(total+1)*4,visits=0;
                 for(int i=0;i<total;i++){
                     token.ThrowIfCancellationRequested();
                     int cp=I32(anchors,4*i),shape=I32(anchors,firstRecord+26*i);
                     Require(cp>=0 && cp<int.MaxValue && cp<=I32(anchors,4*(i+1)),"Invalid textbox anchor position.");
-                    int textId=drawings==null?0:drawings.TextId(shape);
-                    TextBoxRange range;
-                    if(textId==0){
-                        if(ids.TryGetValue(shape,out range))range.Position=Math.Min(range.Position,cp);
-                    }else{
-                        int story=(int)((uint)textId>>16)-1,sequence=textId&65535;
-                        Require(story>=0 && story<ranges.Length && ranges[story]!=null,"Dangling textbox story reference.");
-                        range=ranges[story];
-                        Require(sequence<12000 && !range.LinkedAnchors.ContainsKey(sequence),"Duplicate textbox continuation.");
-                        range.LinkedAnchors.Add(sequence,cp+1);
-                        if(sequence==0)range.Position=cp;
+                    var family=drawings==null?new[]{new KeyValuePair<int,string>(shape,"")}:drawings.AnchoredShapes(shape);
+                    foreach(var item in family){
+                        Require(++visits<=24000,"DOC text shape association budget exceeded.");
+                        int textId=drawings==null?0:drawings.TextId(item.Key);
+                        TextBoxRange range;
+                        string location="âncora no caractere "+(cp+1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        if(item.Value.Length>0)location+=" / "+item.Value;
+                        if(textId==0){
+                            if(ids.TryGetValue(item.Key,out range) && cp<range.Position){
+                                range.Position=cp;range.Anchor=location;
+                            }
+                        }else{
+                            int story=(int)((uint)textId>>16)-1,sequence=textId&65535;
+                            Require(story>=0 && story<ranges.Length && ranges[story]!=null,"Dangling textbox story reference.");
+                            range=ranges[story];
+                            Require(sequence<12000 && !range.LinkedAnchors.ContainsKey(sequence),"Duplicate textbox continuation.");
+                            range.LinkedAnchors.Add(sequence,location);
+                            if(sequence==0){range.Position=cp;range.Anchor=location;}
+                        }
                     }
                 }
             }
+            int[] positions=ReadTextBoxBreaks(breaks,length,token);
             foreach(var box in output){
                 var sequence=new List<string>();
                 foreach(var entry in box.LinkedAnchors){
                     Require(entry.Key==sequence.Count,"Missing textbox continuation.");
-                    sequence.Add(entry.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    sequence.Add(entry.Value);
                 }
-                if(sequence.Count>1)box.Sequence=String.Join(" → ",sequence.ToArray());
-                if(box.Position!=int.MaxValue)box.Anchor="âncora no caractere "+(box.Position+1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if(sequence.Count>1){
+                    box.Sequence=String.Join(" → ",sequence.ToArray());
+                    if(positions.Length>0){
+                        int first=BoxPosition(positions,box.Start,false);
+                        Require(first<=positions.Length-sequence.Count && positions[first]==box.Start,"Textbox segments missing from the break table.");
+                        var starts=new int[sequence.Count];
+                        for(int i=0;i<starts.Length;i++){
+                            starts[i]=positions[first+i];
+                            Require(starts[i]<box.End,"Textbox break outside the linked story.");
+                        }
+                        box.SegmentStarts=starts;
+                    }
+                }
             }
             output.Sort((a,b)=>a.Position==b.Position?a.Start.CompareTo(b.Start):a.Position.CompareTo(b.Position));
             return output;
+        }
+        private static int BoxPosition(int[] values,int cp,bool afterEqual){
+            int first=0,last=values.Length;
+            while(first<last){
+                int mid=first+(last-first)/2;
+                if(values[mid]<cp || afterEqual && values[mid]==cp)first=mid+1;
+                else last=mid;
+            }
+            return first;
+        }
+        private static int[] ReadTextBoxBreaks(byte[] plc,int length,CancellationToken token){
+            if(plc.Length==0)return new int[0];
+            const int descriptorSize=6;
+            Require(plc.Length>=4 && (plc.Length-4)%(4+descriptorSize)==0,"Invalid textbox break table.");
+            int count=(plc.Length-4)/(4+descriptorSize);
+            Require(count<=12000,"Textbox break budget exceeded.");
+            var positions=new int[count];
+            int previous=-1;
+            for(int i=0;i<=count;i++){
+                token.ThrowIfCancellationRequested();
+                int cp=I32(plc,4*i);
+                Require(cp>=0 && cp>=previous && (i==count || cp<=length),"Invalid textbox break position.");
+                if(i<count)positions[i]=cp;
+                previous=cp;
+            }
+            return positions;
         }
         private static int[] ReadNoteReferences(byte[] plc,int bodyLength){
             if(plc.Length==0)return null;

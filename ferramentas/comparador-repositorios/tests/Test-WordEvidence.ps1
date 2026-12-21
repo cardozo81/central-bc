@@ -57,7 +57,7 @@ function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[stri
     })
 }
 function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Note='',[string]$Header='',
-    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml,[int]$TableCellWidth=0,[switch]$MergedCell,[switch]$AnchoredPicture,[int]$InheritedFontHalfPoints=0,[string]$FontFamily='',[int]$FontIndex=0,[int]$WmfMapMode=0,[int]$ListStart=-1,[byte]$ListMarker=0,[string]$BoxText='',[switch]$BoxReverse,[switch]$BoxBroken,[int]$GroupScale=0,[int]$GroupRotation=0){
+    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml,[int]$TableCellWidth=0,[switch]$MergedCell,[switch]$AnchoredPicture,[int]$InheritedFontHalfPoints=0,[string]$FontFamily='',[int]$FontIndex=0,[int]$WmfMapMode=0,[int]$ListStart=-1,[byte]$ListMarker=0,[string]$BoxText='',[int]$BoxBreak=-1,[switch]$BoxGroup,[switch]$ReusableBoxSentinel,[switch]$BoxReverse,[switch]$BoxBroken,[int]$GroupScale=0,[int]$GroupRotation=0,[int]$StyleRowHeight=0,[int]$DirectRowHeight=0,[int]$FirstCellShade=-1){
     $inlinePicture=($Picture64 -and -not $AnchoredPicture) -or $WmfMapMode
     if($inlinePicture){$Text+=[char]1}
     $firstCellLength=$Text.Length+1
@@ -210,6 +210,44 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
             Write-WordU16 ($pap+316) $TableCellWidth
             Write-WordU16 ($pap+318) ($TableCellWidth+900)
             if($MergedCell){Write-WordU16 ($pap+320) 64}
+            if($StyleRowHeight -or $DirectRowHeight -or $FirstCellShade -ge 0){
+                $extra=[Collections.Generic.List[byte]]::new()
+                if($StyleRowHeight){
+                    Write-FibPair 1 1024 44
+                    $sheet=$tableOffset+1024
+                    Write-WordU16 $sheet 18
+                    Write-WordU16 ($sheet+2) 2
+                    Write-WordU16 ($sheet+4) 10
+                    Write-WordU16 ($sheet+22) 20
+                    Write-WordU16 ($sheet+26) 65523
+                    Write-WordU16 ($sheet+28) 1
+                    Write-WordU16 ($sheet+38) 4
+                    Write-WordU16 ($sheet+40) 0x9407
+                    Write-WordU16 ($sheet+42) $StyleRowHeight
+                    $extra.AddRange([byte[]]@(0x3a,0x56,1,0))
+                }
+                if($DirectRowHeight){
+                    $extra.AddRange([byte[]]@(0x07,0x94))
+                    $extra.AddRange([BitConverter]::GetBytes([uint16]$DirectRowHeight))
+                }
+                if($FirstCellShade -ge 0){
+                    $extra.AddRange([byte[]]@(0x12,0xd6,10,255,255,255,255))
+                    $extra.AddRange([BitConverter]::GetBytes($FirstCellShade))
+                    $extra.AddRange([byte[]]@(0,0))
+                }
+                $original=[byte[]]$raw[($pap+301)..($pap+359)]
+                $newLength=$original.Length+$extra.Count
+                $payload=$pap+301
+                if($newLength % 2){
+                    $raw[$pap+300]=[byte](($newLength+1)/2)
+                }else{
+                    $raw[$pap+300]=0
+                    $raw[$pap+301]=[byte]($newLength/2)
+                    $payload++
+                }
+                $original.CopyTo($raw,$payload)
+                $extra.ToArray().CopyTo($raw,$payload+$original.Length)
+            }
             $raw[$pap+511]=3
         }
     }
@@ -304,10 +342,23 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
         Write-FibPair 40 2576 (4+30*$shapeCount)
         Write-WordI32 ($base+4*$shapeCount) $Text.Length
         if($BoxText){
-            Write-FibPair 56 2304 30
+            if($ReusableBoxSentinel){
+                Write-FibPair 56 2304 56
+                Write-WordI32 ($tableOffset+2312) ($BoxText.Length+25)
+                Write-WordI32 ($tableOffset+2316) 2
+                Write-WordI32 ($tableOffset+2330) $ShapeId
+                Write-WordI32 ($tableOffset+2338) -1
+            }else{
+                Write-FibPair 56 2304 30
+                Write-WordI32 ($tableOffset+2312) 2
+                Write-WordI32 ($tableOffset+2326) $ShapeId
+            }
             Write-WordI32 ($tableOffset+2308) $BoxText.Length
-            Write-WordI32 ($tableOffset+2312) 2
-            Write-WordI32 ($tableOffset+2326) $ShapeId
+            if($BoxBreak -ge 0){
+                Write-FibPair 75 2368 24
+                Write-WordI32 ($tableOffset+2372) $BoxBreak
+                Write-WordI32 ($tableOffset+2376) $BoxText.Length
+            }
         }
         for($i=0;$i -lt $shapeCount;$i++){
             $cp=2+2*$i
@@ -326,6 +377,13 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
                 [BitConverter]::GetBytes([uint16]128).CopyTo($properties,0)
                 [BitConverter]::GetBytes([int](65536+$seq)).CopyTo($properties,2)
                 $option=New-OfficeArtFixtureRecord 0xf00b 19 $properties
+                if($BoxGroup){
+                    $rectangle=[byte[]]::new(16)
+                    [BitConverter]::GetBytes([int](50*$i)).CopyTo($rectangle,0)
+                    [BitConverter]::GetBytes([int](50*($i+1))).CopyTo($rectangle,8)
+                    [BitConverter]::GetBytes([int]100).CopyTo($rectangle,12)
+                    $option+=New-OfficeArtFixtureRecord 0xf00f 0 $rectangle
+                }
                 $children.AddRange([byte[]](New-OfficeArtFixtureRecord 0xf004 15 ($shapeHeader+$option)))
             }else{
                 $rect=[byte[]]::new(16)
@@ -343,7 +401,25 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
                 $children.AddRange([byte[]](New-OfficeArtFixtureRecord 0xf003 15 ($rootShape+$childShape)))
             }
         }
-        $drawing=New-OfficeArtFixtureRecord 0xf002 15 $children.ToArray()
+        $shapes=$children.ToArray()
+        if($BoxGroup){
+            $groupId=[int]($ShapeId+100)
+            Write-FibPair 40 2576 34
+            Write-WordI32 ($base+4) $Text.Length
+            Write-WordI32 ($base+8) $groupId
+            Write-WordI32 ($base+12) 100
+            Write-WordI32 ($base+16) 200
+            Write-WordI32 ($base+20) 400
+            Write-WordI32 ($base+24) 600
+            $rectangle=[byte[]]::new(16)
+            [BitConverter]::GetBytes([int]100).CopyTo($rectangle,8)
+            [BitConverter]::GetBytes([int]100).CopyTo($rectangle,12)
+            $coordinates=New-OfficeArtFixtureRecord 0xf009 1 $rectangle
+            $top=New-OfficeArtFixtureRecord 0xf00a 2 ([BitConverter]::GetBytes($groupId)+[byte[]]::new(4))
+            $group=New-OfficeArtFixtureRecord 0xf004 15 ($coordinates+$top)
+            $shapes=New-OfficeArtFixtureRecord 0xf003 15 ($group+$shapes)
+        }
+        $drawing=New-OfficeArtFixtureRecord 0xf002 15 $shapes
         $officeArt=[byte[]]($art+[byte]0+$drawing)
         Write-FibPair 50 512 $officeArt.Length
         $officeArt.CopyTo($raw,$tableOffset+512)

@@ -44,19 +44,25 @@ function New-WordChainedFixture([string]$Text='Caixa original',[int]$ChainId=3,[
     }
     New-WordResidualFixture -Body $body
 }
-function New-WordNumberedResidualFixture([switch]$Restart,[switch]$SecondLevel,[int]$Id=1,[int]$MarkerStart=1){
+function New-WordNumberedResidualFixture([switch]$Restart,[switch]$SecondLevel,[int]$Id=1,[int]$MarkerStart=1,[switch]$ViaStyle,[switch]$LinkCycle){
     $abstract='<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl><w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%1.%2)"/></w:lvl></w:abstractNum>'
     $defs=$abstract+'<w:num w:numId="'+$Id+'"><w:abstractNumId w:val="1"/></w:num>'
+    $styles=''
+    if($ViaStyle){
+        $target=if($LinkCycle){$Id}else{$Id+2}
+        $defs=$abstract+'<w:abstractNum w:abstractNumId="2"><w:numStyleLink w:val="Referenciada"/></w:abstractNum><w:num w:numId="'+$Id+'"><w:abstractNumId w:val="2"/></w:num><w:num w:numId="'+($Id+2)+'"><w:abstractNumId w:val="1"/></w:num>'
+        $styles='<w:style w:type="numbering" w:styleId="Referenciada"><w:pPr><w:numPr><w:numId w:val="'+$target+'"/></w:numPr></w:pPr></w:style>'
+    }
     $last=if($Restart){$Id+1}else{$Id}
     if($Restart){$defs+='<w:num w:numId="'+$last+'"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="'+$MarkerStart+'"/></w:lvlOverride></w:num>'}
     $body='<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="'+$Id+'"/></w:numPr></w:pPr><w:r><w:t>Primeiro</w:t></w:r></w:p>'
     $level=[int][bool]$SecondLevel
     $body+='<w:p><w:pPr><w:numPr><w:ilvl w:val="'+$level+'"/><w:numId w:val="'+$last+'"/></w:numPr></w:pPr><w:r><w:t>Segundo</w:t></w:r></w:p>'
-    New-WordResidualFixture -Body $body -Numbering $defs
+    New-WordResidualFixture -Body $body -Numbering $defs -Styles $styles
 }
-function New-WordStyledTableResidualFixture([string]$Fill='F0F0F0',[string]$Direct='', [string]$StyleId='Regional',[string]$NestedText='Interna',[switch]$Insert,[switch]$Split,[switch]$SkipFirstCellRule){
+function New-WordStyledTableResidualFixture([string]$Fill='F0F0F0',[string]$Direct='', [string]$StyleId='Regional',[string]$NestedText='Interna',[switch]$Insert,[switch]$Split,[switch]$SkipFirstCellRule,[int]$FirstWidth=1200){
     $styles='<w:style w:type="table" w:styleId="'+$StyleId+'"><w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:fill="'+$Fill+'"/></w:tcPr></w:tblStylePr><w:tblStylePr w:type="band1Horz"><w:rPr><w:i/></w:rPr></w:tblStylePr></w:style>'
-    $body='<w:tbl><w:tblPr><w:tblStyle w:val="'+$StyleId+'"/><w:tblLook w:firstRow="1" w:noVBand="1"/></w:tblPr><w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="1000"/><w:gridCol w:w="1800"/></w:tblGrid>'
+    $body='<w:tbl><w:tblPr><w:tblStyle w:val="'+$StyleId+'"/><w:tblLook w:firstRow="1" w:noVBand="1"/></w:tblPr><w:tblGrid><w:gridCol w:w="'+$FirstWidth+'"/><w:gridCol w:w="1000"/><w:gridCol w:w="1800"/></w:tblGrid>'
     $directShading=if($Direct){'<w:shd w:val="clear" w:fill="'+$Direct+'"/>'}
     $merge=if(-not $Split){'<w:gridSpan w:val="2"/>'}
     $firstCell=if($SkipFirstCellRule){'<w:cnfStyle w:firstRow="0"/>'}
@@ -93,6 +99,14 @@ Assert-Word ($missing.status -ceq 'Incompleto' -and ($missing.diagnostics -join 
     ($cycle.diagnostics -join ' ') -match 'cíclico' -and ($brokenDoc.diagnostics -join ' ') -match 'sequencia invalidas') 'R03 diagnósticos de encadeamento'
 Assert-WordResidual (Compare-BcCapturedWord $docx (New-WordChainedFixture -ChainId 21)) 0 0 'R16 DOCX: mudar o ID da cadeia é equivalente'
 Assert-WordResidual (Compare-BcCapturedWord $doc (New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText 'Caixa original' -ShapeId 54) -Format doc) 0 0 'R16 DOC: mudar o ID da forma é equivalente'
+$chainHead='Início da cadeia'+[char]13
+$chainA=New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText ($chainHead+'Segunda caixa') -BoxBreak $chainHead.Length -BoxGroup
+$chainB=New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText ($chainHead+'Segunda caixa revista') -BoxBreak $chainHead.Length -BoxGroup
+$segment=Compare-BcCapturedWord $chainA $chainB -Format doc
+Assert-WordResidual $segment 1 0 'R01/R12 DOC: texto de uma continuação dentro do grupo'
+Assert-Word ($segment.rows[0].location -match 'posição 2.*elemento 2') 'DOC: quebra e âncora identificam a segunda caixa do grupo'
+$withReusable=New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText ($chainHead+'Segunda caixa') -BoxBreak $chainHead.Length -BoxGroup -ReusableBoxSentinel
+Assert-WordResidual (Compare-BcCapturedWord $chainA $withReusable -Format doc) 0 0 'R16 DOC: registro reutilizável com CP terminal global não muda a cadeia'
 Write-Host 'PASS R01–R03/R16 DOCX e DOC: caixas, âncoras, ordem, diagnósticos e equivalência'
 
 $docx=New-WordNumberedResidualFixture
@@ -102,6 +116,9 @@ Assert-WordResidual (Compare-BcCapturedWord $docx (New-WordNumberedResidualFixtu
 $doc=New-LegacyDocFixture -Text 'Item de lista' -ListStart 1
 Assert-WordResidual (Compare-BcCapturedWord $doc (New-LegacyDocFixture -Text 'Item de lista' -ListStart 3) -Format doc) 0 1 'R04 DOC: sobrescrita do início'
 Assert-WordResidual (Compare-BcCapturedWord $doc (New-LegacyDocFixture -Text 'Item de lista' -ListStart 1 -ListMarker 4) -Format doc) 0 1 'R05 DOC: formato efetivo do marcador'
+Assert-WordResidual (Compare-BcCapturedWord $docx (New-WordNumberedResidualFixture -ViaStyle)) 0 0 'R07 lista por estilo equivale à definição direta'
+$loop=Compare-BcCapturedWord $docx (New-WordNumberedResidualFixture -ViaStyle -LinkCycle)
+Assert-Word ($loop.status -ceq 'Incompleto' -and ($loop.diagnostics -join ' ') -match 'cíclica') 'R03 referência cíclica de numeração'
 Write-Host 'PASS R04/R05/R07 listas DOCX e sobrescrita e formato DOC'
 
 $docx=New-WordStyledTableResidualFixture
@@ -123,7 +140,20 @@ $implicitMerge='<w:tbl><w:tblGrid><w:gridCol w:w="1200"/></w:tblGrid><w:tr><w:tc
 $explicitMerge=$implicitMerge.Replace('<w:vMerge/>','<w:gridSpan w:val="1"/><w:vMerge w:val="continue"/>')
 Assert-WordResidual (Compare-BcCapturedWord (New-WordResidualFixture -Body $implicitMerge) (
     New-WordResidualFixture -Body $explicitMerge)) 0 0 'R07 explícito e implícito na mesma mesclagem vertical'
-Write-Host 'PASS R06–R10 DOCX: estilo efetivo, precedência, tabela irregular, tabela interna e divisão'
+$gridChange=Compare-BcCapturedWord $docx (New-WordStyledTableResidualFixture -FirstWidth 1250)
+Assert-WordResidual $gridChange 0 1 'R08 largura da primeira coluna sem perder as seguintes'
+Assert-Word ($gridChange.rows[0].b -match '1250 / 1000 / 1800') 'R08 todas as colunas são preservadas na evidência da grade'
+$inherited=Compare-BcCapturedWord (New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -StyleRowHeight 220) (
+    New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -StyleRowHeight 360) -Format doc
+Assert-WordResidual $inherited 0 2 'R06 DOC: altura herdada nas duas células'
+Assert-Word ($inherited.rows[0].b -match '360 twips') 'R06 DOC: valor efetivo do estilo de tabela'
+Assert-WordResidual (Compare-BcCapturedWord (New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -StyleRowHeight 220 -DirectRowHeight 400) (
+    New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -StyleRowHeight 360 -DirectRowHeight 400) -Format doc) 0 0 'R07 DOC: altura direta prevalece'
+$shade=Compare-BcCapturedWord (New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -FirstCellShade 0x332211) (
+    New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -FirstCellShade 0x665544) -Format doc
+Assert-WordResidual $shade 0 1 'R06 DOC: sombreamento na célula correspondente'
+Assert-Word ($shade.rows[0].b -match '#445566') 'R06 DOC: representação da cor de fundo'
+Write-Host 'PASS R06–R10 tabelas DOCX e formatação efetiva de tabela DOC'
 
 $drawing=New-WordDrawingGroupResidualFixture
 Assert-WordResidual (Compare-BcCapturedWord $drawing (New-WordDrawingGroupResidualFixture -Scale 2)) 0 0 'R07 desenho equivalente DOCX'
