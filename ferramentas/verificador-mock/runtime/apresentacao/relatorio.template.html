@@ -163,7 +163,7 @@
     <section class="section" id="endpoint-overview"><div class="section-head"><div><h2>Indicadores</h2><p id="endpoint-status"></p></div></div><div class="overview" id="endpoint-metrics"></div></section>
     <section class="section" id="endpoint-definitions"><div class="section-head"><div><h2>Definitions e Endpoints</h2><p>Classificações de configuração e comentário independentes. Os totais gerais não mudam com filtros.</p></div></div><div class="filters"><div class="filter-top"><h3>Filtros de consulta</h3><button type="button" id="endpoint-clear">Limpar filtros</button></div><div class="filter-grid" id="endpoint-filters"><label><span class="label">Achados da Definition / endpoint</span><select id="endpoint-findings"><option value="">Todos</option><option value="all">Somente erros e desvios</option><option value="Critico">Somente erros críticos</option><option value="DesvioLeve">Somente desvios leves</option><option value="Indeterminado">Somente indeterminados</option></select></label></div><div class="filter-foot"><button id="endpoint-declared-shortcut" type="button">Mocks declarados</button><button id="endpoint-comment-critical-shortcut" type="button">Comentários críticos</button><button id="endpoint-comment-unknown-shortcut" type="button">Comentários indeterminados</button></div><div id="endpoint-chips" class="active-filters" hidden aria-label="Filtros ativos"></div><p class="note">Filtros combinados (E). Os indicadores globais não mudam. A pesquisa considera somente comentários comprovados.</p></div><div class="results-head"><strong id="endpoint-results-count" aria-live="polite"></strong><div><button id="endpoint-expand" type="button">Expandir visíveis</button><button id="endpoint-collapse" type="button">Recolher visíveis</button></div></div><div class="list-head" id="endpoint-list-head" aria-hidden="true"><span></span><span>Definition</span><span>Finalidade</span><span>Tipo</span><span>Atributos exibidos</span><span>Achados / classificação</span></div><div id="endpoint-results"></div></section>
     <section class="section" id="endpoint-diagnostics"><div class="section-head"><div><h2>Cobertura e diagnósticos</h2><p>Erros, escopo organizacional e limitações de leitura.</p></div></div><div id="endpoint-alerts" class="alert-list"></div></section>
-    <section class="section" id="endpoint-references"><div class="section-head"><div><h2>Diagnóstico e correção</h2><p>Revise os achados no contexto da Definition e das dependências.</p></div></div><div class="alert-list"><div class="alert"><strong>Correção de nomenclatura e escopo</strong><p>EMC (Endpoint Mock Configuration: E = Endpoint, M = Mock, C = Configuration) identifica as regras de configuração de endpoints de mock. EMC-001: erro crítico quando há evidências no nome RESTEndpoint ou no servicePath sem declaração no nome lógico da Definition. Corrija a declaração ou as evidências conforme a finalidade real. EMC-003: ausência do identificador no nome RESTEndpoint conhecido de mock declarado é erro crítico. EMC-005: ausência em servicePath é erro crítico. EMC-002, EMC-004 e EMC-006: composição, capitalização ou correspondência literal inadequada é desvio leve quando o identificador está presente. EMC-007: revise a localização na estrutura definition(s)/API. EMC-008: confirme o modelType antes de interpretar a cobertura.</p></div><div class="alert"><strong>Validação estática</strong><p>Corrija somente na origem autorizada e exporte novamente. Nenhum resultado comprova execução ou disponibilidade. Propriedades informativas não são requisitos de nomenclatura.</p></div></div><p><a id="endpoint-manual-link" hidden href="#endpoint-references">Abrir manual de configuração de endpoints no repositório local</a></p></section>
+    <section class="section" id="endpoint-references"><div class="section-head"><div><h2>Diagnóstico e correção</h2><p>Revise os achados no contexto da Definition e das dependências.</p></div></div><div class="alert-list"><div class="alert"><strong>Correção de nomenclatura e escopo</strong><p>EMC (Endpoint Mock Configuration: E = Endpoint, M = Mock, C = Configuration) identifica as regras de configuração de endpoints de mock. EMC-001: erro crítico quando há evidências no nome RESTEndpoint ou no servicePath sem declaração no nome lógico da Definition. Corrija a declaração ou as evidências conforme a finalidade real. EMC-003: erro crítico quando o nome do RESTEndpoint não contém o identificador de mock declarado; inclua o identificador no nome do endpoint. EMC-005: erro crítico quando o atributo servicePath não contém esse identificador; inclua-o no valor de servicePath. EMC-002, EMC-004 e EMC-006: composição, capitalização ou correspondência literal inadequada é desvio leve quando o identificador está presente. EMC-007: revise a localização na estrutura definition(s)/API. EMC-008: confirme o modelType antes de interpretar a cobertura.</p></div><div class="alert"><strong>Validação estática</strong><p>Corrija somente na origem autorizada e exporte novamente. Nenhum resultado comprova execução ou disponibilidade. Propriedades informativas não são requisitos de nomenclatura.</p></div></div><p><a id="endpoint-manual-link" hidden href="#endpoint-references">Abrir manual de configuração de endpoints no repositório local</a></p></section>
   </div>
   <section id="composition-failures" class="section" hidden><h2>Falhas de execução</h2><div id="composition-alerts" class="alert-list"></div></section>
   <footer class="footer">Relatório de auditoria · Gerado a partir dos resultados da análise. Dados de origem e mensagens do motor preservados.</footer>
@@ -208,6 +208,18 @@ function displayGuidance(s){
  const labels={'Nome da Definition nao identificado.':'Nome da Definition não identificado.','Finalidade nao identificada.':'Finalidade não identificada.','servicePath ausente ou vazio; evidencia incompleta.':'servicePath ausente ou vazio; evidência incompleta.','Nome RESTEndpoint nao identificado.':'Nome do RESTEndpoint não identificado.','Configuracao critica: nome da Definition sem identificador de mock, mas existem evidencias no nome RESTEndpoint ou servicePath. Corrija a declaracao ou as evidencias conforme a finalidade real.':'Configuração crítica: nome da Definition sem identificador de mock, mas existem evidências no nome RESTEndpoint ou servicePath. Corrija a declaração ou as evidências conforme a finalidade real.'};
  if(Object.prototype.hasOwnProperty.call(labels,text))return labels[text];
  return text.replace(/^(Posicione '.*' no )inicio\.$/,'$1início.');
+}
+function endpointGuidance(rule,guidance){
+ const id=report.endpoints?.mockIdentifier||'mock';
+ if(rule==='EMC-003')return `Inclua '${id}' no nome do RESTEndpoint (identificador do endpoint).`;
+ if(rule==='EMC-005')return `Inclua '${id}' no atributo servicePath do RESTEndpoint.`;
+ return displayGuidance(guidance);
+}
+function displayDuration(value){
+ const text=String(value??'').trim(),match=text.match(/^(-)?(?:(\d+)\.)?(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?$/);
+ if(!match)return text||'—';
+ const hours=Number(match[2]||0)*24+Number(match[3]);
+ return (match[1]||'')+String(hours).padStart(2,'0')+':'+match[4]+':'+match[5];
 }
 function displayDiagnostic(s){
  const text=String(s??'');
@@ -547,7 +559,7 @@ function problemRows(c) {return [
   ['Avisos de histórico',c.HistoryWarnings,'warn']
 ];}
 $('environment').textContent = data.environment;
-$('meta').append(labelValue('Atributo analisado',data.attribute),labelValue('Início da execução',data.start),labelValue('Fim da análise',data.finish),labelValue('Duração da análise',data.duration));
+$('meta').append(labelValue('Atributo analisado',data.attribute),labelValue('Início da execução',data.start),labelValue('Fim da análise',data.finish),labelValue('Duração da análise',displayDuration(data.duration)));
 const c=data.counts;
 $('overview').append(
   metricGroup('Definitions e mock','ZIPs encontrados',c.ZipFiles,[['Definitions lidas',c.DefinitionsRead],...configurationRows(c)]),
@@ -614,7 +626,7 @@ function buildDirectory(folder, index) {
   );
   card.append(metrics);
   const times=el('div','dir-times');
-  for(const [key,val] of [['Início',folder.start],['Fim',folder.finish],['Duração',folder.duration]]) {
+  for(const [key,val] of [['Início',folder.start],['Fim',folder.finish],['Duração',displayDuration(folder.duration)]]) {
     times.append(append(el('span'),el('strong','',key+': '),document.createTextNode(val)));
   }
   card.append(times);
@@ -943,7 +955,7 @@ applyFilters(); if(report.engine!=='composicao')updateNav();
  endpointFilters.insertBefore(findingLabel,filterLabels.get('commentText'));
  for(const [key] of fields)if(!primaryKeys.has(key))moreGrid.append(filterLabels.get(key));
  endpointFilters.append(more);
- const findingTag=(value,f)=>{const cls=severity[f?.classification]?.[1];return cls==='danger'||cls==='warn'?issueTag(value,cls,f.rule+' · '+severityLabel(f.classification),displayGuidance(f.guidance)):node('span','',value??'Não informado');};
+ const findingTag=(value,f)=>{const cls=severity[f?.classification]?.[1];return cls==='danger'||cls==='warn'?issueTag(value,cls,f.rule+' · '+severityLabel(f.classification),endpointGuidance(f.rule,f.guidance)):node('span','',value??'Não informado');};
  const evidenceCheck=(d,ep,key,check)=>{const evidence=(d.evidence||[]).find(x=>x.endpointIndex===ep.endpointIndex&&x.property===key);return d.purpose==='PossivelInconsistencia'&&evidence?{classification:d.nameCheck.classification,rule:d.nameCheck.rule,guidance:'Evidência interna: '+key+' contém o identificador. '+displayGuidance(d.nameCheck.guidance)}:check;};
  const findingField=(k,v,f)=>add(node('div'),node('span','label',k),add(node('p'),findingTag(v,f)));
  function formatJson(raw){

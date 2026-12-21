@@ -74,6 +74,8 @@ const CL={Critico:['Crítico','✖','crit'],DesvioLeve:['Desvio leve','▲','war
 const badge=(c,pre)=>{const m=CL[c]||[c||'—','i','inf'];return h('span',{class:'badge b-'+m[2],title:m[0]},m[1]+' ',(pre?pre+': ':'')+m[0])};
 const info=(t,c)=>h('span',{class:'badge b-'+(c||'inf')},t);
 const fmtD=s=>{if(!s)return '—';const d=new Date(s);return isNaN(d)?s:d.toLocaleString('pt-BR')};
+const fmtDuration=value=>{const s=String(value??'').trim(),m=s.match(/^(-)?(?:(\d+)\.)?(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?$/);if(!m)return s||'—';const hours=(Number(m[2]||0)*24)+Number(m[3]);return (m[1]||'')+String(hours).padStart(2,'0')+':'+m[4]+':'+m[5]};
+const endpointGuidance=(f,id)=>f.rule==='EMC-003'?"Inclua '"+id+"' no nome do RESTEndpoint (identificador do endpoint).":f.rule==='EMC-005'?"Inclua '"+id+"' no atributo servicePath do RESTEndpoint.":f.guidance;
 const base=p=>String(p).split(/[\\/]/).pop();
 const PUR={ApiConvencional:'API convencional',MockDeclarado:'Mock declarado',PossivelInconsistencia:'Possível inconsistência',Indeterminada:'Finalidade indeterminada',IndeterminadaFinalidade:'Finalidade indeterminada',NaoAplicavel:'Não aplicável'};
 const ORD={Critico:0,DesvioLeve:1,Indeterminado:2,Aderente:3,NaoAplicavel:4};
@@ -90,9 +92,9 @@ function mkUsage(u){const defs=[];for(const f of u.folders)for(const x of f.defi
  defs.push({tool:'u',name:x.name,dir:base(f.path),o:x,dI,kids,cls:dI.some(d=>d.cls==='Critico')?'Critico':null});}
  return defs}
 function mkEnd(e){const defs=[];for(const f of e.folders)for(const x of f.definitions){
- const dI=x.findings.map(f=>({cls:f.classification,text:f.guidance,rule:f.rule,key:f.rule,value:f.value}));
+ const dI=x.findings.map(f=>({cls:f.classification,text:endpointGuidance(f,e.mockIdentifier),rule:f.rule,key:f.rule,value:f.value}));
  const kids=x.endpoints.map(p=>({n:p.name,sub:'servicePath: '+(p.properties.servicePath||{}).value,cfg:p.configurationClassification,com:p.commentClassification,mk:p.mockClassification,app:p.mockRulesApplicable,fmt:p.responseFormat,
-  m:(p.properties.httpMethod||{}).value,issues:p.findings.map(f=>({cls:f.classification,text:f.guidance,rule:f.rule,key:f.rule,value:f.value})),comment:p.comment,body:(p.properties.responseBody||{}).value||'',bodyL:'responseBody',o:p}));
+  m:(p.properties.httpMethod||{}).value,issues:p.findings.map(f=>({cls:f.classification,text:endpointGuidance(f,e.mockIdentifier),rule:f.rule,key:f.rule,value:f.value})),comment:p.comment,body:(p.properties.responseBody||{}).value||'',bodyL:'responseBody',o:p}));
  defs.push({tool:'e',name:x.name,dir:base(f.path),o:x,dI,kids,cls:x.classification});}
  return defs}
 function agg(d){const c={crit:0,minor:0,unk:0,ader:0,app:0};const all=[d.cls,...d.dI.map(i=>i.cls)];
@@ -185,7 +187,7 @@ function ind(t){const c=t.src.counts,els=[];
    kpi('Possíveis inconsistências',c.possibleInconsistencies,'Definitions com evidência de mock sem declaração','unk',s=>s.f.pu='PossivelInconsistencia'),
    kpi('APIs convencionais',c.conventionalApis,'não são mocks aderentes por definição','na',s=>s.f.pu='ApiConvencional')));
   els.push(h('h3',{},'Configuração dos '+sub+' endpoints sujeitos às regras de mock'),dist([['Crítico',c.criticalEndpoints,'crit'],['Desvio leve',c.minorEndpoints,'warn'],['Aderente',c.adherentEndpoints,'ok'],...(c.undeterminedEndpoints?[['Indeterminado',c.undeterminedEndpoints,'unk']]:[])],sub),h('p',{class:'sm'},c.notApplicableEndpoints+' endpoints não aplicáveis à configuração (inventário total: '+c.endpointsFound+'). "Aderente" refere-se à configuração; a classificação geral de mock considera também comentários.'))}
- const s=t.src;els.push(h('h3',{},'Execução'),h('div',{class:'panel'},h('dl',{},h('dt',{},'Status'),h('dd',{},s.executionStatus),h('dt',{},'Início / fim'),h('dd',{},fmtD(s.start)+' → '+fmtD(s.finish)),h('dt',{},'Duração'),h('dd',{},s.duration),h('dt',{},'Arquivos ZIP / Definitions lidas'),h('dd',{},(c.ZipFiles??c.zipsFound)+' / '+(c.DefinitionsRead??c.definitionsRead)),h('dt',{},'Diretórios'),h('dd',{},t.src.folders.length+' ('+t.src.folders.map(f=>base(f.path)).join(', ')+')'),h('dt',{},'Observação'),h('dd',{},'O mesmo ZIP participa das duas ferramentas; os inventários não devem ser somados.'))));
+ const s=t.src;els.push(h('h3',{},'Execução'),h('div',{class:'panel'},h('dl',{},h('dt',{},'Status'),h('dd',{},s.executionStatus),h('dt',{},'Início / fim'),h('dd',{},fmtD(s.start)+' → '+fmtD(s.finish)),h('dt',{},'Duração'),h('dd',{},fmtDuration(s.duration)),h('dt',{},'Arquivos ZIP / Definitions lidas'),h('dd',{},(c.ZipFiles??c.zipsFound)+' / '+(c.DefinitionsRead??c.definitionsRead)),h('dt',{},'Diretórios'),h('dd',{},t.src.folders.length+' ('+t.src.folders.map(f=>base(f.path)).join(', ')+')'),h('dt',{},'Observação'),h('dd',{},'O mesmo ZIP participa das duas ferramentas; os inventários não devem ser somados.'))));
  return els}
 function dirTable(t){const rows=dirs(t).map(dn=>{const ds=t.defs.filter(d=>d.dir===dn);return h('tr',{class:'dr'},h('td',{},h('button',{class:'btn',onclick:()=>{const s=st();s.q='';s.f={dir:dn};s.quick='all';s.na=false;s.lim=60;go(S.tool,'defs')}},dn)),h('td',{class:'num'},ds.length),h('td',{class:'num'},ds.filter(d=>d.o.found).length),h('td',{class:'num'},ds.filter(d=>d.o.status==='Mock ativo').length),h('td',{class:'num'},ds.filter(d=>d.crit).length),h('td',{class:'num'},ds.reduce((a,d)=>a+d.kc,0)),h('td',{class:'num'},ds.reduce((a,d)=>a+d.km,0)))});
  return h('div',{class:'tw'},h('table',{},h('thead',{},h('tr',{},['Diretório','Definitions','Com atributo','Mocks ativos','Definitions c/ crítico','Invokers críticos','Invokers desvio leve'].map(x=>h('th',{},x)))),h('tbody',{},rows)))}
