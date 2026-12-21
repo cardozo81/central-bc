@@ -792,6 +792,11 @@ try{
             $controls.SectionNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.SectionPosition.Text -ceq '3 de 3' -and -not $controls.SectionNext.IsEnabled -and $viewerState.reviewed.Count -eq 1) 'Third section reached without automatic review'
             $controls.SectionPrev.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            $controls.ShowExports.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($window.FindName('ExportPopup').IsOpen -and $window.FindName('ExportPopup').PlacementTarget -eq $controls.ShowExports) 'Export menu opens from its owning control'
+            $controls.Export.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            $bundles=@(Get-ChildItem -LiteralPath $exportDir -Filter '*.zip')
+            Assert-True ($bundles.Count -eq 1 -and $controls.Status.Text.StartsWith('ZIP exportado:') -and $controls.Export.IsEnabled -and $controls.OpenExport.IsEnabled) "Actual ZIP export action and controls restored: $($controls.Status.Text)"
             $controls.ExportList.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             $txt=@(Get-ChildItem -LiteralPath $exportDir -Filter '*.txt')
             Assert-True ($txt.Count -eq 1 -and [IO.File]::ReadAllText($txt[0].FullName).Trim() -ceq 'review.zip' -and $controls.Status.Text.StartsWith('TXT exportado:') -and $controls.GlobalFilters.IsEnabled -and -not $viewerState.exportListBusy) "Actual TXT export and controls restored: $($controls.Status.Text)"

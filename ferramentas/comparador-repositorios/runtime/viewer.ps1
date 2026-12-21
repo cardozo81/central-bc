@@ -1618,7 +1618,7 @@ function Show-BcComparisonViewer {
         try{
             $filter=$state.appliedFilter.Clone()
             $scope=Get-BcExportFilterSummary $filter $state.total
-            $selection=Show-BcDirectorySelection -Mode Export -ExportSummary $scope -RootA $Session.initial.rootA -RootB $Session.initial.rootB -Owner $window -PreviousSelection $(if($state.lastExportDirectory){@{Directory=$state.lastExportDirectory}})
+            $selection=if($EngineeringExportSelection){& $EngineeringExportSelection $scope}else{Show-BcDirectorySelection -Mode Export -ExportSummary $scope -RootA $Session.initial.rootA -RootB $Session.initial.rootB -Owner $window -PreviousSelection $(if($state.lastExportDirectory){@{Directory=$state.lastExportDirectory}})}
             if($null -eq $selection){return}
             $dest=$selection.Directory
             $controls.Export.IsEnabled=$false
