@@ -146,6 +146,11 @@ namespace CentralBC.Comparator {
         private static int I32(byte[] data,int offset) {
             return U16(data,offset)|(U16(data,offset+2)<<16);
         }
+        public static bool IsEncryptedOpenXml(byte[] bytes,int maxBytes,CancellationToken token){
+            if(!LegacyWorkbook.HasSignature(bytes))return false;
+            var compound=new LegacyWorkbook.Compound(bytes,maxBytes,token);
+            return compound.ContainsStream("EncryptionInfo") && compound.ContainsStream("EncryptedPackage");
+        }
         public static string MainText(byte[] bytes,int maxBytes,CancellationToken token) {
             var result=Observe(bytes,maxBytes,token);
             return result.Stories.Length==0||result.Stories[0].Label!="Corpo"?"":result.Stories[0].Text;

@@ -57,7 +57,7 @@ function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[stri
     })
 }
 function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Note='',[string]$Header='',
-    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64=''){
+    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml){
     if($Picture64){$Text+=[char]1}
     $storyText=$Text+$Note+$Header+$Comment
     $textOffset=if($storyText.Length -le 400){1000}else{3072}
@@ -96,8 +96,10 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
         Write-WordI32 ($o+116) $Start;Write-WordI32 ($o+120) $Bytes
     }
     Write-CompoundDirectory 0 'Root Entry' 5 -1 1 -2 0
-    Write-CompoundDirectory 1 'WordDocument' 2 2 -1 $wordStart ($wordSectors*512)
-    Write-CompoundDirectory 2 '0Table' 2 3 -1 $tableStart 4096
+    $firstStream=if($EncryptedOpenXml){'EncryptedPackage'}else{'WordDocument'}
+    $secondStream=if($EncryptedOpenXml){'EncryptionInfo'}else{'0Table'}
+    Write-CompoundDirectory 1 $firstStream 2 2 -1 $wordStart ($wordSectors*512)
+    Write-CompoundDirectory 2 $secondStream 2 3 -1 $tableStart 4096
     $assetStream=if($Picture64){'Data'}else{([string][char]5)+'SummaryInformation'}
     Write-CompoundDirectory 3 $assetStream 2 -1 -1 $summaryStart 4096
     $wordOffset=($wordStart+1)*512
@@ -229,6 +231,8 @@ foreach($invalid in @(,([byte[]]@(1,2,3)); ,(New-WordFixture -Unsupported))){
     $partial=Compare-BcCapturedWord $base $invalid
     Assert-Word ($partial.status -ceq 'Incompleto' -and $partial.diagnostics.Count) 'DOCX ilegível ou parcialmente interpretado'
 }
+$encryptedDocx=Compare-BcCapturedWord $base (New-LegacyDocFixture 'Envelope DOCX' -EncryptedOpenXml)
+Assert-Word ($encryptedDocx.status -ceq 'Incompleto' -and $encryptedDocx.rows.Count -eq 0 -and ($encryptedDocx.diagnostics -join '') -match 'DOCX criptografado') 'Encrypted DOCX envelope is recognized explicitly without opening its payload'
 $outer=New-WordFixtureZip @{ 'interno.zip'=(New-WordFixtureZip @{'teste.docx'=$base}) }
 $extracted=Read-BcWordMemberChain $outer @('interno.zip','teste.docx') 'A' (New-BcWordLimits) ([Threading.CancellationToken]::None)
 Assert-Word ([Convert]::ToBase64String($extracted) -ceq [Convert]::ToBase64String($base)) 'DOCX dentro de ZIP aninhado'
@@ -321,6 +325,17 @@ Assert-Word ($mergedCell.text -eq 1 -and $mergedCell.structure -eq 1 -and $merge
 $rowInsertion=Compare-BcCapturedWord $semanticA (New-WordSemanticFixture -ExtraRow)
 Assert-Word ($rowInsertion.text -eq 1 -and @($rowInsertion.rows|Where-Object { $_.category -eq 'Texto' -and $_.b -eq 'Linha nova' }).Count -eq 1) 'Inserted row preserves alignment of unchanged paragraph'
 Write-Host 'PASS DOC revisions, fields, hyperlinks and table flags; DOCX list normalization, headers, merged cells and inserted rows'
+
+$moveContext=@('Contexto A','Contexto B')
+$moveDocx=Compare-BcCapturedWord (New-WordFixture -Text 'Destino único' -ContextParagraphs $moveContext) (
+    New-WordFixture -Text 'Contexto A' -ContextParagraphs @('Contexto B','Destino único'))
+$paragraphBreak=[string][char]13
+$moveDoc=Compare-BcCapturedWord (New-LegacyDocFixture -Text (@('Destino único')+$moveContext -join $paragraphBreak)) (
+    New-LegacyDocFixture -Text ($moveContext+@('Destino único') -join $paragraphBreak)) -Format doc
+foreach($moves in @($moveDocx,$moveDoc)){
+    Assert-Word (@($moves.rows|Where-Object {$_.category -ceq 'Texto' -and $_.change -ceq 'Deslocado' -and $_.a -ceq 'Destino único'}).Count -eq 1) 'Unique Word block displacement'
+}
+Write-Host 'PASS unique DOCX and DOC displacement using the shared alignment'
 
 # Build both sides before timing to exclude fixture generation from extraction.
 $process=[Diagnostics.Process]::GetCurrentProcess()

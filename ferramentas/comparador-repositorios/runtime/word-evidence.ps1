@@ -44,6 +44,9 @@ function Format-BcWordProperties($Map) {
     (@($Map.Keys | Sort-Object | ForEach-Object {$_ + ': ' + $Map[$_]}) -join "`n")
 }
 function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$Token,[string]$Side) {
+    if([CentralBC.Comparator.LegacyWord]::IsEncryptedOpenXml($Bytes,16MB,$Token)){
+        throw 'DOCX criptografado ou protegido por senha de abertura.'
+    }
     $package=Open-BcComparisonPackage $Bytes $Limits.MaxZipEntries $Limits.MaxZipEntryBytes $Limits.MaxZipTotalBytes $Limits.ZipBudget $Side $Token
     try {
         $word='http://schemas.openxmlformats.org/wordprocessingml/2006/main'

@@ -227,7 +227,8 @@ namespace CentralBC.Comparator {
             }
             public byte[] ReadStream(params string[] names){return ReadStreamCore(false,names);}
             public byte[] TryReadStream(string name){return ReadStreamCore(true,new string[]{name});}
-            private byte[] ReadStreamCore(bool optional,params string[] names){
+            public bool ContainsStream(string name){return FindStream(name)>=0;}
+            private int FindStream(params string[] names){
                 if(directory==null){
                     byte[] entries=Chain(U32(b,48),limit,false);
                     Need(entries.Length>=128&&entries.Length%128==0&&entries[66]==5,"Invalid CFB root directory.");
@@ -247,8 +248,13 @@ namespace CentralBC.Comparator {
                         Need(streamEntry<0,"Ambiguous CFB stream.");streamEntry=p;
                     }
                 }
+                return streamEntry;
+            }
+            private byte[] ReadStreamCore(bool optional,params string[] names){
+                int streamEntry=FindStream(names);
                 if(streamEntry<0 && optional)return null;
                 Need(streamEntry>=0,"Expected CFB stream missing (possibly encrypted or unsupported).");
+                byte[] dir=directory;
                 ulong size=U64(dir,streamEntry+120);Need(size>0&&size<=(ulong)limit,"CFB stream exceeds byte budget.");
                 int n=(int)size;uint start=U32(dir,streamEntry+116);
                 if(n>=4096)return Chain(start,n,true);
