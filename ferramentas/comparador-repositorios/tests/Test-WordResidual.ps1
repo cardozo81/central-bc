@@ -107,6 +107,11 @@ Assert-WordResidual $segment 1 0 'R01/R12 DOC: texto de uma continuação dentro
 Assert-Word ($segment.rows[0].location -match 'posição 2.*elemento 2') 'DOC: quebra e âncora identificam a segunda caixa do grupo'
 $withReusable=New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText ($chainHead+'Segunda caixa') -BoxBreak $chainHead.Length -BoxGroup -ReusableBoxSentinel
 Assert-WordResidual (Compare-BcCapturedWord $chainA $withReusable -Format doc) 0 0 'R16 DOC: registro reutilizável com CP terminal global não muda a cadeia'
+$emptyTailA=New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText 'Somente primeira' -BoxBreak 'Somente primeira'.Length
+$emptyTailB=New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText 'Somente original' -BoxBreak 'Somente original'.Length
+$emptyTail=Compare-BcCapturedWord $emptyTailA $emptyTailB -Format doc
+Assert-WordResidual $emptyTail 1 0 'R01 DOC: continuação vazia preserva o texto da primeira caixa'
+Assert-Word (($emptyTail.diagnostics -join ' ') -notmatch 'referencias ou sequencia invalidas' -and $emptyTail.rows[0].location -match 'posição 1') 'DOC: limite no fim da cadeia é válido e não cria conteúdo na continuação'
 Write-Host 'PASS R01–R03/R16 DOCX e DOC: caixas, âncoras, ordem, diagnósticos e equivalência'
 
 $docx=New-WordNumberedResidualFixture

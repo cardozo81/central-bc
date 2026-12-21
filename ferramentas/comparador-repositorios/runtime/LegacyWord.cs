@@ -532,7 +532,7 @@ namespace CentralBC.Comparator {
                     try{
                         int textIndex=index==6?56:58,anchorIndex=index==6?40:41,breakIndex=index==6?75:76;
                         var boxes=ReadTextBoxes(ReadFibTable(word,table,pairs,textIndex),ReadFibTable(word,table,pairs,anchorIndex),
-                            ReadFibTable(word,table,pairs,breakIndex),length,anchored,token);
+                            ReadFibTable(word,table,pairs,breakIndex),length,index==7,anchored,token);
                         if(boxes.Count!=0){
                             int order=0;
                             foreach(var box in boxes){
@@ -544,7 +544,7 @@ namespace CentralBC.Comparator {
                                     foreach(var paragraph in captured.Paragraphs){
                                         int position=BoxPosition(box.SegmentStarts,paragraph.SourceStart-start,true)-1;
                                         if(position>=0 && position<box.LinkedAnchors.Count)
-                                            paragraph.TextBoxLocation="posição "+(position+1)+" · "+box.LinkedAnchors[position];
+                                            paragraph.TextBoxLocation="posição "+(position+1)+" · "+box.LinkedAnchors[position].Value;
                                     }
                                     captured.Anchor=null;
                                 }
@@ -598,7 +598,7 @@ namespace CentralBC.Comparator {
             catch(InvalidDataException){diagnostics.Add("DOC: limites ou propriedades da secao invalidos.");}
             foreach(int section in new int[]{40,41}){
                 string area=section==40?"Corpo":"Cabecalhos e rodapes";
-                try{ReadShapeAnchors(ReadFibTable(word,table,pairs,section),area,sections,anchored,shapePreviews,token);}
+                try{ReadShapeAnchors(ReadFibTable(word,table,pairs,section),area,section==41,sections,anchored,shapePreviews,token);}
                 catch(InvalidDataException){diagnostics.Add("DOC: ancoras de formas invalidas em "+area+".");}
             }
             if(anchored!=null && anchored.Incomplete)diagnostics.Add("DOC: uma ou mais imagens ancoradas indisponiveis ou em formato nao suportado.");
@@ -896,9 +896,9 @@ namespace CentralBC.Comparator {
             public int Start,End,Drawing,Position=int.MaxValue;
             public string Anchor,Sequence;
             public int[] SegmentStarts;
-            public readonly SortedDictionary<int,string> LinkedAnchors=new SortedDictionary<int,string>();
+            public readonly SortedDictionary<int,KeyValuePair<int,string>> LinkedAnchors=new SortedDictionary<int,KeyValuePair<int,string>>();
         }
-        private static List<TextBoxRange> ReadTextBoxes(byte[] plc,byte[] anchors,byte[] breaks,int length,AnchoredPictures drawings,CancellationToken token){
+        private static List<TextBoxRange> ReadTextBoxes(byte[] plc,byte[] anchors,byte[] breaks,int length,bool header,AnchoredPictures drawings,CancellationToken token){
             var output=new List<TextBoxRange>();
             if(plc.Length==0)return output;
             const int recordSize=22;
@@ -947,8 +947,14 @@ namespace CentralBC.Comparator {
                             int story=(int)((uint)textId>>16)-1,sequence=textId&65535;
                             Require(story>=0 && story<ranges.Length && ranges[story]!=null,"Dangling textbox story reference.");
                             range=ranges[story];
-                            Require(sequence<12000 && !range.LinkedAnchors.ContainsKey(sequence),"Duplicate textbox continuation.");
-                            range.LinkedAnchors.Add(sequence,location);
+                            KeyValuePair<int,string> previous;
+                            Require(sequence<12000,"DOC textbox continuation budget exceeded.");
+                            if(range.LinkedAnchors.TryGetValue(sequence,out previous)){
+                                // A shape can anchor the same header text in several page regions.
+                                Require(header && previous.Key==item.Key,"Duplicate textbox continuation.");
+                                continue;
+                            }
+                            range.LinkedAnchors.Add(sequence,new KeyValuePair<int,string>(item.Key,location));
                             if(sequence==0){range.Position=cp;range.Anchor=location;}
                         }
                     }
@@ -959,7 +965,7 @@ namespace CentralBC.Comparator {
                 var sequence=new List<string>();
                 foreach(var entry in box.LinkedAnchors){
                     Require(entry.Key==sequence.Count,"Missing textbox continuation.");
-                    sequence.Add(entry.Value);
+                    sequence.Add(entry.Value.Value);
                 }
                 if(sequence.Count>1){
                     box.Sequence=String.Join(" → ",sequence.ToArray());
@@ -969,7 +975,8 @@ namespace CentralBC.Comparator {
                         var starts=new int[sequence.Count];
                         for(int i=0;i<starts.Length;i++){
                             starts[i]=positions[first+i];
-                            Require(starts[i]<box.End,"Textbox break outside the linked story.");
+                            // An empty continuation can start exactly at the end of the text.
+                            Require(starts[i]<=box.End,"Textbox break outside the linked story.");
                         }
                         box.SegmentStarts=starts;
                     }
@@ -1076,7 +1083,7 @@ namespace CentralBC.Comparator {
                 }
             }
         }
-        private static void ReadShapeAnchors(byte[] plc,string area,Dictionary<string,string> output,AnchoredPictures pictures,
+        private static void ReadShapeAnchors(byte[] plc,string area,bool header,Dictionary<string,string> output,AnchoredPictures pictures,
             Dictionary<string,string> previews,CancellationToken token){
             if(plc.Length==0)return;
             const int recordSize=26;
@@ -1092,7 +1099,7 @@ namespace CentralBC.Comparator {
                 token.ThrowIfCancellationRequested();
                 int record=records+i*recordSize;
                 int shapeId=I32(plc,record);
-                Require(shapeId<=0 || seen.Add(shapeId),"Duplicate shape anchor in DOC region.");
+                Require(header || shapeId<=0 || seen.Add(shapeId),"Duplicate shape anchor in DOC region.");
                 int x=I32(plc,record+4),y=I32(plc,record+8);
                 long width=(long)I32(plc,record+12)-x,height=(long)I32(plc,record+16)-y;
                 int flags=U16(plc,record+20);
