@@ -162,7 +162,7 @@ jobs:
           $data = Join-Path $env:RUNNER_TEMP 'bc-word-load'
           New-Item -ItemType Directory $data | Out-Null
           $archive = Join-Path $data 'baseline.zip'
-          git archive --format=zip --output=$archive 03abade1ed6bae5b3309caa6c0ae0a074d749e10
+          git archive --format=zip --output=$archive e560bbe4d672905f64a0b3e3edd47d90d4bbbed0
           if ($LASTEXITCODE -ne 0) { throw 'Cannot archive certified Word baseline' }
           $baseline = Join-Path $data 'baseline'
           Expand-Archive -LiteralPath $archive -DestinationPath $baseline
@@ -173,9 +173,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Certified Word baseline load failed' }
           $after = pwsh -NoProfile -File $script -Fixture $fixture -ReuseFixture
           if ($LASTEXITCODE -ne 0) { throw 'Current Word load failed' }
-          $summary = [ordered]@{baseline=@($before | ConvertFrom-Json);current=@($after | ConvertFrom-Json)} | ConvertTo-Json -Depth 8 -Compress
+          $results = [ordered]@{baseline=@($before | ConvertFrom-Json);current=@($after | ConvertFrom-Json)}
+          $summary = $results | ConvertTo-Json -Depth 8 -Compress
           Write-Host "::notice title=Word sustained load::$summary"
           $summary | Set-Content -Encoding utf8 (Join-Path $output 'word-load.json')
+          $lines = @('### Carga incremental DOC e DOCX', '',
+            '| Versão | Arquivos por lado | Varredura (ms) | Detalhes (ms) | Extração (ms) | Comparação (ms) | Filtros (ms) | Memória após descarte (MiB) | Pico do processo (MiB) |',
+            '|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+          foreach ($version in $results.Keys) {
+            foreach ($volume in @(36,100,500,1000)) {
+              $samples = @($results[$version] | Where-Object volume -eq $volume)
+              $metrics = foreach ($metric in @('scanMs','detailsMs','extractionMs','comparisonMs','filtersMs','retainedMiB')) {
+                @($samples | ForEach-Object { $_.$metric } | Sort-Object)[1]
+              }
+              $peak = ($samples | Measure-Object processPeakMiB -Maximum).Maximum
+              $lines += '| ' + (@($version,$volume) + $metrics + @($peak) -join ' | ') + ' |'
+            }
+          }
+          $lines | ForEach-Object { Write-Host $_ }
+          $lines | Add-Content -Encoding utf8 $env:GITHUB_STEP_SUMMARY
       - name: Preserve synthetic WPF renders
         if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'feat/comparador-documentos-word') && matrix.shell == 'pwsh'
         uses: actions/upload-artifact@v4
@@ -204,6 +220,8 @@ jobs:
         run: .\ferramentas\comparador-repositorios\tests\Test-Formats.ps1
       - name: Word documentary evidence
         run: .\ferramentas\comparador-repositorios\tests\Test-WordEvidence.ps1
+      - name: Word linked text boxes, numbering, effective table styles and groups
+        run: .\ferramentas\comparador-repositorios\tests\Test-WordResidual.ps1
       - name: Classic ZIP and shared Definition evidence
         run: .\ferramentas\comparador-repositorios\tests\Test-Packages.ps1
       - name: Native history literal evidence equivalence

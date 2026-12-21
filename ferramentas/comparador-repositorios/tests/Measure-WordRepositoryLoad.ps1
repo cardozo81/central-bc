@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $Runtime=[IO.Path]::GetFullPath($Runtime)
-. (Join-Path $PSScriptRoot 'Test-WordEvidence.ps1') -FixturesOnly
+. (Join-Path $PSScriptRoot 'Test-WordResidual.ps1') -FixturesOnly
 if($Portable){
     . (Join-Path $Runtime 'compiler-options.ps1')
     $compilerOptions=Get-BcRuntimeCompilerOptions
@@ -41,7 +41,11 @@ $corpus=@(
     @{Name='07-table.doc';A=(New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500);
         B=(New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1900)},
     @{Name='08-drawing.docx';A=(New-WordDrawingFixture);B=(New-WordDrawingFixture -X 98000)},
-    @{Name='09-other.txt';A=[Text.Encoding]::UTF8.GetBytes('linha A');B=[Text.Encoding]::UTF8.GetBytes('linha B')}
+    @{Name='09-other.txt';A=[Text.Encoding]::UTF8.GetBytes('linha A');B=[Text.Encoding]::UTF8.GetBytes('linha B')},
+    @{Name='10-boxes.docx';A=(New-WordChainedFixture);B=(New-WordChainedFixture -Reverse)},
+    @{Name='11-boxes.doc';A=(New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText 'A');B=(New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText 'B')},
+    @{Name='12-table.docx';A=(New-WordStyledTableResidualFixture);B=(New-WordStyledTableResidualFixture -Fill 'FFAA33' -NestedText 'Interna alterada')},
+    @{Name='13-group.doc';A=(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1);B=(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1 -GroupRotation 45)}
 )
 $process=[Diagnostics.Process]::GetCurrentProcess()
 try{
@@ -86,7 +90,7 @@ try{
                     $scanMs=$clock.Elapsed.TotalMilliseconds
                     if($session.status -cne 'ObservedStable' -or $session.observedCount -ne $volume){throw "Unexpected scan status or volume $($session.status) / $($session.observedCount)"}
                     $clock.Restart()
-                    $page=Get-BcPresentationPage -Session $session -Limit 10
+                    $page=Get-BcPresentationPage -Session $session -Limit $corpus.Count
                     foreach($row in $page.rows){
                         $view=Get-BcPresentationDetail -Session $session -Id $row.Id -OmitRawJson -LazySupplementary
                         foreach($source in @(Get-BcWordSources $view.detail)){
@@ -95,7 +99,7 @@ try{
                     }
                 }
                 $detailsMs=$clock.Elapsed.TotalMilliseconds
-                if($models.Count -ne 10 -or @($models|Where-Object {$_.status -ceq 'Incompleto'}).Count -lt 2 -or
+                if($models.Count -ne $corpus.Count -or @($models|Where-Object {$_.status -ceq 'Incompleto'}).Count -lt 2 -or
                     @($models|Where-Object {$_.text -gt 0}).Count -lt 3){throw 'Word load did not exercise the expected sources and diagnostics.'}
                 $extraction=0.0;$comparison=0.0
                 $clock.Restart()
