@@ -795,7 +795,9 @@ function Show-BcComparisonViewer {
     $window.FindName('ShowPerformanceReport').Add_Click({
         try{
             $report=New-BcPerformanceReport $Session
-            $report+=[Environment]::NewLine+('Documento Word (consulta sob demanda): {0} leituras · {1}' -f $wordViewer.reads,(ConvertTo-BcReportDuration $wordViewer.elapsed))
+            $report+=[Environment]::NewLine+('Documento Word (sob demanda): {0} leituras · Total {1} · Extração {2} · Comparação {3} · Filtros {4}' -f
+                $wordViewer.reads,(ConvertTo-BcReportDuration $wordViewer.elapsed),(ConvertTo-BcReportDuration $wordViewer.extractionMs),
+                (ConvertTo-BcReportDuration $wordViewer.comparisonMs),(ConvertTo-BcReportDuration $wordViewer.filterMs))
             Show-BcPerformanceReportWindow $Session $window $report $EngineeringClipboard $EngineeringExportSelection
         }catch{$controls.Status.Text='Falha ao apresentar relatório de desempenho: '+$_.Exception.Message}
     })
@@ -2247,7 +2249,7 @@ function Show-BcComparisonViewer {
         elseif($tab -eq $controls.StructureTab -and -not $state.structureLoaded){$controls.Structure.Text=Format-BcXmlEvidence $state.selectedView.detail -Session $Session -Id ([int]$state.reviewRecordId);$state.structureLoaded=$true;$presentationMetrics.xmlTabLoads++;$presentationMetrics.xmlTabTotalMs+=$clock.Elapsed.TotalMilliseconds}
         elseif($tab -eq $controls.UuidTab -and -not $state.uuidLoaded){Update-BcUuidPage;$state.uuidLoaded=$true;$presentationMetrics.uuidTabLoads++;$presentationMetrics.uuidTabTotalMs+=$clock.Elapsed.TotalMilliseconds}
     }
-    $wordViewer=@{busy=$false;cache=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal);evidence=$null;all=@();position=0;reads=0;elapsed=0.0}
+    $wordViewer=@{busy=$false;cache=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal);evidence=$null;all=@();position=0;reads=0;elapsed=0.0;extractionMs=0.0;comparisonMs=0.0;filterMs=0.0}
     $controls.WordMode.ItemsSource=@(
         [pscustomobject]@{Key='Todas';Label='Todas as alterações'}
         [pscustomobject]@{Key='Texto';Label='Somente conteúdo textual legível'}
@@ -2257,7 +2259,9 @@ function Show-BcComparisonViewer {
     function Set-BcWordRows {
         $model=$wordViewer.evidence
         if($null -eq $model){return}
+        $projectionClock=[Diagnostics.Stopwatch]::StartNew()
         $wordViewer.all=@(Select-BcWordEvidence $model $controls.WordMode.SelectedItem.Key $controls.WordQuery.Text)
+        $wordViewer.filterMs+=$projectionClock.Elapsed.TotalMilliseconds
         $wordViewer.position=0
         Show-BcWordPage
     }
@@ -2303,8 +2307,11 @@ function Show-BcComparisonViewer {
                 # Cache only the active record and bound the number of retained documents.
                 if($wordViewer.cache.Count -ge 4){$wordViewer.cache.Clear()}
                 $stopwatch=[Diagnostics.Stopwatch]::StartNew()
-                $wordViewer.cache.Add($source.label,(Get-BcWordSourceEvidence $Session $source))
+                $model=Get-BcWordSourceEvidence $Session $source
+                $wordViewer.cache.Add($source.label,$model)
                 $wordViewer.reads++;$wordViewer.elapsed+=$stopwatch.Elapsed.TotalMilliseconds
+                $wordViewer.extractionMs+=$model.extractionMs
+                $wordViewer.comparisonMs+=$model.comparisonMs
             }
             $wordViewer.evidence=$wordViewer.cache[$source.label]
             Set-BcWordRows

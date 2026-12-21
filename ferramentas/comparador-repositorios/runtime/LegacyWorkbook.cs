@@ -169,13 +169,15 @@ namespace CentralBC.Comparator {
             double x=(v&2)!=0?(double)(((int)v)>>2):BitConverter.Int64BitsToDouble(unchecked((long)((ulong)(v&0xfffffffc)<<32)));
             return Num((v&1)!=0?x/100:x);
         }
-        sealed class Compound {
+        internal sealed class Compound {
             readonly byte[] b;readonly int sector,count,limit;readonly CancellationToken token;
             readonly uint[] fat;readonly HashSet<uint> reserved=new HashSet<uint>();
+            readonly HashSet<uint> reservedMini=new HashSet<uint>();
+            byte[] directory,miniStream,miniFat;
             int Pos(uint id){Need(id<(uint)count,"CFB sector outside file.");return checked(((int)id+1)*sector);}
             public Compound(byte[] bytes,int max,CancellationToken ct){
                 b=bytes;limit=max;token=ct;
-                Need(HasSignature(b)&&b.Length>=512,"CFB signature/header missing.");
+                Need(b!=null&&b.Length<=max&&HasSignature(b)&&b.Length>=512,"CFB signature/header or byte budget invalid.");
                 int major=U16(b,26),shift=U16(b,30);
                 Need((major==3&&shift==9)||(major==4&&shift==12),"Unsupported CFB sector version.");
                 Need(U16(b,28)==0xfffe&&U16(b,32)==6&&U32(b,56)==4096,"Unsupported CFB byte order or mini sector policy.");
@@ -223,10 +225,16 @@ namespace CentralBC.Comparator {
                 int n=U16(dir,p+64);Need(n>=2&&n<=64&&(n&1)==0&&U16(dir,p+n-2)==0,"Invalid CFB directory name.");
                 return new UnicodeEncoding(false,false,true).GetString(dir,p,n-2);
             }
-            public byte[] ReadStream(params string[] names){
-                byte[] dir=Chain(U32(b,48),limit,false);
-                Need(dir.Length>=128&&dir.Length%128==0&&dir[66]==5,"Invalid CFB root directory.");
-                if(U16(b,26)==4)Need(U32(b,40)==(uint)(dir.Length/sector),"CFB directory sector count mismatch.");
+            public byte[] ReadStream(params string[] names){return ReadStreamCore(false,names);}
+            public byte[] TryReadStream(string name){return ReadStreamCore(true,new string[]{name});}
+            private byte[] ReadStreamCore(bool optional,params string[] names){
+                if(directory==null){
+                    byte[] entries=Chain(U32(b,48),limit,false);
+                    Need(entries.Length>=128&&entries.Length%128==0&&entries[66]==5,"Invalid CFB root directory.");
+                    if(U16(b,26)==4)Need(U32(b,40)==(uint)(entries.Length/sector),"CFB directory sector count mismatch.");
+                    directory=entries;
+                }
+                byte[] dir=directory;
                 var pending=new Stack<uint>();var seen=new HashSet<uint>();pending.Push(U32(dir,76));
                 int streamEntry=-1;
                 while(pending.Count>0){
@@ -239,18 +247,22 @@ namespace CentralBC.Comparator {
                         Need(streamEntry<0,"Ambiguous CFB stream.");streamEntry=p;
                     }
                 }
+                if(streamEntry<0 && optional)return null;
                 Need(streamEntry>=0,"Expected CFB stream missing (possibly encrypted or unsupported).");
                 ulong size=U64(dir,streamEntry+120);Need(size>0&&size<=(ulong)limit,"CFB stream exceeds byte budget.");
                 int n=(int)size;uint start=U32(dir,streamEntry+116);
                 if(n>=4096)return Chain(start,n,true);
-                ulong rootSize=U64(dir,120);Need(rootSize>0&&rootSize<=(ulong)limit,"Invalid mini stream size.");
-                byte[] mini=Chain(U32(dir,116),(int)rootSize,true);
-                uint miniCount=U32(b,64);Need(miniCount>0&&miniCount<=(uint)(limit/sector),"Invalid mini FAT size.");
-                byte[] mf=Chain(U32(b,60),checked((int)miniCount*sector),true);
-                byte[] result=new byte[n];int at=0;var visited=new HashSet<uint>();
+                if(miniStream==null){
+                    ulong rootSize=U64(dir,120);Need(rootSize>0&&rootSize<=(ulong)limit,"Invalid mini stream size.");
+                    uint miniCount=U32(b,64);Need(miniCount>0&&miniCount<=(uint)(limit/sector),"Invalid mini FAT size.");
+                    miniFat=Chain(U32(b,60),checked((int)miniCount*sector),true);
+                    miniStream=Chain(U32(dir,116),(int)rootSize,true);
+                }
+                byte[] result=new byte[n];int at=0;
                 while(start!=End){
-                    token.ThrowIfCancellationRequested();Need(start<(uint)(mf.Length/4)&&start<(uint)(mini.Length/64)&&visited.Add(start)&&at<n,"Invalid mini FAT chain.");
-                    int take=Math.Min(64,n-at);Buffer.BlockCopy(mini,(int)start*64,result,at,take);at+=take;start=U32(mf,(int)start*4);
+                    token.ThrowIfCancellationRequested();
+                    Need(start<(uint)(miniFat.Length/4)&&start<(uint)(miniStream.Length/64)&&reservedMini.Add(start)&&at<n,"Invalid mini FAT chain.");
+                    int take=Math.Min(64,n-at);Buffer.BlockCopy(miniStream,(int)start*64,result,at,take);at+=take;start=U32(miniFat,(int)start*4);
                 }
                 Need(at==n,"Truncated mini stream.");return result;
             }
@@ -505,10 +517,6 @@ namespace CentralBC.Comparator {
                 }
                 return fields.ToArray();
             }
-        }
-        internal static byte[] ReadCompoundStream(byte[] bytes,int maxBytes,CancellationToken token,string name){
-            Need(bytes!=null&&bytes.Length<=maxBytes,"CFB capture or budget unavailable.");
-            return new Compound(bytes,maxBytes,token).ReadStream(name);
         }
         public static LegacyWorkbookObservation Observe(byte[] bytes,int maxBytes,int maxFields,CancellationToken token){
             Need(bytes!=null&&bytes.Length<=maxBytes&&maxFields>0,"XLS capture or budget unavailable.");

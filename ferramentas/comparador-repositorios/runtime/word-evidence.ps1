@@ -12,7 +12,7 @@ function Get-BcWordPropertyText($Node) {
             '{0} = {1}' -f ($Node.LocalName+'.'+$attribute.LocalName),$attribute.Value
         }
     }
-    $children=@($Node.ChildNodes | Where-Object {$_ -is [Xml.XmlElement] -and $_.LocalName -notmatch '(Change$|^rStyle$|^pStyle$)'})
+    $children=@($Node.ChildNodes | Where-Object {$_ -is [Xml.XmlElement] -and $_.LocalName -notmatch '(Change$|^rStyle$|^pStyle$|^numId$|^abstractNumId$|^nfcMacAtCleanup$)'})
     if ($Node.LocalName -notin @('tblGrid','cols','tabs')) { $children=@($children | Sort-Object LocalName) }
     if (-not $Node.Attributes.Count -and -not $children.Count) { $Node.LocalName }
     foreach ($child in $children) {
@@ -82,6 +82,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
 
         $rels=Get-BcWordPartRels $main
         $defaults=$null;$defaultStyle='';$textUnits=0
+        $numbering=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
         $loadedParts=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         [void]$loadedParts.Add($main)
         foreach($entry in @($rels.Values | Sort-Object type,target)){
@@ -115,11 +116,21 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                     }) -join "`n")
                 }
                 'numbering' {
-                    # Compare list templates independently of their numeric IDs.
-                    $templates=@(foreach($definition in $partDoc.SelectNodes('//w:abstractNum',$ns)){
-                        (@($definition.SelectNodes('w:lvl',$ns)|ForEach-Object {Get-BcWordPropertyText $_}) -join '; ')
-                    })
-                    $facts['Modelos de listas']=(@($templates|Sort-Object -Unique) -join "`n")
+                    $abstract=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+                    foreach($definition in $partDoc.SelectNodes('/w:numbering/w:abstractNum',$ns)){
+                        $id=$definition.GetAttribute('abstractNumId',$word)
+                        if(-not $id -or $abstract.ContainsKey($id)){[void]$warnings.Add('Modelo de lista duplicado ou sem índice.');continue}
+                        $abstract.Add($id,(@($definition.SelectNodes('w:lvl',$ns) | ForEach-Object {Get-BcWordPropertyText $_}) -join '; '))
+                    }
+                    foreach($list in $partDoc.SelectNodes('/w:numbering/w:num',$ns)){
+                        $id=$list.GetAttribute('numId',$word)
+                        $target=$list.SelectSingleNode('w:abstractNumId',$ns)
+                        if(-not $id -or $numbering.ContainsKey($id) -or -not $target -or -not $abstract.ContainsKey($target.GetAttribute('val',$word))){
+                            [void]$warnings.Add('Referência de lista inválida ou não resolvida.');continue
+                        }
+                        $overrides=@($list.SelectNodes('w:lvlOverride',$ns) | ForEach-Object {Get-BcWordPropertyText $_})
+                        $numbering.Add($id,(@($abstract[$target.GetAttribute('val',$word)])+$overrides -join '; '))
+                    }
                 }
                 'settings' {
                     if($partDoc.SelectSingleNode('//w:documentProtection',$ns)){[void]$warnings.Add('Documento com proteção registrada.')}
@@ -148,27 +159,74 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
             $partCounts[$story.label]=1+[int]$partCounts[$story.label]
             $storyLabel=$story.label+' '+$partCounts[$story.label]
             $storyRels=if($story.name -ceq $main){$rels}else{Get-BcWordPartRels $story.name}
-            $geometryIndex=0;$geometryCounts=@{}
-            foreach($item in $story.doc.SelectNodes('//w:sectPr[not(ancestor::w:sectPrChange)] | //w:tbl | //w:tr | //w:tc',$ns)){
-                $geometryIndex++
-                if($geometryIndex -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
-                $props=switch($item.LocalName){
-                    'tbl' {'w:tblPr | w:tblGrid'}
-                    'tr' {'w:trPr'}
-                    'tc' {'w:tcPr'}
-                    default {'w:*[not(self::w:headerReference or self::w:footerReference or self::w:sectPrChange)]'}
+            $geometryIndex=0;$sectionIndex=0;$tableIndex=0
+            $cellPaths=[Collections.Generic.Dictionary[Xml.XmlNode,string]]::new()
+            foreach($item in $story.doc.SelectNodes('//w:sectPr[not(ancestor::w:sectPrChange)] | //w:tbl',$ns)){
+                $Token.ThrowIfCancellationRequested()
+                if(++$geometryIndex -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
+                if($item.LocalName -ceq 'sectPr'){
+                    $sectionIndex++
+                    $sectionKey=$storyLabel+' / Seção '+$sectionIndex
+                    foreach($property in @($item.SelectNodes('w:*[not(self::w:headerReference or self::w:footerReference or self::w:sectPrChange)]',$ns))){
+                        $facts[$sectionKey+' / '+$property.LocalName]=(@(Get-BcWordPropertyText $property) -join "`n")
+                    }
+                    foreach($reference in $item.SelectNodes('w:headerReference | w:footerReference',$ns)){
+                        $id=$reference.GetAttribute('id',$rel)
+                        if(-not $storyRels.ContainsKey($id)){[void]$warnings.Add('Cabeçalho ou rodapé sem relacionamento válido.');continue}
+                        $binding=$storyRels[$id]
+                        if($binding.mode -eq 'External'){[void]$warnings.Add('Cabeçalho ou rodapé externo não consultado.');continue}
+                        $target=Resolve-BcWorkbookPart $binding.base $binding.target
+                        $region=@($parts | Where-Object name -CEQ $target)
+                        if($region.Count -ne 1){[void]$warnings.Add('Cabeçalho ou rodapé não encontrado.');continue}
+                        # Associate the role to the same numbered story shown in the comparison.
+                        $peerNumber=0
+                        foreach($peer in $parts){
+                            if($peer.label -ceq $region[0].label){$peerNumber++}
+                            if($peer.name -ceq $target){break}
+                        }
+                        $facts[$sectionKey+' / '+$region[0].label+' '+$reference.GetAttribute('type',$word)]=$region[0].label+' '+$peerNumber
+                    }
+                    continue
                 }
-                $value=(@($item.SelectNodes($props,$ns)|ForEach-Object {Get-BcWordPropertyText $_}) -join "`n")
-                $kind=$item.LocalName
-                $geometryCounts[$kind]=1+[int]$geometryCounts[$kind]
-                if($value -or $kind -ne 'sectPr'){$facts[$storyLabel+' / '+$kind+' '+$geometryCounts[$kind]]=$value}
+                $tableIndex++
+                $tableKey='Tabela '+$tableIndex
+                $geometry=@($item.SelectNodes('w:tblPr | w:tblGrid',$ns) | ForEach-Object {Get-BcWordPropertyText $_})
+                $facts[$storyLabel+' / '+$tableKey]=$geometry -join "`n"
+                $rowIndex=0
+                foreach($row in $item.SelectNodes('w:tr',$ns)){
+                    if(++$geometryIndex -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
+                    $rowIndex++
+                    $rowKey=$tableKey+' / Linha '+$rowIndex
+                    $facts[$storyLabel+' / '+$rowKey]=(@(Get-BcWordPropertyText ($row.SelectSingleNode('w:trPr',$ns))) -join "`n")
+                    $skip=$row.SelectSingleNode('w:trPr/w:gridBefore',$ns)
+                    $column=1
+                    if($skip){
+                        $gridBefore=0
+                        if([int]::TryParse($skip.GetAttribute('val',$word),[ref]$gridBefore) -and $gridBefore -ge 0 -and $gridBefore -lt 1024){$column+=$gridBefore}
+                    }
+                    foreach($cell in $row.SelectNodes('w:tc',$ns)){
+                        if(++$geometryIndex -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
+                        $cellKey=$rowKey+' / Coluna '+$column
+                        $cellPaths.Add($cell,$cellKey)
+                        $facts[$storyLabel+' / '+$cellKey]=(@(Get-BcWordPropertyText ($cell.SelectSingleNode('w:tcPr',$ns))) -join "`n")
+                        $spanNode=$cell.SelectSingleNode('w:tcPr/w:gridSpan',$ns)
+                        $span=1
+                        if($spanNode -and (-not [int]::TryParse($spanNode.GetAttribute('val',$word),[ref]$span) -or $span -lt 1 -or $span -gt 1024)){
+                            [void]$warnings.Add('Junção horizontal de célula inválida.');$span=1
+                        }
+                        $column+=$span
+                    }
+                }
             }
             $paragraphIndex=0
             foreach($p in $story.doc.SelectNodes('//w:p[not(ancestor::w:del or ancestor::w:moveFrom)]',$ns)){
                 $Token.ThrowIfCancellationRequested()
                 if($blocks.Count -ge 12000){throw 'Limite de parágrafos do DOCX excedido.'}
                 $paragraphIndex++
-                $position=$storyLabel+' / parágrafo '+$paragraphIndex
+                $regionKey=$storyLabel
+                $cell=$p.SelectSingleNode('ancestor::w:tc[1]',$ns)
+                if($cell -and $cellPaths.ContainsKey($cell)){$regionKey+=' / '+$cellPaths[$cell]}
+                $position=$regionKey+' / parágrafo '+$paragraphIndex
                 $pStyle=$p.SelectSingleNode('w:pPr/w:pStyle',$ns)
                 $styleId=if($pStyle){$pStyle.GetAttribute('val',$word)}else{$defaultStyle}
                 $chain=@(Get-BcWordStyleChain $styles $styleId $ns $warnings)
@@ -182,6 +240,21 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                     Add-BcWordProperties $baseRun ($style.SelectSingleNode('w:rPr',$ns))
                 }
                 Add-BcWordProperties $paragraphProps ($p.SelectSingleNode('w:pPr',$ns))
+                $listProperties=$p.SelectSingleNode('w:pPr/w:numPr',$ns)
+                if(-not $listProperties){
+                    foreach($style in $chain){
+                        $candidate=$style.SelectSingleNode('w:pPr/w:numPr',$ns)
+                        if($candidate){$listProperties=$candidate}
+                    }
+                }
+                if($listProperties){
+                    $num=$listProperties.SelectSingleNode('w:numId',$ns)
+                    if($num){
+                        $listId=$num.GetAttribute('val',$word)
+                        if($numbering.ContainsKey($listId)){$paragraphProps['Lista']=$numbering[$listId]}
+                        elseif($listId -ne '0'){[void]$warnings.Add('Lista aplicada sem modelo verificável.')}
+                    }
+                }
                 $text=[Text.StringBuilder]::new()
                 $runs=[Collections.Generic.List[object]]::new()
                 $layout=[Collections.Generic.List[string]]::new()
@@ -245,6 +318,8 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                         }
                         Add-BcWordProperties $map ($run.SelectSingleNode('w:rPr',$ns))
                     }
+                    $hidden=($map['rPr/vanish'] -eq 'sim') -or ($map['rPr/vanish.val'] -in @('1','true','on'))
+                    if($hidden){continue}
                     $signature=Format-BcWordProperties $map
                     if($runs.Count -and $runs[$runs.Count-1].format -ceq $signature){$runs[$runs.Count-1].length+=$value.Length}
                     else{$runs.Add([pscustomobject]@{start=$text.Length;length=$value.Length;format=$signature})}
@@ -413,6 +488,7 @@ function Compare-BcCapturedWord {
     param([byte[]]$A,[byte[]]$B,[bool]$HasA=$true,[bool]$HasB=$true,[string]$Format='docx',
         [Threading.CancellationToken]$Token=[Threading.CancellationToken]::None)
     $limits=New-BcWordLimits
+    $extractionClock=[Diagnostics.Stopwatch]::StartNew()
     $diagnostics=[Collections.Generic.List[string]]::new()
     $sides=@{}
     foreach($side in @('A','B')){
@@ -422,25 +498,46 @@ function Compare-BcCapturedWord {
         if($null -eq $bytes -or $bytes.Length -eq 0 -or $bytes.Length -gt 16MB){$diagnostics.Add($side+': bytes indisponíveis, vazios ou acima de 16 MiB.');continue}
         try{
             if($Format -ieq 'doc'){
-                $visible=[CentralBC.Comparator.LegacyWord]::MainText($bytes,16MB,$Token)
-                $i=0
-                $legacyBlocks=@(foreach($line in ($visible.Split([char]10))){
-                    if($i -ge 12000){throw 'Limite de parágrafos do DOC excedido.'}
-                    $i++
-                    [pscustomobject]@{location='Corpo 1 / parágrafo '+$i;story='Corpo 1';text=$line;format='';runs=@();objects=''}
+                $legacy=[CentralBC.Comparator.LegacyWord]::Observe($bytes,16MB,$Token)
+                $legacyMetadata=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+                foreach($key in $legacy.Metadata.Keys){$legacyMetadata.Add($key,$legacy.Metadata[$key])}
+                $counts=@{}
+                $blockCount=0
+                $legacyBlocks=@(foreach($legacyStory in $legacy.Stories){
+                    if($legacyStory.Administrative){
+                        $legacyMetadata[$legacyStory.Label]=$legacyStory.Text
+                        continue
+                    }
+                    $counts[$legacyStory.Label]=1+[int]$counts[$legacyStory.Label]
+                    $label=$legacyStory.Label+' '+$counts[$legacyStory.Label]
+                    $index=0
+                    foreach($paragraph in $legacyStory.Paragraphs){
+                        $blockCount++
+                        if($blockCount -gt 12000){throw 'Limite de parágrafos do DOC excedido.'}
+                        $index++
+                        [pscustomobject]@{location=$label+' / parágrafo '+$index;story=$label;text=$paragraph.Text;format=$paragraph.Format;runs=@($paragraph.Runs);objects=$paragraph.Objects}
+                    }
                 })
-                $sides[$side]=[pscustomobject]@{blocks=$legacyBlocks;facts=@{};metadata=@{};warnings=@('DOC legado: somente texto do corpo principal; formatação, revisões e demais regiões não verificadas.')}
+                $legacyFacts=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+                foreach($key in $legacy.Sections.Keys){
+                    $last=$key.LastIndexOf(' / ',[StringComparison]::Ordinal)
+                    $legacyFacts[$key]=($key.Substring($last+3)+' = '+$legacy.Sections[$key])
+                }
+                $sides[$side]=[pscustomobject]@{blocks=$legacyBlocks;facts=$legacyFacts;metadata=$legacyMetadata;
+                    warnings=@($legacy.Diagnostics)+@('DOC legado: propriedades e objetos sem interpretação integral; evidência parcial.')}
             }else{$sides[$side]=Read-BcWordSide $bytes $limits $Token $side}
             foreach($warning in $sides[$side].warnings){$diagnostics.Add($side+': '+$warning)}
         }catch{$Token.ThrowIfCancellationRequested();$diagnostics.Add($side+': '+$_.Exception.Message)}
     }
+    $extractionClock.Stop()
+    $comparisonClock=[Diagnostics.Stopwatch]::StartNew()
     $status=if($diagnostics.Count){'Incompleto'}elseif(-not $HasA -or -not $HasB){'Unilateral'}else{'Disponível'}
     $rows=@()
     if(((-not $HasA) -or $sides.ContainsKey('A')) -and ((-not $HasB) -or $sides.ContainsKey('B'))){
         try{$rows=@(Compare-BcWordInventory $sides.A $sides.B $Token)}
         catch{$Token.ThrowIfCancellationRequested();$diagnostics.Add($_.Exception.Message);$status='Incompleto'}
     }
-    [pscustomobject]@{status=$status;diagnostics=$diagnostics.ToArray();rows=$rows;
+    [pscustomobject]@{status=$status;diagnostics=$diagnostics.ToArray();rows=$rows;extractionMs=$extractionClock.Elapsed.TotalMilliseconds;comparisonMs=$comparisonClock.Elapsed.TotalMilliseconds;
         text=@($rows|Where-Object category -CEQ 'Texto').Count;
         structure=@($rows|Where-Object category -CEQ 'Estrutura').Count;
         metadata=@($rows|Where-Object category -CEQ 'Metadados').Count}

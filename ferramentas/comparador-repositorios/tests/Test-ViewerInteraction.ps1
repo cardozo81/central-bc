@@ -1096,11 +1096,13 @@ try{
     foreach($dir in @($wordA,$wordB,$wordDestination)){[void][IO.Directory]::CreateDirectory($dir)}
     [IO.File]::WriteAllBytes((Join-Path $wordA 'proposta.docx'),(New-WordFixture))
     [IO.File]::WriteAllBytes((Join-Path $wordB 'proposta.docx'),(New-WordFixture -Text 'Prazo de 24 meses' -Color 'AA0011'))
+    [IO.File]::WriteAllBytes((Join-Path $wordA 'termo.doc'),(New-LegacyDocFixture -Text 'Prazo de 12 meses'))
+    [IO.File]::WriteAllBytes((Join-Path $wordB 'termo.doc'),(New-LegacyDocFixture -Text 'Prazo de 24 meses' -Bold $true))
     $wordSession=New-BcComparisonSession -A $wordA -B $wordB
     try{
         Show-BcComparisonViewer $wordSession -EngineeringExportSelection { @{Directory=$wordDestination} } -EngineeringInteractionTest {
             param($viewWindow,$viewControls)
-            $viewControls.Files.SelectedIndex=0
+            $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'proposta.docx')[0]
             Assert-True ($viewControls.WordTab.Visibility -eq 'Visible' -and $null -eq $viewControls.WordRows.ItemsSource) 'Word tab available with lazy evidence'
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
             Assert-True ($viewControls.WordRows.Items.Count -eq 2) ('Both Word dimensions: '+$viewControls.WordInfo.Text)
@@ -1121,6 +1123,21 @@ try{
             $views=@($files|ForEach-Object {[IO.File]::ReadAllText($_.FullName)})
             Assert-True (@($views|Where-Object {$_ -match 'Modo: Somente estrutura' -and $_ -notmatch '\[Texto\]'}).Count -eq 1 -and
                 @($views|Where-Object {$_ -match 'Modo: Todas as alterações' -and $_ -match '\[Texto\]'}).Count -eq 1) 'Word reports distinguish current and full scope'
+            $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'termo.doc')[0]
+            $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
+            $viewControls.WordMode.SelectedValue='Todas'
+            Assert-True ($viewControls.WordRows.Items.Count -eq 2 -and $viewControls.WordInfo.Text -match 'Incompleto') 'DOC uses shared evidence and exposes partial coverage'
+            Save-BcViewerRender $viewWindow 'word-doc-escuro' 1280 768 1
+            $viewControls.ThemeToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Save-BcViewerRender $viewWindow 'word-doc-claro' 1280 768 1
+            $viewControls.WordMode.SelectedValue='Texto'
+            Assert-True ($viewControls.WordRows.Items.Count -eq 1 -and $viewControls.WordRows.Items[0].b -ceq 'Prazo de 24 meses') 'DOC textual projection'
+            $viewControls.WordMode.SelectedValue='Estrutura'
+            Assert-True ($viewControls.WordRows.Items.Count -eq 1 -and $viewControls.WordRows.Items[0].b -match 'Negrito') 'DOC structural projection'
+            $viewControls.WordExport.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            $viewControls.WordExportAll.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            $reports=@(Get-ChildItem -LiteralPath $wordDestination -Filter 'documento-word-*.txt'|ForEach-Object {[IO.File]::ReadAllText($_.FullName)}|Where-Object {$_ -match 'termo[.]doc'})
+            Assert-True ($reports.Count -eq 2 -and @($reports|Where-Object {$_ -match 'Prazo de 24 meses'}).Count -eq 1) 'DOC full and filtered exports'
         }
     }finally{if($wordSession.store){$wordSession.store.Dispose()}}
     Write-Host 'PASS WPF localized labels, filter keys, selection, mode, search, navigation and context; no visual homologation'

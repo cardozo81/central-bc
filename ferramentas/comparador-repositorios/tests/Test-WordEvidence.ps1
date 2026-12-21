@@ -26,11 +26,12 @@ function New-WordFixtureZip($Parts){
         return ,$memory.ToArray()
     }finally{$memory.Dispose()}
 }
-function New-WordFixture([string]$Text='Prazo de 12 meses',[string]$Color='000000',[string]$Margin='1134',[string]$Author='Autor A',[switch]$Split,[switch]$Extra,[switch]$Unsupported){
+function New-WordFixture([string]$Text='Prazo de 12 meses',[string]$Color='000000',[string]$Margin='1134',[string]$Author='Autor A',[switch]$Split,[switch]$Extra,[switch]$Unsupported,[string[]]$ContextParagraphs=@()){
     $w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
     $r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
     $runs=if($Split){'<w:r><w:t xml:space="preserve">Prazo de </w:t></w:r><w:r><w:t>12 meses</w:t></w:r>'}else{'<w:r><w:t>'+$Text+'</w:t></w:r>'}
     $tail=if($Extra){'<w:p><w:r><w:t>Parágrafo novo</w:t></w:r></w:p>'}else{''}
+    foreach($contextParagraph in $ContextParagraphs){$tail+='<w:p><w:r><w:t>'+$contextParagraph+'</w:t></w:r></w:p>'}
     if($Unsupported){$tail+='<w:altChunk r:id="rId9"/>'}
     New-WordFixtureZip ([ordered]@{
         '[Content_Types].xml'='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
@@ -54,6 +55,127 @@ function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[stri
         'word/document.xml'='<w:document xmlns:w="'+$w+'" xmlns:r="'+$r+'" xmlns:wp="'+$wp+'" xmlns:a="'+$a+'"><w:body><w:p>'+$drawing+'</w:p><w:p><w:hyperlink r:id="link"><w:r><w:t>Referência</w:t></w:r></w:hyperlink></w:p></w:body></w:document>'
         'word/media/teste.png'=[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC')
     })
+}
+function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Note='',[string]$Header='',
+    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table){
+    $storyText=$Text+$Note+$Header+$Comment
+    $textOffset=if($storyText.Length -le 400){1000}else{3072}
+    $wordSectors=[int][Math]::Max(8,[Math]::Ceiling(($textOffset+2*$storyText.Length)/512.0))
+    $dataSectors=1+$wordSectors+16
+    $fatSectors=[int][Math]::Ceiling($dataSectors/127.0)
+    if($fatSectors -gt 109){throw 'Fixture DOC acima do limite do DIFAT no cabeçalho.'}
+    $wordStart=1+$fatSectors
+    $tableStart=$wordStart+$wordSectors
+    $summaryStart=$tableStart+8
+    $raw=[byte[]]::new((1+$dataSectors+$fatSectors)*512)
+    function Write-WordU16([int]$Offset,[int]$Value){[BitConverter]::GetBytes([uint16]$Value).CopyTo($raw,$Offset)}
+    function Write-WordI32([int]$Offset,[int]$Value){[BitConverter]::GetBytes($Value).CopyTo($raw,$Offset)}
+    ([byte[]]@(208,207,17,224,161,177,26,225)).CopyTo($raw,0)
+    Write-WordU16 26 3;Write-WordU16 28 65534;Write-WordU16 30 9;Write-WordU16 32 6
+    Write-WordI32 44 $fatSectors;Write-WordI32 48 0;Write-WordI32 56 4096;Write-WordI32 60 -2;Write-WordI32 68 -2
+    for($j=0;$j -lt 109;$j++){Write-WordI32 (76+4*$j) -1}
+    $fatEntries=[int[]]::new(128*$fatSectors)
+    for($j=0;$j -lt $fatEntries.Length;$j++){$fatEntries[$j]=-1}
+    $fatEntries[0]=-2
+    for($j=0;$j -lt $fatSectors;$j++){
+        Write-WordI32 (76+4*$j) (1+$j)
+        $fatEntries[1+$j]=-3
+    }
+    for($j=$wordStart;$j -lt ($summaryStart+8);$j++){
+        $fatEntries[$j]=if($j -in @(($tableStart-1),($summaryStart-1),($summaryStart+7))){-2}else{$j+1}
+    }
+    for($j=0;$j -lt $fatEntries.Length;$j++){Write-WordI32 (1024+4*$j) $fatEntries[$j]}
+    function Write-CompoundDirectory([int]$Id,[string]$Name,[byte]$Kind,[int]$Right,[int]$Child,[int]$Start,[int]$Bytes){
+        $o=512+128*$Id
+        $n=[Text.Encoding]::Unicode.GetBytes($Name+[char]0)
+        $n.CopyTo($raw,$o)
+        Write-WordU16 ($o+64) $n.Length
+        $raw[$o+66]=$Kind
+        Write-WordI32 ($o+68) -1;Write-WordI32 ($o+72) $Right;Write-WordI32 ($o+76) $Child
+        Write-WordI32 ($o+116) $Start;Write-WordI32 ($o+120) $Bytes
+    }
+    Write-CompoundDirectory 0 'Root Entry' 5 -1 1 -2 0
+    Write-CompoundDirectory 1 'WordDocument' 2 2 -1 $wordStart ($wordSectors*512)
+    Write-CompoundDirectory 2 '0Table' 2 3 -1 $tableStart 4096
+    Write-CompoundDirectory 3 (([string][char]5)+'SummaryInformation') 2 -1 -1 $summaryStart 4096
+    $wordOffset=($wordStart+1)*512
+    $tableOffset=($tableStart+1)*512
+    Write-WordU16 $wordOffset 42476;Write-WordU16 ($wordOffset+2) 193
+    if($Protected){Write-WordU16 ($wordOffset+10) 256}
+    Write-WordU16 ($wordOffset+32) 14;Write-WordU16 ($wordOffset+62) 22
+    Write-WordI32 ($wordOffset+76) $Text.Length
+    Write-WordU16 ($wordOffset+152) 93
+    Write-WordI32 ($wordOffset+418) 0;Write-WordI32 ($wordOffset+422) 21
+    $raw[$tableOffset]=2;Write-WordI32 ($tableOffset+1) 16
+    Write-WordI32 ($tableOffset+9) $Text.Length
+    Write-WordI32 ($tableOffset+15) $textOffset
+    Write-WordI32 ($wordOffset+80) $Note.Length
+    Write-WordI32 ($wordOffset+84) $Header.Length
+    Write-WordI32 ($wordOffset+92) $Comment.Length
+    Write-WordI32 ($tableOffset+9) $storyText.Length
+    [Text.Encoding]::Unicode.GetBytes($storyText).CopyTo($raw,$wordOffset+$textOffset)
+    function Write-FibPair([int]$Index,[int]$Fc,[int]$Lcb){
+        Write-WordI32 ($wordOffset+154+8*$Index) $Fc
+        Write-WordI32 ($wordOffset+158+8*$Index) $Lcb
+    }
+    if($Note){
+        Write-FibPair 3 64 8
+        Write-WordI32 ($tableOffset+64) 0
+        Write-WordI32 ($tableOffset+68) $Note.Length
+    }
+    if($Header){
+        Write-FibPair 11 80 36
+        # Six separator boundaries precede the first page-header boundary.
+        Write-WordI32 ($tableOffset+108) $Header.Length
+        Write-WordI32 ($tableOffset+112) ($Header.Length+2)
+    }
+    if($Comment){
+        Write-FibPair 5 120 8
+        Write-WordI32 ($tableOffset+124) $Comment.Length
+    }
+    Write-FibPair 6 144 20
+    Write-WordI32 ($tableOffset+148) $Text.Length
+    Write-WordI32 ($tableOffset+154) 1950
+    Write-WordU16 ($wordOffset+1950) 4
+    Write-WordU16 ($wordOffset+1952) 0xb021
+    Write-WordU16 ($wordOffset+1954) $Margin
+    Write-FibPair 12 192 12
+    Write-WordI32 ($tableOffset+192) $textOffset
+    Write-WordI32 ($tableOffset+196) ($textOffset+2*$storyText.Length)
+    Write-WordI32 ($tableOffset+200) 4
+    $page=$wordOffset+2048
+    Write-WordI32 $page $textOffset
+    Write-WordI32 ($page+4) ($textOffset+2*$storyText.Length)
+    $raw[$page+8]=120
+    $raw[$page+240]=if($Deleted){6}else{3}
+    Write-WordU16 ($page+241) 0x0835
+    $raw[$page+243]=[byte]$Bold
+    $raw[$page+511]=1
+    if($Deleted){Write-WordU16 ($page+244) 0x0800;$raw[$page+246]=1}
+    if($Table){
+        Write-FibPair 13 224 12
+        Write-WordI32 ($tableOffset+224) $textOffset
+        Write-WordI32 ($tableOffset+228) ($textOffset+2*$storyText.Length)
+        Write-WordI32 ($tableOffset+232) 5
+        $pap=$wordOffset+2560
+        Write-WordI32 $pap $textOffset
+        Write-WordI32 ($pap+4) ($textOffset+2*$storyText.Length)
+        $raw[$pap+8]=120
+        $raw[$pap+240]=3
+        Write-WordU16 ($pap+241) 0
+        Write-WordU16 ($pap+243) 0x2416
+        $raw[$pap+245]=1
+        $raw[$pap+511]=1
+    }
+    $summary=($summaryStart+1)*512
+    $authorBytes=[Text.Encoding]::Unicode.GetBytes($Author+[char]0)
+    Write-WordU16 $summary 65534;Write-WordI32 ($summary+24) 1;Write-WordI32 ($summary+44) 48
+    Write-WordI32 ($summary+48) (24+$authorBytes.Length)
+    Write-WordI32 ($summary+52) 1
+    Write-WordI32 ($summary+56) 4;Write-WordI32 ($summary+60) 16
+    Write-WordI32 ($summary+64) 31;Write-WordI32 ($summary+68) ($Author.Length+1)
+    $authorBytes.CopyTo($raw,$summary+72)
+    return ,$raw
 }
 if($FixturesOnly){return}
 $base=New-WordFixture
@@ -82,54 +204,18 @@ $extracted=Read-BcWordMemberChain $outer @('interno.zip','teste.docx') 'A' (New-
 Assert-Word ([Convert]::ToBase64String($extracted) -ceq [Convert]::ToBase64String($base)) 'DOCX dentro de ZIP aninhado'
 Write-Host 'PASS DOCX verified OPC reading, runs, text, tables, inherited styles, margins, modes, metadata, unilateral, partial and nested ZIP'
 
-function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false){
-    $raw=[byte[]]::new(19*512)
-    function Write-WordU16([int]$Offset,[int]$Value){[BitConverter]::GetBytes([uint16]$Value).CopyTo($raw,$Offset)}
-    function Write-WordI32([int]$Offset,[int]$Value){[BitConverter]::GetBytes($Value).CopyTo($raw,$Offset)}
-    ([byte[]]@(208,207,17,224,161,177,26,225)).CopyTo($raw,0)
-    Write-WordU16 26 3;Write-WordU16 28 65534;Write-WordU16 30 9;Write-WordU16 32 6
-    Write-WordI32 44 1;Write-WordI32 48 0;Write-WordI32 56 4096;Write-WordI32 60 -2;Write-WordI32 68 -2
-    for($j=0;$j -lt 109;$j++){Write-WordI32 (76+4*$j) -1}
-    Write-WordI32 76 1
-    for($j=0;$j -lt 128;$j++){Write-WordI32 (1024+4*$j) -1}
-    Write-WordI32 1024 -2;Write-WordI32 1028 -3
-    for($j=2;$j -le 17;$j++){
-        $next=if($j -in @(9,17)){-2}else{$j+1}
-        Write-WordI32 (1024+4*$j) $next
-    }
-    function Write-CompoundDirectory([int]$Id,[string]$Name,[byte]$Kind,[int]$Right,[int]$Child,[int]$Start,[int]$Bytes){
-        $o=512+128*$Id
-        $n=[Text.Encoding]::Unicode.GetBytes($Name+[char]0)
-        $n.CopyTo($raw,$o)
-        Write-WordU16 ($o+64) $n.Length
-        $raw[$o+66]=$Kind
-        Write-WordI32 ($o+68) -1;Write-WordI32 ($o+72) $Right;Write-WordI32 ($o+76) $Child
-        Write-WordI32 ($o+116) $Start;Write-WordI32 ($o+120) $Bytes
-    }
-    Write-CompoundDirectory 0 'Root Entry' 5 -1 1 -2 0
-    Write-CompoundDirectory 1 'WordDocument' 2 2 -1 2 4096
-    Write-CompoundDirectory 2 '0Table' 2 -1 -1 10 4096
-    $wordOffset=1536;$tableOffset=5632
-    $textOffset=1000
-    Write-WordU16 $wordOffset 42476;Write-WordU16 ($wordOffset+2) 193
-    if($Protected){Write-WordU16 ($wordOffset+10) 256}
-    Write-WordU16 ($wordOffset+32) 14;Write-WordU16 ($wordOffset+62) 22
-    Write-WordI32 ($wordOffset+76) $Text.Length
-    Write-WordU16 ($wordOffset+152) 93
-    Write-WordI32 ($wordOffset+418) 0;Write-WordI32 ($wordOffset+422) 21
-    $raw[$tableOffset]=2;Write-WordI32 ($tableOffset+1) 16
-    Write-WordI32 ($tableOffset+9) $Text.Length
-    Write-WordI32 ($tableOffset+15) $textOffset
-    [Text.Encoding]::Unicode.GetBytes($Text).CopyTo($raw,$wordOffset+$textOffset)
-    return ,$raw
-}
 $docA=New-LegacyDocFixture 'Prazo de 12 meses'
 $docB=New-LegacyDocFixture 'Prazo de 24 meses'
 $doc=Compare-BcCapturedWord -A $docA -B $docB -Format doc
 Assert-Word ($doc.text -eq 1 -and $doc.structure -eq 0 -and $doc.status -ceq 'Incompleto') ('DOC projections: '+($doc.diagnostics -join '; '))
 $protected=Compare-BcCapturedWord -A (New-LegacyDocFixture 'Protegido' $true) -B $docB -Format doc
 Assert-Word ($protected.status -ceq 'Incompleto' -and $protected.rows.Count -eq 0) 'Encrypted legacy DOC unavailable rather than equal'
-Write-Host 'PASS DOC legacy piece table with explicit coverage and encrypted DOC rejection'
+$nestedDoc=New-WordFixtureZip @{ 'interno.zip'=(New-WordFixtureZip @{'teste.doc'=$docA}) }
+$docFromZip=Read-BcWordMemberChain $nestedDoc @('interno.zip','teste.doc') 'A' (New-BcWordLimits) ([Threading.CancellationToken]::None)
+Assert-Word ((Compare-BcCapturedWord $docFromZip $docB -Format doc).text -eq 1) 'DOC inside nested ZIP uses verified legacy extraction'
+Assert-Word ((Compare-BcCapturedWord -A $docA -HasB $false -Format doc).text -eq 1) 'One-sided legacy DOC keeps available text'
+Assert-Word ((Compare-BcCapturedWord $docA ([byte[]]@(1,2,3)) -Format doc).rows.Count -eq 0) 'Corrupt DOC does not create evidence of equality'
+Write-Host 'PASS DOC legacy piece table, encrypted and corrupt DOC rejection, unilateral evidence and nested ZIP'
 
 $drawingBase=New-WordDrawingFixture
 $geometry=Compare-BcCapturedWord $drawingBase (New-WordDrawingFixture -X 92000)
@@ -139,3 +225,88 @@ Assert-Word ($caption.text -eq 1 -and $caption.structure -eq 0) 'Text inside sha
 $link=Compare-BcCapturedWord $drawingBase (New-WordDrawingFixture -Link 'https://example.invalid/b')
 Assert-Word ($link.text -eq 0 -and $link.structure -eq 1 -and $link.rows[0].b -match 'invalid/b') 'External link is compared as a literal destination'
 Write-Host 'PASS Word shape movement, embedded text, verified image preview and inert hyperlink destination'
+
+$regionA=New-LegacyDocFixture -Text 'Texto igual' -Note 'Nota A' -Header 'Cabeçalho A' -Comment 'Comentário A'
+$regionB=New-LegacyDocFixture -Text 'Texto igual' -Note 'Nota B' -Header 'Cabeçalho B' -Comment 'Comentário B'
+$regions=Compare-BcCapturedWord $regionA $regionB -Format doc
+Assert-Word ($regions.text -eq 2 -and $regions.metadata -eq 1 -and $regions.structure -eq 0) ('DOC stories/comments: '+($regions.diagnostics -join '; '))
+$onlyMargin=Compare-BcCapturedWord $docA (New-LegacyDocFixture -Text 'Prazo de 12 meses' -Margin 1701) -Format doc
+Assert-Word ($onlyMargin.structure -eq 1 -and $onlyMargin.text -eq 0 -and $onlyMargin.rows[0].b -match '1701') 'DOC section margin'
+$onlyBold=Compare-BcCapturedWord $docA (New-LegacyDocFixture -Text 'Prazo de 12 meses' -Bold $true) -Format doc
+Assert-Word ($onlyBold.structure -eq 1 -and $onlyBold.text -eq 0 -and $onlyBold.rows[0].b -match 'Negrito: sim') 'DOC CHPX formatting'
+$authorOnly=Compare-BcCapturedWord $docA (New-LegacyDocFixture -Text 'Prazo de 12 meses' -Author 'Autor B') -Format doc
+Assert-Word ($authorOnly.metadata -eq 1 -and $authorOnly.structure -eq 0 -and $authorOnly.text -eq 0) 'DOC author is administrative'
+$legacyMixed=Compare-BcCapturedWord $docA (New-LegacyDocFixture -Text 'Prazo de 24 meses' -Bold $true) -Format doc
+Assert-Word (@(Select-BcWordEvidence $legacyMixed 'Texto').Count -eq 1 -and @(Select-BcWordEvidence $legacyMixed 'Estrutura').Count -eq 1) 'DOC mixed changes use shared modes'
+Write-Host 'PASS DOC auxiliary stories, notes, comments, headers, SEPX margins, CHPX formatting, summary metadata and shared modes'
+
+$revisionView=[CentralBC.Comparator.LegacyWord]::Observe((New-LegacyDocFixture -Text 'Rascunho excluído' -Deleted),16MB,[Threading.CancellationToken]::None)
+Assert-Word ($revisionView.Stories[0].Text -eq '' -and $revisionView.Metadata['Revisoes registradas'] -match 'Rascunho excluído') 'DOC tracked deletion excluded from visible text'
+$fldA=[string][char]19+' HYPERLINK "https://example.invalid/a" '+[char]20+'Consulta'+[char]21
+$fldB=$fldA.Replace('invalid/a','invalid/b')
+$docLink=Compare-BcCapturedWord (New-LegacyDocFixture -Text $fldA) (New-LegacyDocFixture -Text $fldB) -Format doc
+Assert-Word ($docLink.text -eq 0 -and $docLink.structure -eq 1 -and $docLink.rows[0].b -match 'invalid/b') 'DOC field result and literal hyperlink destination'
+$docTable=Compare-BcCapturedWord $docA (New-LegacyDocFixture -Text 'Prazo de 12 meses' -Table) -Format doc
+Assert-Word ($docTable.structure -eq 1 -and $docTable.text -eq 0 -and $docTable.rows[0].b -match 'Em tabela') 'DOC paragraph table flag is structural'
+
+function New-WordSemanticFixture([int]$ListId=1,[int]$AbstractId=1,[string]$HeaderPart='header1.xml',[string]$HeaderText='Cabeçalho A',
+    [string]$CellText='Prazo de 12 meses',[int]$Span=2,[switch]$ExtraRow){
+    $word='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+    $rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    $cell='<w:tc><w:tcPr><w:gridSpan w:val="'+$Span+'"/></w:tcPr><w:p><w:r><w:t>'+$CellText+'</w:t></w:r></w:p></w:tc>'
+    $row=if($ExtraRow){'<w:tr><w:tc><w:p><w:r><w:t>Linha nova</w:t></w:r></w:p></w:tc></w:tr>'}else{''}
+    $parts=[ordered]@{
+        '[Content_Types].xml'='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/'+$HeaderPart+'" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>'
+        '_rels/.rels'='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="doc" Type="'+$rel+'/officeDocument" Target="word/document.xml"/></Relationships>'
+        'word/_rels/document.xml.rels'='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="n" Type="'+$rel+'/numbering" Target="numbering.xml"/><Relationship Id="h" Type="'+$rel+'/header" Target="'+$HeaderPart+'"/></Relationships>'
+        'word/numbering.xml'='<w:numbering xmlns:w="'+$word+'"><w:abstractNum w:abstractNumId="'+$AbstractId+'"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="'+$ListId+'"><w:abstractNumId w:val="'+$AbstractId+'"/></w:num></w:numbering>'
+        'word/document.xml'='<w:document xmlns:w="'+$word+'" xmlns:r="'+$rel+'"><w:body><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="'+$ListId+'"/></w:numPr></w:pPr><w:r><w:t>Primeiro item</w:t></w:r></w:p><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>'+$row+'<w:tr>'+$cell+'</w:tr></w:tbl><w:sectPr><w:headerReference w:type="default" r:id="h"/></w:sectPr></w:body></w:document>'
+    }
+    $parts['word/'+$HeaderPart]='<w:hdr xmlns:w="'+$word+'"><w:p><w:r><w:t>'+$HeaderText+'</w:t></w:r></w:p></w:hdr>'
+    New-WordFixtureZip $parts
+}
+$semanticA=New-WordSemanticFixture
+$semanticRename=Compare-BcCapturedWord $semanticA (New-WordSemanticFixture -ListId 15 -AbstractId 22 -HeaderPart 'header9.xml')
+Assert-Word ($semanticRename.rows.Count -eq 0 -and $semanticRename.status -ceq 'Disponível') ('Renumbered lists or moved header parts generated a false change: '+($semanticRename.diagnostics -join '; '))
+$headerOnly=Compare-BcCapturedWord $semanticA (New-WordSemanticFixture -HeaderText 'Cabeçalho B')
+Assert-Word ($headerOnly.text -eq 1 -and $headerOnly.structure -eq 0 -and $headerOnly.rows[0].location -match 'Cabeçalho') 'DOCX header is separately located'
+$mergedCell=Compare-BcCapturedWord $semanticA (New-WordSemanticFixture -CellText 'Prazo de 24 meses' -Span 1)
+Assert-Word ($mergedCell.text -eq 1 -and $mergedCell.structure -eq 1 -and $mergedCell.rows[0].location -match 'Tabela 1 / Linha 1 / Coluna 1') 'Merged table geometry and literal cell text'
+$rowInsertion=Compare-BcCapturedWord $semanticA (New-WordSemanticFixture -ExtraRow)
+Assert-Word ($rowInsertion.text -eq 1 -and @($rowInsertion.rows|Where-Object { $_.category -eq 'Texto' -and $_.b -eq 'Linha nova' }).Count -eq 1) 'Inserted row preserves alignment of unchanged paragraph'
+Write-Host 'PASS DOC revisions, fields, hyperlinks and table flags; DOCX list normalization, headers, merged cells and inserted rows'
+
+# Build both sides before timing to exclude fixture generation from extraction.
+$process=[Diagnostics.Process]::GetCurrentProcess()
+try{
+    foreach($format in @('docx','doc')){
+        foreach($characters in @(48,8000,80000)){
+            $context=@()
+            for($remaining=$characters;$remaining -gt 0;$remaining-=1000){$context+='z'*[Math]::Min($remaining,1000)}
+            if($format -ceq 'doc'){
+                $payload=([string][char]13)+($context -join [string][char]13)
+                $a=New-LegacyDocFixture -Text ('Prazo de 12 meses'+$payload) -Note 'Nota' -Header 'Cabeçalho' -Table
+                $b=New-LegacyDocFixture -Text ('Prazo de 24 meses'+$payload) -Note 'Nota' -Header 'Cabeçalho' -Table -Bold $true
+            }else{
+                $a=New-WordFixture -Extra -ContextParagraphs $context
+                $b=New-WordFixture -Text 'Prazo de 24 meses' -Extra -Color 'AA0011' -ContextParagraphs $context
+            }
+            $model=Compare-BcCapturedWord $a $b -Format $format
+            Assert-Word ($model.text -eq 1 -and $model.structure -ge 1) ('Word benchmark fixture '+$format+' '+$characters+': '+($model.diagnostics -join '; '))
+            $filterClock=[Diagnostics.Stopwatch]::StartNew()
+            for($iteration=0;$iteration -lt 10;$iteration++){
+                foreach($mode in @('Todas','Texto','Estrutura')){ $null=Select-BcWordEvidence $model $mode }
+            }
+            $filterClock.Stop()
+            $process.Refresh()
+            $phaseData=[ordered]@{
+                format=$format;characters=$characters;combinedBytes=$a.Length+$b.Length
+                extractionMs=[Math]::Round($model.extractionMs,2);comparisonMs=[Math]::Round($model.comparisonMs,2)
+                projections30Ms=[Math]::Round($filterClock.Elapsed.TotalMilliseconds,2)
+                processPeakMiB=[Math]::Round($process.PeakWorkingSet64/1MB,1)
+            }|ConvertTo-Json -Compress
+            if($env:GITHUB_ACTIONS){Write-Host "::notice title=Word documentary benchmark::$phaseData"}
+            else{Write-Host "Word benchmark $phaseData"}
+        }
+    }
+}finally{$process.Dispose()}
