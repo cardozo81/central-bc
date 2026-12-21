@@ -590,7 +590,7 @@ function Show-BcComparisonViewer {
             $column.HeaderStyle=$headerStyle
         }
     }
-    $state=[pscustomobject]@{offset=0;diffOffset=0;limit=100;total=0;diffTotal=0;directory='';changeIndex=-1;contextIndex=$null;splitFolded=$null;splitFull=$null;noTextDiffMessage='Selecione um arquivo para consultar a evidência.';package=$null;uuidOffset=0;uuidTotal=0;lastExportDirectory=$null;workbookOffset=0;workbookTotal=0;workbookQuery='';workbookSearchMode='Auto';workbookRefreshing=$false;appliedFilter=$null;memberEntries=@();memberParent='';memberContainer=$null;memberHistory=[Collections.Generic.Stack[object]]::new();restoringMemberPage=$false;memberOffset=0;memberTotal=0;memberQuery='';memberCondition='';sidebarHidden=$false;railHidden=$false;focusMode=$false;listWide=$false;layoutMode='Balanced';navigationWidth=[Windows.GridLength]::new(3,[Windows.GridUnitType]::Star);evidenceWidth=[Windows.GridLength]::new(7,[Windows.GridUnitType]::Star);evidenceFont=13.0;reviewRecordId=0;reviewed=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal);reviewedFiles=[Collections.Generic.HashSet[int]]::new();humanEligible=0;reviewRefresh=$false;loadingRecord=$false;selectedView=$null;matchesOffset=0;loadedDiffSection=$null;pagedDiffReady=$false;switchingDiffMode=$false;rawLoaded=$false;rawUpdating=$false;rawPageIndex=0;rawPageCount=0;structureLoaded=$false;uuidLoaded=$false;reviewableCount=0;memberPendingCount=0;memberWithoutText=0;exportListBusy=$false;resettingFilters=$false}
+    $state=[pscustomobject]@{window=$window;offset=0;diffOffset=0;limit=100;total=0;diffTotal=0;directory='';changeIndex=-1;contextIndex=$null;splitFolded=$null;splitFull=$null;noTextDiffMessage='Selecione um arquivo para consultar a evidência.';package=$null;uuidOffset=0;uuidTotal=0;lastExportDirectory=$null;workbookOffset=0;workbookTotal=0;workbookQuery='';workbookSearchMode='Auto';workbookRefreshing=$false;appliedFilter=$null;memberEntries=@();memberParent='';memberContainer=$null;memberHistory=[Collections.Generic.Stack[object]]::new();restoringMemberPage=$false;memberOffset=0;memberTotal=0;memberQuery='';memberCondition='';sidebarHidden=$false;railHidden=$false;focusMode=$false;listWide=$false;layoutMode='Balanced';navigationWidth=[Windows.GridLength]::new(3,[Windows.GridUnitType]::Star);evidenceWidth=[Windows.GridLength]::new(7,[Windows.GridUnitType]::Star);evidenceFont=13.0;reviewRecordId=0;reviewed=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal);reviewedFiles=[Collections.Generic.HashSet[int]]::new();humanEligible=0;reviewRefresh=$false;loadingRecord=$false;selectedView=$null;matchesOffset=0;loadedDiffSection=$null;pagedDiffReady=$false;switchingDiffMode=$false;rawLoaded=$false;rawUpdating=$false;rawPageIndex=0;rawPageCount=0;structureLoaded=$false;uuidLoaded=$false;reviewableCount=0;memberPendingCount=0;memberWithoutText=0;exportListBusy=$false;resettingFilters=$false}
     $presentationMetrics=[pscustomobject]@{selections=0;selectionTotalMs=0.0;selectionMaxMs=0.0;storeReadMs=0.0;jsonParseMs=0.0;projectionMs=0.0;remainingUiMs=0.0;largestRawUtf16Chars=0;selectionAttempts=0;selectionFailures=0;lastSelectionFailurePhase='';lastSelectionFailureType='';lastSelectionRecordLogicalBytes=0L;lastSelectionProjectedBytes=0L;largestProjectedBytes=0L;rawTabReads=0;rawTabTotalMs=0.0;xmlTabLoads=0;xmlTabTotalMs=0.0;uuidTabLoads=0;uuidTabTotalMs=0.0;diffPagedReads=0;diffPagedTotalMs=0.0;diffPagedMaxMs=0.0}
     function Format-BcViewerUtc($Value){
         if($null -eq $Value -or [string]::IsNullOrWhiteSpace([string]$Value)){return 'indisponível'}
@@ -2440,8 +2440,8 @@ function Show-BcComparisonViewer {
     Update-BcViewerList
     if($null -ne $EngineeringInteractionTest){
         try{& $EngineeringInteractionTest $window $controls $state}
-        finally{$window.Close()}
-    }else{[void]$window.ShowDialog()}
+        finally{$state.window.Close()}
+    }else{[void]$state.window.ShowDialog()}
 }
 
 

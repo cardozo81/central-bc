@@ -768,6 +768,7 @@ try{
         $exportDir=Join-Path $root 'Review TXT';[void][IO.Directory]::CreateDirectory($exportDir)
         Show-BcComparisonViewer $reviewSession -EngineeringExportSelection {param($scope) @{Directory=$exportDir}} -EngineeringInteractionTest {
             param($window,$controls,$viewerState)
+            Assert-True ([object]::ReferenceEquals($viewerState.window,$window)) 'Viewer retains its native window independently of export modal scopes'
             $controls.Query.Text='review.zip'
             $controls.Apply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             $controls.Files.SelectedIndex=0
