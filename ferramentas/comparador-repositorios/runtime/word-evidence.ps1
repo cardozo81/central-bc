@@ -18,7 +18,7 @@ function Get-BcWordPropertyText($Node) {
             '{0} = {1}' -f ($Node.LocalName+'.'+$attribute.LocalName),$attribute.Value
         }
     }
-    $children=@($Node.ChildNodes | Where-Object {$_ -is [Xml.XmlElement] -and $_.LocalName -notmatch '(Change$|^rStyle$|^pStyle$|^numId$|^abstractNumId$|^nfcMacAtCleanup$)'})
+    $children=@($Node.ChildNodes | Where-Object {$_ -is [Xml.XmlElement] -and $_.LocalName -notmatch '(Change$|^rStyle$|^pStyle$|^tblStyle$|^tblLook$|^cnfStyle$|^numId$|^numPr$|^abstractNumId$|^nfcMacAtCleanup$)'})
     if ($Node.LocalName -notin @('tblGrid','cols','tabs')) { $children=@($children | Sort-Object LocalName) }
     if (-not $Node.Attributes.Count -and -not $children.Count) { $Node.LocalName }
     foreach ($child in $children) {
@@ -76,6 +76,217 @@ function Select-BcWordMarkupBranch($Document,$Namespaces,$Warnings,[Threading.Ca
     }
 }
 
+function Get-BcWordTextBoxOrder($Document,$Ns,$Warnings,[Threading.CancellationToken]$Token) {
+    $boxes=[Collections.Generic.Dictionary[Xml.XmlNode,object]]::new()
+    $chains=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    $vml=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    $entries=[Collections.Generic.List[object]]::new()
+    $xpath='//wps:wsp[wps:txbx or wps:linkedTxbx] | //v:shape[v:textbox] | //v:rect[v:textbox]'
+    foreach($shape in $Document.SelectNodes($xpath,$Ns)){
+        $Token.ThrowIfCancellationRequested()
+        if($shape.SelectSingleNode('ancestor::w:del | ancestor::w:moveFrom',$Ns)){continue}
+        if($entries.Count -ge 12000){throw 'Limite de caixas de texto do DOCX excedido.'}
+        $content=$shape.SelectSingleNode('wps:txbx/w:txbxContent | v:textbox/w:txbxContent',$Ns)
+        $anchor=$shape.SelectSingleNode('ancestor::w:p[1]',$Ns)
+        $entry=[pscustomobject]@{number=$entries.Count+1;content=$content;anchor=$anchor;chain=$null;sequence=0;next='';vmlId=''}
+        $entries.Add($entry)
+        if($content){$boxes.Add($content,$entry)}
+        $root=$shape.SelectSingleNode('wps:txbx',$Ns)
+        $link=$shape.SelectSingleNode('wps:linkedTxbx',$Ns)
+        if($link -or ($root -and $root.HasAttribute('id'))){
+            $definition=if($link){$link}else{$root}
+            $id=$definition.GetAttribute('id')
+            $seq=0
+            if(-not $id -or ($link -and (-not [int]::TryParse($link.GetAttribute('seq'),[ref]$seq) -or $seq -lt 1 -or $seq -gt 12000))){
+                [void]$Warnings.Add('Referência de caixa de texto inválida.');continue
+            }
+            if(-not $chains.ContainsKey($id)){$chains.Add($id,[Collections.Generic.List[object]]::new())}
+            $entry.sequence=$seq
+            $chains[$id].Add($entry)
+            continue
+        }
+        if($shape.GetAttribute('id') -and $shape.NamespaceURI -ceq 'urn:schemas-microsoft-com:vml'){
+            $entry.vmlId=$shape.GetAttribute('id')
+            if($vml.ContainsKey($entry.vmlId)){[void]$Warnings.Add('Identificador de caixa VML repetido.');continue}
+            $vml.Add($entry.vmlId,$entry)
+            $style=$shape.SelectSingleNode('v:textbox',$Ns).GetAttribute('style')+';'+$shape.GetAttribute('style')
+            if($style -match '(?:^|;)\s*mso-next-textbox\s*:\s*["'']?#?([^;\s"'']+)'){$entry.next=$Matches[1]}
+        }
+    }
+    $linked=[Collections.Generic.List[object]]::new()
+    foreach($members in $chains.Values){
+        if($members.Count -eq 1 -and $members[0].sequence -eq 0){continue}
+        $sorted=@($members|Sort-Object sequence)
+        $valid=$true
+        for($i=0;$i -lt $sorted.Count;$i++){
+            if($sorted[$i].sequence -ne $i){$valid=$false;break}
+        }
+        if(-not $valid){[void]$Warnings.Add('Encadeamento DrawingML sem início ou com sequência ausente ou repetida.');continue}
+        $linked.Add($sorted)
+    }
+    if($vml.Count){
+        $incoming=[Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+        foreach($entry in $vml.Values){
+            if(-not $entry.next){continue}
+            if(-not $vml.ContainsKey($entry.next)){[void]$Warnings.Add('Caixa VML aponta para referência ausente.');continue}
+            if($incoming.ContainsKey($entry.next)){$incoming[$entry.next]++}
+            else{$incoming.Add($entry.next,1)}
+        }
+        $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach($root in $entries){
+            if(-not $root.vmlId -or -not $root.next -or $incoming.ContainsKey($root.vmlId)){continue}
+            $route=[Collections.Generic.List[object]]::new()
+            $entry=$root
+            while($entry){
+                $Token.ThrowIfCancellationRequested()
+                if(-not $seen.Add($entry.vmlId)){[void]$Warnings.Add('Referência de caixa VML repetida ou cíclica.');break}
+                $entry.sequence=$route.Count
+                $route.Add($entry)
+                if(-not $entry.next -or -not $vml.ContainsKey($entry.next)){break}
+                if($incoming[$entry.next] -gt 1){[void]$Warnings.Add('Caixa VML recebe mais de uma referência.');break}
+                $entry=$vml[$entry.next]
+            }
+            if($route.Count -gt 1){$linked.Add($route.ToArray())}
+        }
+        foreach($entry in $vml.Values){
+            if($entry.next -and -not $seen.Contains($entry.vmlId)){
+                [void]$Warnings.Add('Encadeamento VML cíclico ou sem início identificável.');break
+            }
+        }
+    }
+    $byAnchor=[Collections.Generic.Dictionary[Xml.XmlNode,object]]::new()
+    $chainsOrdered=@($linked | Sort-Object {$_[0].number})
+    $facts=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    for($i=0;$i -lt $chainsOrdered.Count;$i++){
+        $route=$chainsOrdered[$i]
+        $start=$route[0].anchor
+        if(-not $start){[void]$Warnings.Add('Caixa de texto encadeada sem âncora em parágrafo.');continue}
+        # A malformed shape can place the chain's own anchor in a textbox.
+        if($start.SelectSingleNode('ancestor::w:txbxContent',$Ns)){
+            [void]$Warnings.Add('Âncora interna de caixa encadeada não resolvida.');continue
+        }
+        if(-not $byAnchor.ContainsKey($start)){$byAnchor.Add($start,[Collections.Generic.List[object]]::new())}
+        $number=$i+1
+        $facts.Add(('Caixas encadeadas '+$number),('Ordem das caixas ancoradas: '+(@($route|ForEach-Object number) -join ' → ')))
+        foreach($entry in $route){
+            $entry.chain=$number
+            $byAnchor[$start].Add($entry)
+        }
+    }
+    [pscustomobject]@{boxes=$boxes;byAnchor=$byAnchor;facts=$facts}
+}
+
+function Get-BcWordOrderedParagraph($Paragraphs,$BoxOrder,$Ns) {
+    foreach($p in $Paragraphs){
+        $container=$p.SelectSingleNode('ancestor::w:txbxContent[1]',$Ns)
+        if($container -and $BoxOrder.boxes.ContainsKey($container) -and $BoxOrder.boxes[$container].chain){continue}
+        $p
+        if($BoxOrder.byAnchor.ContainsKey($p)){
+            foreach($box in $BoxOrder.byAnchor[$p]){
+                if(-not $box.content){continue}
+                foreach($text in $box.content.SelectNodes('.//w:p[not(ancestor::w:del or ancestor::w:moveFrom)]',$Ns)){
+                    if([object]::ReferenceEquals($box.content,$text.SelectSingleNode('ancestor::w:txbxContent[1]',$Ns))){$text}
+                }
+            }
+        }
+    }
+}
+
+function Get-BcWordNumbering($Document,$Ns,$Warnings) {
+    $word=$Ns.LookupNamespace('w')
+    $abstract=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    $instances=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach($definition in $Document.SelectNodes('/w:numbering/w:abstractNum',$Ns)){
+        $id=$definition.GetAttribute('abstractNumId',$word)
+        if(-not $id -or $abstract.ContainsKey($id)){[void]$Warnings.Add('Modelo de lista duplicado ou sem índice.');continue}
+        $abstract.Add($id,$definition)
+    }
+    foreach($list in $Document.SelectNodes('/w:numbering/w:num',$Ns)){
+        $id=$list.GetAttribute('numId',$word)
+        $target=$list.SelectSingleNode('w:abstractNumId',$Ns)
+        if(-not $id -or $instances.ContainsKey($id) -or -not $target -or -not $abstract.ContainsKey($target.GetAttribute('val',$word))){
+            [void]$Warnings.Add('Referência de lista inválida ou não resolvida.');continue
+        }
+        $definition=$abstract[$target.GetAttribute('val',$word)]
+        if($definition.SelectSingleNode('w:numStyleLink',$Ns)){[void]$Warnings.Add('Lista vinculada a outro estilo com cobertura parcial.')}
+        $levels=[object[]]::new(9)
+        $starts=[int[]]::new(9);$restarts=[int[]]::new(9);$formats=[string[]]::new(9)
+        $overrideByLevel=@{}
+        foreach($override in $list.SelectNodes('w:lvlOverride',$Ns)){
+            $level=0
+            if([int]::TryParse($override.GetAttribute('ilvl',$word),[ref]$level) -and $level -in 0..8){
+                $overrideByLevel[$level]=$override
+            }else{[void]$Warnings.Add('Sobrescrita de nível de lista inválida.')}
+        }
+        $baseByLevel=@{}
+        foreach($node in $definition.SelectNodes('w:lvl',$Ns)){
+            $level=0
+            if([int]::TryParse($node.GetAttribute('ilvl',$word),[ref]$level) -and $level -in 0..8){
+                $baseByLevel[$level]=$node
+            }
+        }
+        for($level=0;$level -lt 9;$level++){
+            $node=$baseByLevel[$level]
+            $override=$overrideByLevel[$level]
+            if($override){
+                $overrideNode=$override.SelectSingleNode('w:lvl',$Ns)
+                if($overrideNode){$node=$overrideNode}
+            }
+            $starts[$level]=1;$restarts[$level]=$level-1;$formats[$level]='decimal'
+            if(-not $node){continue}
+            $start=if($override){$override.SelectSingleNode('w:startOverride',$Ns)}
+            if(-not $start){$start=$node.SelectSingleNode('w:start',$Ns)}
+            if($start){$value=0;if([int]::TryParse($start.GetAttribute('val',$word),[ref]$value)){$starts[$level]=$value}}
+            $restart=$node.SelectSingleNode('w:lvlRestart',$Ns)
+            if($restart){$value=0;if([int]::TryParse($restart.GetAttribute('val',$word),[ref]$value) -and $value -ge 0 -and $value -le $level){$restarts[$level]=$value-1}}
+            $format=$node.SelectSingleNode('w:numFmt',$Ns)
+            if($format){$formats[$level]=$format.GetAttribute('val',$word)}
+            $pattern=$node.SelectSingleNode('w:lvlText',$Ns)
+            $suffix=$node.SelectSingleNode('w:suff',$Ns)
+            $justify=$node.SelectSingleNode('w:lvlJc',$Ns)
+            $levels[$level]=[pscustomobject]@{
+                pattern=$(if($pattern){$pattern.GetAttribute('val',$word)}else{''})
+                suffix=$(if($suffix){$suffix.GetAttribute('val',$word)}else{'tab'})
+                alignment=$(if($justify){$justify.GetAttribute('val',$word)}else{'left'})
+                paragraph=$node.SelectSingleNode('w:pPr',$Ns)
+                marker=(@(Get-BcWordPropertyText ($node.SelectSingleNode('w:rPr',$Ns))) -join '; ')
+            }
+        }
+        $instances.Add($id,[pscustomobject]@{levels=$levels;starts=$starts;restarts=$restarts;formats=$formats})
+    }
+    return ,$instances
+}
+
+function Get-BcWordTableConditions($Look,$Word,[int]$Row,[int]$LastRow,[int]$Column,[int]$EndColumn,[int]$LastColumn,[int]$RowBand,[int]$ColBand) {
+    $mask=0
+    if($Look){[void][int]::TryParse($Look.GetAttribute('val',$Word),[Globalization.NumberStyles]::HexNumber,[Globalization.CultureInfo]::InvariantCulture,[ref]$mask)}
+    $enabled=@{}
+    $bits=@{firstRow=0x0020;lastRow=0x0040;firstColumn=0x0080;lastColumn=0x0100;noHBand=0x0200;noVBand=0x0400}
+    foreach($key in $bits.Keys){
+        $value=if($Look){$Look.GetAttribute($key,$Word)}
+        $enabled[$key]=if($value){$value -in @('1','true','on')}else{($mask -band $bits[$key]) -ne 0}
+    }
+    $firstRow=$Row -eq 1 -and $enabled.firstRow
+    $lastRowMatch=$Row -eq $LastRow -and $enabled.lastRow
+    $firstCol=$Column -eq 1 -and $enabled.firstColumn
+    $lastCol=$LastColumn -gt 0 -and $EndColumn -eq $LastColumn -and $enabled.lastColumn
+    'wholeTable'
+    if(-not ($enabled.noVBand -or $firstCol -or $lastCol)){
+        $index=[Math]::Max(0,$Column-1-[int]$enabled.firstColumn)
+        if([Math]::Floor($index/$ColBand)%2){'band2Vert'}else{'band1Vert'}
+    }
+    if(-not ($enabled.noHBand -or $firstRow -or $lastRowMatch)){
+        $index=[Math]::Max(0,$Row-1-[int]$enabled.firstRow)
+        if([Math]::Floor($index/$RowBand)%2){'band2Horz'}else{'band1Horz'}
+    }
+    if($firstCol){'firstCol'};if($lastCol){'lastCol'}
+    if($firstRow){'firstRow'};if($lastRowMatch){'lastRow'}
+    if($firstRow -and $firstCol){'nwCell'}
+    if($firstRow -and $lastCol){'neCell'}
+    if($lastRowMatch -and $firstCol){'swCell'}
+    if($lastRowMatch -and $lastCol){'seCell'}
+}
+
 function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$Token,[string]$Side) {
     if([CentralBC.Comparator.LegacyWord]::IsEncryptedOpenXml($Bytes,16MB,$Token)){
         throw 'DOCX criptografado ou protegido por senha de abertura.'
@@ -101,6 +312,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
         $ns.AddNamespace('a','http://schemas.openxmlformats.org/drawingml/2006/main')
         $ns.AddNamespace('mc','http://schemas.openxmlformats.org/markup-compatibility/2006')
         $ns.AddNamespace('v','urn:schemas-microsoft-com:vml')
+        $ns.AddNamespace('wps','http://schemas.microsoft.com/office/word/2010/wordprocessingShape')
         $ns.AddNamespace('asvg','http://schemas.microsoft.com/office/drawing/2016/SVG/main')
         $warnings=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $blocks=[Collections.Generic.List[object]]::new()
@@ -120,8 +332,8 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
         }
 
         $rels=Get-BcWordPartRels $main
-        $defaults=$null;$defaultStyle='';$textUnits=0
-        $numbering=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+        $defaults=$null;$defaultStyle='';$defaultTableStyle='';$textUnits=0
+        $numbering=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
         $loadedParts=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         [void]$loadedParts.Add($main)
         foreach($entry in @($rels.Values | Sort-Object type,target)){
@@ -141,7 +353,10 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                         $id=$style.GetAttribute('styleId',$word)
                         if(-not $id -or $styles.ContainsKey($id)){[void]$warnings.Add('Identificador de estilo ausente ou repetido.');continue}
                         $styles.Add($id,$style)
-                        if($style.GetAttribute('default',$word) -in @('1','true') -and $style.GetAttribute('type',$word) -eq 'paragraph'){$defaultStyle=$id}
+                        if($style.GetAttribute('default',$word) -in @('1','true')){
+                            if($style.GetAttribute('type',$word) -ceq 'paragraph'){$defaultStyle=$id}
+                            if($style.GetAttribute('type',$word) -ceq 'table'){$defaultTableStyle=$id}
+                        }
                     }
                 }
                 {$_ -in @('header','footer','footnotes','endnotes')} {
@@ -154,23 +369,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                         $_.GetAttribute('author',$word)+': '+(@($_.SelectNodes('.//w:t',$ns)|ForEach-Object InnerText) -join '')
                     }) -join "`n")
                 }
-                'numbering' {
-                    $abstract=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
-                    foreach($definition in $partDoc.SelectNodes('/w:numbering/w:abstractNum',$ns)){
-                        $id=$definition.GetAttribute('abstractNumId',$word)
-                        if(-not $id -or $abstract.ContainsKey($id)){[void]$warnings.Add('Modelo de lista duplicado ou sem índice.');continue}
-                        $abstract.Add($id,(@($definition.SelectNodes('w:lvl',$ns) | ForEach-Object {Get-BcWordPropertyText $_}) -join '; '))
-                    }
-                    foreach($list in $partDoc.SelectNodes('/w:numbering/w:num',$ns)){
-                        $id=$list.GetAttribute('numId',$word)
-                        $target=$list.SelectSingleNode('w:abstractNumId',$ns)
-                        if(-not $id -or $numbering.ContainsKey($id) -or -not $target -or -not $abstract.ContainsKey($target.GetAttribute('val',$word))){
-                            [void]$warnings.Add('Referência de lista inválida ou não resolvida.');continue
-                        }
-                        $overrides=@($list.SelectNodes('w:lvlOverride',$ns) | ForEach-Object {Get-BcWordPropertyText $_})
-                        $numbering.Add($id,(@($abstract[$target.GetAttribute('val',$word)])+$overrides -join '; '))
-                    }
-                }
+                'numbering' { $numbering=Get-BcWordNumbering $partDoc $ns $warnings }
                 'settings' {
                     if($partDoc.SelectSingleNode('//w:documentProtection',$ns)){[void]$warnings.Add('Documento com proteção registrada.')}
                 }
@@ -214,6 +413,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
             $cellPaths=[Collections.Generic.Dictionary[Xml.XmlNode,string]]::new()
             $cellGeometry=[Collections.Generic.Dictionary[Xml.XmlNode,string]]::new()
             $seenCell=[Collections.Generic.HashSet[Xml.XmlNode]]::new()
+            $cellStyles=[Collections.Generic.Dictionary[Xml.XmlNode,object]]::new()
             foreach($item in $story.doc.SelectNodes('//w:sectPr[not(ancestor::w:sectPrChange)] | //w:tbl',$ns)){
                 $Token.ThrowIfCancellationRequested()
                 if(++$geometryIndex -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
@@ -243,35 +443,65 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                 }
                 $tableIndex++
                 $tableKey='Tabela '+$tableIndex
-                $geometry=@($item.SelectNodes('w:tblPr | w:tblGrid',$ns) | ForEach-Object {Get-BcWordPropertyText $_})
-                $facts[$storyLabel+' / '+$tableKey]=$geometry -join "`n"
+                $tableStyle=$item.SelectSingleNode('w:tblPr/w:tblStyle',$ns)
+                $tableStyleId=if($tableStyle){$tableStyle.GetAttribute('val',$word)}else{$defaultTableStyle}
+                $tableChain=@(Get-BcWordStyleChain $styles $tableStyleId $ns $warnings)
+                $tableGeometry=@{}
+                foreach($style in $tableChain){Add-BcWordProperties $tableGeometry ($style.SelectSingleNode('w:tblPr',$ns))}
+                Add-BcWordProperties $tableGeometry ($item.SelectSingleNode('w:tblPr',$ns))
+                Add-BcWordProperties $tableGeometry ($item.SelectSingleNode('w:tblGrid',$ns))
+                $facts[$storyLabel+' / '+$tableKey]=Format-BcWordProperties $tableGeometry
+                $rowBand=1;$colBand=1
+                $bandValue=0
+                if([int]::TryParse([string]$tableGeometry['tblPr/tblStyleRowBandSize.val'],[ref]$bandValue) -and $bandValue -gt 0){$rowBand=$bandValue}
+                if([int]::TryParse([string]$tableGeometry['tblPr/tblStyleColBandSize.val'],[ref]$bandValue) -and $bandValue -gt 0){$colBand=$bandValue}
+                $look=$item.SelectSingleNode('w:tblPr/w:tblLook',$ns)
+                $lastColumn=$item.SelectNodes('w:tblGrid/w:gridCol',$ns).Count
+                $tableRows=$item.SelectNodes('w:tr | w:sdt/w:sdtContent/w:tr | w:customXml/w:tr',$ns)
                 $rowIndex=0
-                foreach($row in $item.SelectNodes('w:tr',$ns)){
+                foreach($row in $tableRows){
                     if(++$geometryIndex -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
                     $rowIndex++
                     $rowKey=$tableKey+' / Linha '+$rowIndex
-                    $rowGeometry=@(Get-BcWordPropertyText ($row.SelectSingleNode('w:trPr',$ns)))
                     $skip=$row.SelectSingleNode('w:trPr/w:gridBefore',$ns)
                     $column=1
                     if($skip){
                         $gridBefore=0
                         if([int]::TryParse($skip.GetAttribute('val',$word),[ref]$gridBefore) -and $gridBefore -ge 0 -and $gridBefore -lt 1024){$column+=$gridBefore}
                     }
-                    foreach($cell in $row.SelectNodes('w:tc',$ns)){
+                    foreach($cell in $row.SelectNodes('w:tc | w:sdt/w:sdtContent/w:tc | w:customXml/w:tc',$ns)){
                         if(++$geometryIndex -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
                         $cellKey=$rowKey+' / Coluna '+$column
                         $cellPaths.Add($cell,$cellKey)
-                        $properties=@(Get-BcWordPropertyText ($cell.SelectSingleNode('w:tcPr',$ns)))
-                        $cellGeometry.Add($cell,(($rowGeometry+$properties) -join "`n"))
                         $spanNode=$cell.SelectSingleNode('w:tcPr/w:gridSpan',$ns)
                         $span=1
                         if($spanNode -and (-not [int]::TryParse($spanNode.GetAttribute('val',$word),[ref]$span) -or $span -lt 1 -or $span -gt 1024)){
                             [void]$warnings.Add('Junção horizontal de célula inválida.');$span=1
                         }
+                        $layers=[Collections.Generic.List[Xml.XmlNode]]::new()
+                        foreach($style in $tableChain){$layers.Add($style)}
+                        if($tableChain.Count){
+                            foreach($condition in (Get-BcWordTableConditions $look $word $rowIndex $tableRows.Count $column ($column+$span-1) $lastColumn $rowBand $colBand)){
+                                foreach($style in $tableChain){
+                                    $rule=$style.SelectSingleNode("w:tblStylePr[@w:type='$condition']",$ns)
+                                    if($rule){$layers.Add($rule)}
+                                }
+                            }
+                        }
+                        $effective=@{}
+                        foreach($layer in $layers){
+                            Add-BcWordProperties $effective ($layer.SelectSingleNode('w:trPr',$ns))
+                            Add-BcWordProperties $effective ($layer.SelectSingleNode('w:tcPr',$ns))
+                        }
+                        Add-BcWordProperties $effective ($row.SelectSingleNode('w:trPr',$ns))
+                        Add-BcWordProperties $effective ($cell.SelectSingleNode('w:tcPr',$ns))
+                        $cellGeometry.Add($cell,(Format-BcWordProperties $effective))
+                        if($layers.Count){$cellStyles.Add($cell,$layers.ToArray())}
                         $column+=$span
                     }
                 }
             }
+            $listCounters=[Collections.Generic.Dictionary[string,CentralBC.Comparator.WordListCounter]]::new([StringComparer]::Ordinal)
             $paragraphIndex=0
             $paragraphs=$story.doc.SelectNodes('//w:p[not(ancestor::w:del or ancestor::w:moveFrom)]',$ns)
             $noteKind=switch($story.doc.DocumentElement.LocalName){ 'footnotes'{'footnote'} 'endnotes'{'endnote'} }
@@ -296,6 +526,9 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                     foreach($paragraph in $definition.SelectNodes('.//w:p[not(ancestor::w:del or ancestor::w:moveFrom)]',$ns)){$paragraph}
                 })
             }
+            $boxOrder=Get-BcWordTextBoxOrder $story.doc $ns $warnings $Token
+            foreach($key in $boxOrder.facts.Keys){$facts[$storyLabel+' / '+$key]=$boxOrder.facts[$key]}
+            if($boxOrder.byAnchor.Count){$paragraphs=@(Get-BcWordOrderedParagraph $paragraphs $boxOrder $ns)}
             foreach($p in $paragraphs){
                 $Token.ThrowIfCancellationRequested()
                 if($blocks.Count -ge 12000){throw 'Limite de parágrafos do DOCX excedido.'}
@@ -305,7 +538,17 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                     $note=$p.SelectSingleNode("ancestor::w:${noteKind}[1]",$ns)
                     if($note -and $noteLocations.ContainsKey($note)){$regionKey+=' / '+$noteLocations[$note]}
                 }
-                $cell=$p.SelectSingleNode('ancestor::w:tc[1]',$ns)
+                $blockStory=$storyLabel
+                $chained=$false
+                $box=if($boxOrder.boxes.Count){$p.SelectSingleNode('ancestor::w:txbxContent[1]',$ns)}
+                if($box -and $boxOrder.boxes.ContainsKey($box)){
+                    $boxInfo=$boxOrder.boxes[$box]
+                    $chained=[bool]$boxInfo.chain
+                    $blockStory=if($boxInfo.chain){$storyLabel+' / Caixas encadeadas '+$boxInfo.chain}
+                        else{$storyLabel+' / Caixa de texto '+$boxInfo.number}
+                    $regionKey+=' / '+$(if($boxInfo.chain){'Caixas encadeadas '+$boxInfo.chain+' / posição '+($boxInfo.sequence+1)}else{'Caixa de texto '+$boxInfo.number})
+                }
+                $cell=if($cellPaths.Count){$p.SelectSingleNode('ancestor::w:tc[1]',$ns)}
                 if($cell -and $cellPaths.ContainsKey($cell)){$regionKey+=' / '+$cellPaths[$cell]}
                 $position=$regionKey+' / parágrafo '+$paragraphIndex
                 if(-not $noteKind){
@@ -329,26 +572,44 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                     Add-BcWordProperties $paragraphProps ($defaults.SelectSingleNode('w:pPrDefault/w:pPr',$ns))
                     Add-BcWordProperties $baseRun ($defaults.SelectSingleNode('w:rPrDefault/w:rPr',$ns))
                 }
+                if($cell -and $cellStyles.ContainsKey($cell)){
+                    foreach($layer in $cellStyles[$cell]){
+                        Add-BcWordProperties $paragraphProps ($layer.SelectSingleNode('w:pPr',$ns))
+                        Add-BcWordProperties $baseRun ($layer.SelectSingleNode('w:rPr',$ns))
+                    }
+                }
                 foreach($style in $chain){
                     Add-BcWordProperties $paragraphProps ($style.SelectSingleNode('w:pPr',$ns))
                     Add-BcWordProperties $baseRun ($style.SelectSingleNode('w:rPr',$ns))
                 }
-                Add-BcWordProperties $paragraphProps ($p.SelectSingleNode('w:pPr',$ns))
-                $listProperties=$p.SelectSingleNode('w:pPr/w:numPr',$ns)
-                if(-not $listProperties){
-                    foreach($style in $chain){
-                        $candidate=$style.SelectSingleNode('w:pPr/w:numPr',$ns)
-                        if($candidate){$listProperties=$candidate}
+                if($numbering.Count){
+                    $num=$null;$ilvl=$null
+                    foreach($source in @($chain)+@($p)){
+                        $candidate=$source.SelectSingleNode('w:pPr/w:numPr/w:numId',$ns)
+                        if($candidate){$num=$candidate}
+                        $candidate=$source.SelectSingleNode('w:pPr/w:numPr/w:ilvl',$ns)
+                        if($candidate){$ilvl=$candidate}
                     }
-                }
-                if($listProperties){
-                    $num=$listProperties.SelectSingleNode('w:numId',$ns)
                     if($num){
-                        $listId=$num.GetAttribute('val',$word)
-                        if($numbering.ContainsKey($listId)){$paragraphProps['Lista']=$numbering[$listId]}
-                        elseif($listId -ne '0'){[void]$warnings.Add('Lista aplicada sem modelo verificável.')}
+                        $id=$num.GetAttribute('val',$word)
+                        $level=0
+                        if($id -ne '0'){
+                            if($ilvl -and (-not [int]::TryParse($ilvl.GetAttribute('val',$word),[ref]$level) -or $level -notin 0..8)){
+                                [void]$warnings.Add('Nível de lista aplicado inválido.')
+                            }elseif(-not $numbering.ContainsKey($id) -or -not $numbering[$id].levels[$level]){
+                                [void]$warnings.Add('Lista aplicada sem modelo verificável.')
+                            }else{
+                                if(-not $listCounters.ContainsKey($id)){$listCounters.Add($id,[CentralBC.Comparator.WordListCounter]::new())}
+                                $list=$numbering[$id];$definition=$list.levels[$level]
+                                $label=$listCounters[$id].Advance($level,$list.starts,$list.restarts,$list.formats,$definition.pattern)
+                                $paragraphProps['Lista']=('Nível {0} · {1} · {2} · separador {3} · alinhamento {4}' -f ($level+1),$list.formats[$level],$label,$definition.suffix,$definition.alignment)
+                                if($definition.marker){$paragraphProps['Formatação do marcador']=$definition.marker}
+                                Add-BcWordProperties $paragraphProps $definition.paragraph
+                            }
+                        }
                     }
                 }
+                Add-BcWordProperties $paragraphProps ($p.SelectSingleNode('w:pPr',$ns))
                 $text=[Text.StringBuilder]::new()
                 $runs=[Collections.Generic.List[object]]::new()
                 $layout=[Collections.Generic.List[string]]::new()
@@ -356,14 +617,20 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                     $layout.Add($cellGeometry[$cell])
                 }
                 $objectCount=0;$preview=$null
-                foreach($node in $p.SelectNodes('.//w:t | .//w:tab | .//w:br | .//w:cr | .//w:drawing | .//w:pict | .//w:hyperlink',$ns)){
+                foreach($node in $p.SelectNodes('.//w:t | .//a:t | .//w:tab | .//w:br | .//w:cr | .//w:drawing | .//w:pict | .//w:hyperlink',$ns)){
                     $owner=$node.SelectSingleNode('ancestor::w:p[1]',$ns)
                     if(-not [object]::ReferenceEquals($p,$owner) -or $node.SelectSingleNode('ancestor::w:del | ancestor::w:moveFrom',$ns)){continue}
                     if($node.LocalName -in @('drawing','pict','hyperlink')){
                         $objectCount++
                         $shape=if($node.LocalName -eq 'hyperlink'){'Hyperlink'}else{'Objeto'}
+                        $effectiveGeometry=@()
+                        if($node.LocalName -ceq 'drawing'){
+                            try{$effectiveGeometry=@([CentralBC.Comparator.WordDrawingGeometry]::Resolve($node,$Token))}
+                            catch{$Token.ThrowIfCancellationRequested();[void]$warnings.Add('Transformação de desenho parcialmente interpretada.')}
+                        }
                         $props=@($node.SelectNodes('.//wp:anchor | .//wp:inline | .//a:xfrm | .//a:solidFill | .//a:ln | .//a:prstGeom | .//a:srcRect | .//v:shape | .//v:rect | .//v:oval',$ns) | ForEach-Object {
-                            # Keep geometry, excluding object identifiers and embedded DrawingML text.
+                            # Effective geometry supersedes the serialized transformations when available.
+                            if($_.LocalName -ceq 'xfrm' -and $effectiveGeometry.Count){return}
                             if($_.NamespaceURI -eq $ns.LookupNamespace('a') -and $_.LocalName -ne 'xfrm'){Get-BcWordPropertyText $_}
                             foreach($name in @('rot','flipH','flipV','behindDoc','relativeHeight','layoutInCell','allowOverlap')){
                                 if($_.HasAttribute($name)){$name+' = '+$_.GetAttribute($name)}
@@ -406,7 +673,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                             }catch{[void]$warnings.Add('Imagem ou vínculo interno indisponível.')}
                         })
                         $anchor=if($node.LocalName -eq 'hyperlink'){$node.GetAttribute('anchor',$word)}else{''}
-                        $layout.Add((@($shape+' '+$objectCount)+$props+$targets+@($anchor) -join '; '))
+                        $layout.Add((@($shape+' '+$objectCount)+$props+$effectiveGeometry+$targets+@($anchor) -join '; '))
                         continue
                     }
                     $value=switch($node.LocalName){'tab'{"`t"} 'br'{"`n"} 'cr'{"`n"} default {$node.InnerText}}
@@ -433,7 +700,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                 $textUnits+=$text.Length
                 if($textUnits -gt 2MB){throw 'Limite cumulativo de texto do DOCX excedido.'}
                 $format=Format-BcWordProperties $paragraphProps
-                $blocks.Add([pscustomobject]@{location=$position;story=$storyLabel;text=$text.ToString();format=$format;runs=$runs.ToArray();objects=($layout -join "`n");preview=$preview})
+                $blocks.Add([pscustomobject]@{location=$position;story=$blockStory;chained=$chained;text=$text.ToString();format=$format;runs=$runs.ToArray();objects=($layout -join "`n");preview=$preview})
             }
             $recorded=@($story.doc.SelectNodes('//w:del | //w:ins | //w:moveFrom | //w:moveTo',$ns))
             if($recorded.Count){
@@ -488,7 +755,7 @@ function Add-BcWordStructuralRow($Rows,[string]$Change,[string]$Location,[string
 function Add-BcWordBlockPair($Rows,$A,$B,[string]$Change) {
     $location=if($A -and $B -and $A.location -cne $B.location){$A.location+' ↔ '+$B.location}
         elseif($A){$A.location}else{$B.location}
-    if($Change -eq 'Deslocado' -or [string]$A.text -cne [string]$B.text){
+    if(($Change -eq 'Deslocado' -and -not ($A.chained -and $B.chained)) -or [string]$A.text -cne [string]$B.text){
         $row=New-BcWordRow 'Texto' $Change $location $A.text $B.text
         $Rows.Add($row)
     }
@@ -581,6 +848,7 @@ function Compare-BcCapturedWord {
                         $location=if($paragraph.TableLocation){$label+' / '+$paragraph.TableLocation+' / parágrafo '+$index}
                             else{$label+' / parágrafo '+$index}
                         if($legacyStory.ReferenceCharacter){$location+=' · referência no caractere '+$legacyStory.ReferenceCharacter+' do corpo'}
+                        if($legacyStory.Anchor){$location+=' · '+$legacyStory.Anchor}
                         [pscustomobject]@{location=$location;story=$label;text=$paragraph.Text;format=$paragraph.Format;runs=@($paragraph.Runs);objects=$paragraph.Objects;preview=$paragraph.Preview}
                     }
                 })

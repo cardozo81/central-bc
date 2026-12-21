@@ -15,6 +15,8 @@ namespace CentralBC.Comparator {
             private string[] fonts=new string[0];
             private static readonly string[] FontProperties={"Fonte latina","Fonte leste-asiática","Fonte complementar","Fonte de escrita complexa"};
             public bool Incomplete {get;private set;}
+            public LegacyList[] Lists=new LegacyList[0];
+            public bool ListsIncomplete {get;private set;}
 
             public LegacyStyles(WordStyle[] definitions=null){
                 this.definitions=definitions??new WordStyle[0];
@@ -82,10 +84,27 @@ namespace CentralBC.Comparator {
 
             public string ParagraphFormat(FormatSpan paragraph){
                 var style=Resolve(paragraph==null||paragraph.Style<0?0:paragraph.Style,1);
-                if(style==null || style.Paragraph.Count==0)return paragraph==null?"":paragraph.Format;
+                if((style==null || style.Paragraph.Count==0) &&
+                    (paragraph==null || !paragraph.Properties.ContainsKey(ListInstanceKey) && !paragraph.Properties.ContainsKey(ListLevelKey)))
+                    return paragraph==null?"":paragraph.Format;
                 var effective=NewWordPropertyMap();
-                ApplyWordProperties(effective,style.Paragraph);
+                ApplyWordProperties(effective,style==null?null:style.Paragraph);
                 ApplyWordProperties(effective,paragraph==null?null:paragraph.Properties);
+                string instanceValue,levelValue;
+                int instance=0,level=0;
+                if(effective.TryGetValue(ListInstanceKey,out instanceValue))Int32.TryParse(instanceValue,out instance);
+                if(effective.TryGetValue(ListLevelKey,out levelValue))Int32.TryParse(levelValue,out level);
+                if(instance!=0){
+                    if(instance>0 && instance<Lists.Length && level>=0 && level<9 && Lists[instance].Levels[level]!=null){
+                        var list=Lists[instance];
+                        var definition=list.Levels[level];
+                        ApplyWordProperties(effective,definition.Paragraph);
+                        ApplyWordProperties(effective,paragraph==null?null:paragraph.Properties);
+                        effective["Lista"]=list.Advance(level);
+                        if(definition.Marker.Count>0)effective["Formatação do marcador"]=FormatWordProperties(definition.Marker);
+                    }else ListsIncomplete=true;
+                }
+                effective.Remove(ListInstanceKey);effective.Remove(ListLevelKey);
                 return FormatWordProperties(effective);
             }
 

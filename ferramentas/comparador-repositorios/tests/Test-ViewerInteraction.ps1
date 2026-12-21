@@ -1091,13 +1091,17 @@ try{
         if($excelSession -and $excelSession.store){$excelSession.store.Dispose()}
         if($excelFixture.root -and (Test-Path -LiteralPath $excelFixture.root)){Remove-Item -LiteralPath $excelFixture.root -Recurse -Force}
     }
-    . (Join-Path $PSScriptRoot 'Test-WordEvidence.ps1') -FixturesOnly
+    . (Join-Path $PSScriptRoot 'Test-WordResidual.ps1') -FixturesOnly
     $wordA=Join-Path $root 'WordA';$wordB=Join-Path $root 'WordB';$wordDestination=Join-Path $root 'WordExport'
     foreach($dir in @($wordA,$wordB,$wordDestination)){[void][IO.Directory]::CreateDirectory($dir)}
     [IO.File]::WriteAllBytes((Join-Path $wordA 'proposta.docx'),(New-WordFixture))
     [IO.File]::WriteAllBytes((Join-Path $wordB 'proposta.docx'),(New-WordFixture -Text 'Prazo de 24 meses' -Color 'AA0011'))
     [IO.File]::WriteAllBytes((Join-Path $wordA 'termo.doc'),(New-LegacyDocFixture -Text 'Prazo de 12 meses'))
     [IO.File]::WriteAllBytes((Join-Path $wordB 'termo.doc'),(New-LegacyDocFixture -Text 'Prazo de 24 meses' -Bold $true))
+    [IO.File]::WriteAllBytes((Join-Path $wordA 'tabela.docx'),(New-WordStyledTableResidualFixture))
+    [IO.File]::WriteAllBytes((Join-Path $wordB 'tabela.docx'),(New-WordStyledTableResidualFixture -Fill 'FFCCAA' -NestedText 'Revisão interna'))
+    [IO.File]::WriteAllBytes((Join-Path $wordA 'grupo.doc'),(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1))
+    [IO.File]::WriteAllBytes((Join-Path $wordB 'grupo.doc'),(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1 -GroupRotation 90))
     $wordSession=New-BcComparisonSession -A $wordA -B $wordB
     try{
         Show-BcComparisonViewer $wordSession -EngineeringExportSelection { @{Directory=$wordDestination} } -EngineeringInteractionTest {
@@ -1138,6 +1142,19 @@ try{
             $viewControls.WordExportAll.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             $reports=@(Get-ChildItem -LiteralPath $wordDestination -Filter 'documento-word-*.txt'|ForEach-Object {[IO.File]::ReadAllText($_.FullName)}|Where-Object {$_ -match 'termo[.]doc'})
             Assert-True ($reports.Count -eq 2 -and @($reports|Where-Object {$_ -match 'Prazo de 24 meses'}).Count -eq 1) 'DOC full and filtered exports'
+            $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'tabela.docx')[0]
+            $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
+            $viewControls.WordMode.SelectedValue='Texto'
+            Assert-True ($viewControls.WordRows.Items.Count -eq 1 -and $viewControls.WordRows.Items[0].location -match 'Tabela 2') 'Nested DOCX cell appears in the textual view'
+            $viewControls.WordMode.SelectedValue='Estrutura'
+            Assert-True ($viewControls.WordRows.Items.Count -eq 2 -and $viewControls.WordRows.Items[0].b -match 'FFCCAA') 'Effective DOCX table shading appears in the structural view'
+            Save-BcViewerRender $viewWindow 'word-tabela-claro' 1280 768 1
+            $viewControls.ThemeToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Save-BcViewerRender $viewWindow 'word-tabela-escuro' 1280 768 1
+            $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'grupo.doc')[0]
+            $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
+            Assert-True ($viewControls.WordRows.Items.Count -eq 1 -and $viewControls.WordRows.Items[0].location -match 'Geometria efetiva') 'OfficeArt group geometry reaches the viewer'
+            Save-BcViewerRender $viewWindow 'word-grupo-doc-escuro' 1280 768 1
         }
     }finally{if($wordSession.store){$wordSession.store.Dispose()}}
     Write-Host 'PASS WPF localized labels, filter keys, selection, mode, search, navigation and context; no visual homologation'

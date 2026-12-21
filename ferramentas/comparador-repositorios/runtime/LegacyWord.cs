@@ -12,6 +12,7 @@ namespace CentralBC.Comparator {
         public string Text {get;internal set;}
         public bool Administrative {get;internal set;}
         public int? ReferenceCharacter {get;internal set;}
+        public string Anchor {get;internal set;}
         public LegacyWordParagraph[] Paragraphs {get;internal set;}
     }
     public sealed class LegacyWordParagraph {
@@ -201,12 +202,20 @@ namespace CentralBC.Comparator {
             Require(size>=0 && size<=limit-start-8,"Invalid DOC OfficeArt record size.");
             return start+8+size;
         }
+        private sealed class OfficeShape {
+            public WordRectangle? Anchor,GroupCoordinates;
+            public bool FlipH,FlipV;
+            public double Rotation;
+            public readonly List<int> Children=new List<int>();
+        }
         private sealed class AnchoredPictures {
             private readonly byte[] drawing,word;
             private readonly DocumentPictures pictures;
             private readonly CancellationToken token;
             private readonly List<int> stores=new List<int>();
             private readonly Dictionary<int,int> bindings=new Dictionary<int,int>();
+            private readonly Dictionary<int,OfficeShape> shapes=new Dictionary<int,OfficeShape>();
+            private readonly Dictionary<int,int> textBindings=new Dictionary<int,int>();
             private readonly Dictionary<int,DocumentPicture> cache=new Dictionary<int,DocumentPicture>();
             private int records;
             public bool Incomplete {get;private set;}
@@ -227,7 +236,7 @@ namespace CentralBC.Comparator {
                     offset=end;
                 }
             }
-            private void ReadContainer(int start,int end,int depth,bool store){
+            private void ReadContainer(int start,int end,int depth,bool store,int parent=0){
                 Require(depth<=32,"DOC drawing nesting budget exceeded.");
                 for(int offset=start;offset<end;){
                     token.ThrowIfCancellationRequested();
@@ -236,33 +245,107 @@ namespace CentralBC.Comparator {
                     if(store){
                         // The OfficeArt image identifier is the one-based position in this store.
                         stores.Add(type==0xf007?offset:-1);
-                    }else if(type==0xf001 || type==0xf002 || type==0xf003){
-                        ReadContainer(offset+8,next,depth+1,type==0xf001);
-                    }else if(type==0xf004){ReadShape(offset+8,next);}
+                    }else if(type==0xf001 || type==0xf002){
+                        ReadContainer(offset+8,next,depth+1,type==0xf001,parent);
+                    }else if(type==0xf003){
+                        int group=offset+8;
+                        int groupEnd=OfficeArtEnd(drawing,group,next);
+                        Require(U16(drawing,group+2)==0xf004,"Missing OfficeArt group properties.");
+                        int id=ReadShape(group+8,groupEnd);
+                        if(id>0 && parent>0)shapes[parent].Children.Add(id);
+                        ReadContainer(groupEnd,next,depth+1,false,id);
+                    }else if(type==0xf004){
+                        int id=ReadShape(offset+8,next);
+                        if(parent>0 && id>0)shapes[parent].Children.Add(id);
+                    }
                     offset=next;
                 }
             }
-            private void ReadShape(int start,int end){
-                int id=0,image=0;
+            private int ReadShape(int start,int end){
+                int id=0,image=0,textId=0;
+                var shape=new OfficeShape();
                 for(int offset=start;offset<end;){
                     token.ThrowIfCancellationRequested();
                     Require(++records<=24000,"DOC drawing record budget exceeded.");
                     int next=OfficeArtEnd(drawing,offset,end),type=U16(drawing,offset+2);
-                    if(type==0xf00a && next-offset>=16)id=I32(drawing,offset+8);
+                    if(type==0xf009 && next-offset>=24)shape.GroupCoordinates=ReadRectangle(offset+8);
+                    if(type==0xf00f && next-offset>=24)shape.Anchor=ReadRectangle(offset+8);
+                    if(type==0xf00a && next-offset>=16){
+                        id=I32(drawing,offset+8);
+                        int flags=I32(drawing,offset+12);
+                        shape.FlipH=(flags&64)!=0;shape.FlipV=(flags&128)!=0;
+                    }
                     if(type==0xf00b){
                         int count=U16(drawing,offset)>>4;
                         Require(count<=(next-offset-8)/6,"Invalid DOC drawing properties.");
                         for(int entry=offset+8;entry<offset+8+6*count;entry+=6){
                             // pib is an OfficeArt BStore index. Complex/external properties stay inert.
                             if(U16(drawing,entry)==0x4104)image=I32(drawing,entry+2);
+                            if(U16(drawing,entry)==0x0080)textId=I32(drawing,entry+2);
+                            if(U16(drawing,entry)==0x0004)shape.Rotation=I32(drawing,entry+2)/65536.0;
                         }
                     }
                     offset=next;
+                }
+                if(id>0){
+                    Require(!shapes.ContainsKey(id),"Duplicate DOC drawing shape ID.");
+                    shapes.Add(id,shape);
+                }
+                if(id>0 && textId!=0){
+                    Require(!textBindings.ContainsKey(id),"Duplicate DOC text shape id.");
+                    textBindings.Add(id,textId);
                 }
                 if(id>0 && image>0){
                     Require(!bindings.ContainsKey(id),"Duplicate DOC drawing shape id.");
                     bindings.Add(id,image);
                 }
+                return id;
+            }
+            private WordRectangle ReadRectangle(int offset){
+                int x=I32(drawing,offset),y=I32(drawing,offset+4);
+                return new WordRectangle(x,y,(long)I32(drawing,offset+8)-x,(long)I32(drawing,offset+12)-y);
+            }
+            public void GroupEvidence(int root,WordRectangle anchor,string location,Dictionary<string,string> output,
+                Dictionary<string,string> previews){
+                OfficeShape group;
+                if(!shapes.TryGetValue(root,out group))return;
+                if(!group.GroupCoordinates.HasValue){
+                    if(group.Rotation!=0 || group.FlipH || group.FlipV)
+                        output[location+" / Geometria efetiva"]=WordAffine.Map(new WordRectangle(0,0,1,1),anchor,
+                            group.Rotation,group.FlipH,group.FlipV).Corners()+" twips";
+                    return;
+                }
+                var transform=WordAffine.Map(group.GroupCoordinates.Value,anchor,group.Rotation,group.FlipH,group.FlipV);
+                AppendGroup(group,transform,location,output,previews,0);
+            }
+            private void AppendGroup(OfficeShape group,WordAffine parent,string location,Dictionary<string,string> output,
+                Dictionary<string,string> previews,int depth){
+                Require(depth<32,"DOC group transform nesting budget exceeded.");
+                int order=0;
+                foreach(int id in group.Children){
+                    token.ThrowIfCancellationRequested();
+                    var shape=shapes[id];
+                    string label=location+" / Elemento "+(++order);
+                    if(!shape.Anchor.HasValue){Incomplete=true;continue;}
+                    var source=shape.GroupCoordinates??new WordRectangle(0,0,1,1);
+                    var transform=WordAffine.Map(source,shape.Anchor.Value,shape.Rotation,shape.FlipH,shape.FlipV).Then(parent);
+                    if(shape.GroupCoordinates.HasValue){
+                        AppendGroup(shape,transform,label,output,previews,depth+1);
+                    }else{
+                        string key=label+" / Geometria efetiva";
+                        output[key]=transform.Corners()+" twips";
+                        var picture=Find(id);
+                        if(picture!=null){
+                            string image=label+" / Imagem";
+                            output[image]=picture.Evidence;
+                            if(picture.Preview!=null){previews[image]=picture.Preview;previews[key]=picture.Preview;}
+                        }
+                    }
+                }
+            }
+            public int TextId(int shape){
+                int id;
+                return textBindings.TryGetValue(shape,out id)?id:0;
             }
             public DocumentPicture Find(int shape){
                 int index;
@@ -387,6 +470,8 @@ namespace CentralBC.Comparator {
             catch(InvalidDataException){diagnostics.Add("DOC: folha de estilos indisponivel ou incompleta.");}
             try{styles.ReadFonts(ReadFibTable(word,table,pairs,15));}
             catch(InvalidDataException){diagnostics.Add("DOC: tabela de fontes indisponivel ou invalida.");}
+            try{styles.Lists=ReadLegacyLists(word,table,pairs,token);}
+            catch(InvalidDataException){diagnostics.Add("DOC: estrutura de listas indisponivel ou invalida.");}
             List<FormatSpan> characterSpans=new List<FormatSpan>(),paragraphSpans=new List<FormatSpan>();
             try{characterSpans=ReadFormatting(word,ReadFibTable(word,table,pairs,12),layout,false,dataStream,token);}
             catch(InvalidDataException){diagnostics.Add("DOC: formatacao de caracteres parcialmente interpretada.");}
@@ -398,6 +483,9 @@ namespace CentralBC.Comparator {
                 catch(InvalidDataException){diagnostics.Add("DOC: stream de imagens indisponivel.");}
             }
             var pictures=new DocumentPictures(data,token);
+            AnchoredPictures anchored=null;
+            try{anchored=new AnchoredPictures(ReadFibTable(word,table,pairs,50),word,pictures,token);}
+            catch(InvalidDataException){diagnostics.Add("DOC: inventario OfficeArt parcialmente interpretado.");}
             string logicalText=text.ToString();
             int storyStart=0;
             string[] labels={"Corpo","Nota de rodape","Cabecalho/rodape","Macro","Comentario","Nota final","Caixa de texto","Caixa de texto de cabecalho"};
@@ -412,6 +500,25 @@ namespace CentralBC.Comparator {
                 }
                 if(length==0 && index!=0)continue;
                 string story=logicalText.Substring(start,length);
+                if(index==6 || index==7){
+                    try{
+                        int textIndex=index==6?56:58,anchorIndex=index==6?40:41;
+                        var boxes=ReadTextBoxes(ReadFibTable(word,table,pairs,textIndex),ReadFibTable(word,table,pairs,anchorIndex),length,anchored,token);
+                        if(boxes.Count!=0){
+                            int order=0;
+                            foreach(var box in boxes){
+                                string label=labels[index]+" "+(++order);
+                                AddStory(stories,label,story.Substring(box.Start,box.End-box.Start),false,start+box.Start,characterSpans,paragraphSpans,pictures,styles,token);
+                                stories[stories.Count-1].Anchor=box.Anchor;
+                                if(box.Sequence!=null)sections[label+" / Ancoras da cadeia"]=box.Sequence;
+                            }
+                            continue;
+                        }
+                        diagnostics.Add("DOC: texto das caixas agrupado sem indice individual utilizavel.");
+                    }catch(InvalidDataException){
+                        diagnostics.Add("DOC: caixas de texto com referencias ou sequencia invalidas.");
+                    }
+                }
                 byte[] boundaries=empty;
                 if(indexes[index]>=0){
                     try{boundaries=ReadFibTable(word,table,pairs,indexes[index]);}
@@ -445,13 +552,11 @@ namespace CentralBC.Comparator {
                     AddStory(stories,labels[index],story,index==4,start,characterSpans,paragraphSpans,pictures,styles,token);
                 }
             }
+            if(styles.ListsIncomplete)diagnostics.Add("DOC: nivel de lista sem definicao verificada.");
             if(styles.Incomplete)diagnostics.Add("DOC: heranca de um ou mais estilos indisponivel.");
             if(pictures.Incomplete)diagnostics.Add("DOC: uma ou mais imagens inline indisponiveis ou em formato nao suportado.");
             try{ReadSections(word,ReadFibTable(word,table,pairs,6),sections,token);}
             catch(InvalidDataException){diagnostics.Add("DOC: limites ou propriedades da secao invalidos.");}
-            AnchoredPictures anchored=null;
-            try{anchored=new AnchoredPictures(ReadFibTable(word,table,pairs,50),word,pictures,token);}
-            catch(InvalidDataException){diagnostics.Add("DOC: inventario OfficeArt parcialmente interpretado.");}
             foreach(int section in new int[]{40,41}){
                 string area=section==40?"Corpo":"Cabecalhos e rodapes";
                 try{ReadShapeAnchors(ReadFibTable(word,table,pairs,section),area,sections,anchored,shapePreviews,token);}
@@ -658,7 +763,8 @@ namespace CentralBC.Comparator {
                     case 0x4a50:values["Fonte leste-asiática"]=U16(word,pos).ToString();break;
                     case 0x4a51:values["Fonte complementar"]=U16(word,pos).ToString();break;
                     case 0x4a5e:values["Fonte de escrita complexa"]=U16(word,pos).ToString();break;
-                    case 0x260a:values["Nivel da lista"]=(word[pos]+1).ToString();break;
+                    case 0x460b:values[ListInstanceKey]=unchecked((short)U16(word,pos)).ToString(System.Globalization.CultureInfo.InvariantCulture);break;
+                    case 0x260a:values[ListLevelKey]=word[pos].ToString(System.Globalization.CultureInfo.InvariantCulture);break;
                     case 0x0835:SetWordToggle(values,"Negrito",word[pos]);break;
                     case 0x0836:SetWordToggle(values,"Italico",word[pos]);break;
                     case 0x2a3e:values["Sublinhado"]=word[pos].ToString();break;
@@ -677,6 +783,9 @@ namespace CentralBC.Comparator {
                     case 0x244b:result.InnerCellEnd=word[pos]!=0;break;
                     case 0x244c:result.InnerRowEnd=word[pos]!=0;break;
                     case 0xd608:result.CellGeometry=ReadCellGeometry(word,pos+2,pos+size);break;
+                    case 0x840e:case 0x845d:values["Recuo à direita"]=unchecked((short)U16(word,pos))+" twips";break;
+                    case 0x840f:case 0x845e:values["Recuo à esquerda"]=unchecked((short)U16(word,pos))+" twips";break;
+                    case 0x8411:case 0x8460:values["Recuo da primeira linha"]=unchecked((short)U16(word,pos))+" twips";break;
                     case 0xa413:values["Espaco antes"]=U16(word,pos)+" twips";break;
                     case 0xa414:values["Espaco depois"]=U16(word,pos)+" twips";break;
                 }
@@ -704,6 +813,66 @@ namespace CentralBC.Comparator {
                     right-left,horizontal,vertical);
             }
             return geometry;
+        }
+        private sealed class TextBoxRange {
+            public int Start,End,Drawing,Position=int.MaxValue;
+            public string Anchor,Sequence;
+            public readonly SortedDictionary<int,int> LinkedAnchors=new SortedDictionary<int,int>();
+        }
+        private static List<TextBoxRange> ReadTextBoxes(byte[] plc,byte[] anchors,int length,AnchoredPictures drawings,CancellationToken token){
+            var output=new List<TextBoxRange>();
+            if(plc.Length==0)return output;
+            const int recordSize=22;
+            Require(plc.Length>=4 && (plc.Length-4)%(4+recordSize)==0,"Invalid textbox story table.");
+            int count=(plc.Length-4)/(4+recordSize),records=(count+1)*4;
+            Require(count<=12000 && I32(plc,0)==0,"Invalid textbox story bounds.");
+            var ranges=new TextBoxRange[count];
+            var ids=new Dictionary<int,TextBoxRange>();
+            for(int i=0;i<count;i++){
+                token.ThrowIfCancellationRequested();
+                int first=I32(plc,4*i),last=I32(plc,4*(i+1)),record=records+recordSize*i;
+                Require(first>=0 && first<=last && last<=length+2,"Invalid textbox character positions.");
+                if(U16(plc,record+8)!=0 || first>=Math.Min(last,length))continue;
+                var range=new TextBoxRange{Start=first,End=Math.Min(last,length),Drawing=I32(plc,record+14)};
+                ranges[i]=range;output.Add(range);
+                if(range.Drawing>0){
+                    Require(!ids.ContainsKey(range.Drawing),"Duplicate textbox shape reference.");
+                    ids.Add(range.Drawing,range);
+                }
+            }
+            Require(I32(plc,count*4)>=length,"Unindexed DOC textbox text.");
+            if(anchors.Length!=0){
+                Require(anchors.Length>=4 && (anchors.Length-4)%30==0 && (anchors.Length-4)/30<=12000,"Invalid shape anchor table.");
+                int total=(anchors.Length-4)/30,firstRecord=(total+1)*4;
+                for(int i=0;i<total;i++){
+                    token.ThrowIfCancellationRequested();
+                    int cp=I32(anchors,4*i),shape=I32(anchors,firstRecord+26*i);
+                    Require(cp>=0 && cp<int.MaxValue && cp<=I32(anchors,4*(i+1)),"Invalid textbox anchor position.");
+                    int textId=drawings==null?0:drawings.TextId(shape);
+                    TextBoxRange range;
+                    if(textId==0){
+                        if(ids.TryGetValue(shape,out range))range.Position=Math.Min(range.Position,cp);
+                    }else{
+                        int story=(int)((uint)textId>>16)-1,sequence=textId&65535;
+                        Require(story>=0 && story<ranges.Length && ranges[story]!=null,"Dangling textbox story reference.");
+                        range=ranges[story];
+                        Require(sequence<12000 && !range.LinkedAnchors.ContainsKey(sequence),"Duplicate textbox continuation.");
+                        range.LinkedAnchors.Add(sequence,cp+1);
+                        if(sequence==0)range.Position=cp;
+                    }
+                }
+            }
+            foreach(var box in output){
+                var sequence=new List<string>();
+                foreach(var entry in box.LinkedAnchors){
+                    Require(entry.Key==sequence.Count,"Missing textbox continuation.");
+                    sequence.Add(entry.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+                if(sequence.Count>1)box.Sequence=String.Join(" → ",sequence.ToArray());
+                if(box.Position!=int.MaxValue)box.Anchor="âncora no caractere "+(box.Position+1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            output.Sort((a,b)=>a.Position==b.Position?a.Start.CompareTo(b.Start):a.Position.CompareTo(b.Position));
+            return output;
         }
         private static int[] ReadNoteReferences(byte[] plc,int bodyLength){
             if(plc.Length==0)return null;
@@ -797,6 +966,7 @@ namespace CentralBC.Comparator {
                 // Compare observed bounds and positioning flags independently of internal shape IDs.
                 string location=area+" / Forma "+(i+1);
                 string key=location+" / Posicao e dimensoes";
+                if(pictures!=null)pictures.GroupEvidence(I32(plc,record),new WordRectangle(x,y,width,height),location,output,previews);
                 var picture=pictures==null?null:pictures.Find(I32(plc,record));
                 if(picture!=null){
                     string imageKey=location+" / Imagem";
