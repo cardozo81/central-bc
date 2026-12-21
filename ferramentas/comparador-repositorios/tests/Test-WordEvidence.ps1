@@ -58,7 +58,8 @@ function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[stri
 }
 function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Note='',[string]$Header='',
     [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml,[int]$TableCellWidth=0,[switch]$MergedCell,[switch]$AnchoredPicture,[int]$InheritedFontHalfPoints=0,[string]$FontFamily='',[int]$FontIndex=0,[int]$WmfMapMode=0,[int]$ListStart=-1,[byte]$ListMarker=0,[string]$BoxText='',[int]$BoxBreak=-1,[switch]$BoxGroup,[switch]$ReusableBoxSentinel,[switch]$BoxReverse,[switch]$BoxBroken,[int]$GroupScale=0,[int]$GroupRotation=0,[int]$StyleRowHeight=0,[int]$DirectRowHeight=0,[int]$FirstCellShade=-1,
-    [int]$StyleConditionalShade=-1,[uint16]$TableCondition=4,[uint16]$TableLook=0x0680,[switch]$ConditionalBold,[int]$GroupFill=-1,[switch]$NoGroupFill){
+    [int]$StyleConditionalShade=-1,[uint16]$TableCondition=4,[uint16]$TableLook=0x0680,[switch]$ConditionalBold,[int]$GroupFill=-1,[switch]$NoGroupFill,
+    [byte]$FirstCellBorderColor=0){
     $inlinePicture=($Picture64 -and -not $AnchoredPicture) -or $WmfMapMode
     if($inlinePicture){$Text+=[char]1}
     $firstCellLength=$Text.Length+1
@@ -211,6 +212,9 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
             Write-WordU16 ($pap+316) $TableCellWidth
             Write-WordU16 ($pap+318) ($TableCellWidth+900)
             if($MergedCell){Write-WordU16 ($pap+320) 64}
+            if($FirstCellBorderColor){
+                ([byte[]]@(8,1,$FirstCellBorderColor,0)).CopyTo($raw,$pap+324)
+            }
             if($StyleRowHeight -or $DirectRowHeight -or $FirstCellShade -ge 0 -or $StyleConditionalShade -ge 0){
                 $extra=[Collections.Generic.List[byte]]::new()
                 if($StyleRowHeight -or $StyleConditionalShade -ge 0){

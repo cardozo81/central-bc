@@ -10,7 +10,7 @@ if(-not $loadOnly){
     Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
     . (Join-Path $runtime 'compare-package.ps1')
 }
-function New-WordResidualFixture([string]$Body,[string]$Numbering='',[string]$Styles=''){
+function New-WordResidualFixture([string]$Body,[string]$Numbering='',[string]$Styles='',[string]$Theme=''){
     $w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
     $r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
     $prefix='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
@@ -25,6 +25,11 @@ function New-WordResidualFixture([string]$Body,[string]$Numbering='',[string]$St
         $prefix+='<Override PartName="/word/'+$kind+'.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.'+$kind+'+xml"/>'
         $rels+='<Relationship Id="'+$kind+'" Type="'+$r+'/'+$kind+'" Target="'+$kind+'.xml"/>'
         $parts['word/'+$kind+'.xml']='<w:'+$kind+' xmlns:w="'+$w+'">'+$content+'</w:'+$kind+'>'
+    }
+    if($Theme){
+        $prefix+='<Override PartName="/word/theme.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>'
+        $rels+='<Relationship Id="theme" Type="'+$r+'/theme" Target="theme.xml"/>'
+        $parts['word/theme.xml']='<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements>'+$Theme+'</a:themeElements></a:theme>'
     }
     $parts['[Content_Types].xml']=$prefix+'</Types>'
     if($rels){$parts['word/_rels/document.xml.rels']='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+$rels+'</Relationships>'}

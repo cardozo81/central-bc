@@ -962,7 +962,7 @@ namespace CentralBC.Comparator {
                         result.TableDepth=(int)depth;break;
                     case 0x244b:result.InnerCellEnd=word[pos]!=0;break;
                     case 0x244c:result.InnerRowEnd=word[pos]!=0;break;
-                    case 0xd608:result.CellGeometry=ReadCellGeometry(word,pos+2,pos+size);break;
+                    case 0xd608:result.CellGeometry=ReadCellGeometry(result,word,pos+2,pos+size);break;
                     case 0x840e:case 0x845d:values["Recuo à direita"]=unchecked((short)U16(word,pos))+" twips";break;
                     case 0x840f:case 0x845e:values["Recuo à esquerda"]=unchecked((short)U16(word,pos))+" twips";break;
                     case 0x8411:case 0x8460:values["Recuo da primeira linha"]=unchecked((short)U16(word,pos))+" twips";break;
@@ -1005,8 +1005,13 @@ namespace CentralBC.Comparator {
         private static string ReadDocBorder(byte[] data,int offset){
             int width=data[offset+4],type=data[offset+5],spacing=U16(data,offset+6);
             if(type==0 || I32(data,offset)==-1 && I32(data,offset+4)==-1)return "nenhuma";
+            return DescribeDocBorder(width,type,DocColor(I32(data,offset)),spacing);
+        }
+        private static readonly string[] DocIndexedColors={"automático","#000000","#0000FF","#00FFFF","#00FF00","#FF00FF","#FF0000","#FFFF00",
+            "#FFFFFF","#000080","#008080","#008000","#800080","#800000","#808000","#808080","#C0C0C0"};
+        private static string DescribeDocBorder(int width,int type,string color,int flags){
             return String.Format(System.Globalization.CultureInfo.InvariantCulture,"tipo {0}, {1:0.###} pt, {2}, espaço {3} pt{4}",
-                type,width/8.0,DocColor(I32(data,offset)),spacing&31,(spacing&32)!=0?", sombra":"");
+                type,Math.Max(2,width)/8.0,color,flags&31,(flags&32)!=0?", sombra":"");
         }
         private static string ReadWordShading(byte[] data,int offset){
             int pattern=U16(data,offset+8),foreground=I32(data,offset),background=I32(data,offset+4);
@@ -1018,7 +1023,7 @@ namespace CentralBC.Comparator {
             if(((uint)value>>24)!=0)return "automático";
             return "#"+(value&255).ToString("X2")+((value>>8)&255).ToString("X2")+((value>>16)&255).ToString("X2");
         }
-        private static string[] ReadCellGeometry(byte[] data,int start,int end){
+        private static string[] ReadCellGeometry(FormatSpan row,byte[] data,int start,int end){
             Require(start<end,"Missing DOC row cell count.");
             int count=data[start],boundaries=start+1,descriptors=boundaries+2*(count+1);
             Require(count<=63 && descriptors<=end,"Invalid DOC row cell boundaries.");
@@ -1027,7 +1032,11 @@ namespace CentralBC.Comparator {
                 int left=unchecked((short)U16(data,boundaries+2*i));
                 int right=unchecked((short)U16(data,boundaries+2*(i+1)));
                 int cell=descriptors+20*i;
-                int merge=cell<=end-20?U16(data,cell)&0x63:0;
+                int merge=0;
+                if(cell<=end-20){
+                    merge=U16(data,cell)&0x63;
+                    ReadCellBorders80(row,i,data,cell+4);
+                }
                 string horizontal=(merge&1)!=0?"início":((merge&2)!=0?"continuação":"nenhuma");
                 string vertical=(merge&0x40)!=0?"início":((merge&0x20)!=0?"continuação":"nenhuma");
                 geometry[i]=String.Format(System.Globalization.CultureInfo.InvariantCulture,
@@ -1035,6 +1044,20 @@ namespace CentralBC.Comparator {
                     right-left,horizontal,vertical);
             }
             return geometry;
+        }
+        private static readonly int[] CellBorderOrder={0,2,1,3};
+        private static void ReadCellBorders80(FormatSpan row,int column,byte[] data,int start){
+            for(int edge=0;edge<4;edge++){
+                int offset=start+edge*4,type=data[offset+1],color=data[offset+2];
+                if(type==0 || I32(data,offset)==-1)continue;
+                if(color>=DocIndexedColors.Length){row.TableStyleIncomplete=true;continue;}
+                int flags=data[offset+3];
+                if(edge<2)flags&=~32;
+                var properties=CellProperties(row,column);
+                string key=DocBorderSides[CellBorderOrder[edge]];
+                // A wide-color modifier written earlier in the row already supplies this side.
+                if(!properties.ContainsKey(key))properties.Add(key,DescribeDocBorder(data[offset],type,DocIndexedColors[color],flags));
+            }
         }
         private sealed class TextBoxRange {
             public int Start,End,Drawing,Position=int.MaxValue;

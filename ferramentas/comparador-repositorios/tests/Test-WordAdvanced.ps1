@@ -53,6 +53,19 @@ function New-WordAdvancedStyle([switch]$ParagraphOverride,[string]$Fill='225588'
     New-WordResidualFixture -Body $body -Styles $styles
 }
 
+function New-WordAdvancedThemeDrawing([switch]$Referenced,[int]$Width=9525,[int]$FillIndex=1){
+    $transform='<a:xfrm><a:off x="0" y="0"/><a:ext cx="90000" cy="90000"/></a:xfrm>'
+    $theme='<a:clrScheme name="Sintético"><a:accent1><a:srgbClr val="225588"/></a:accent1></a:clrScheme><a:fmtScheme name="Sintético">'
+    $theme+='<a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme>'
+    if($Referenced){
+        $shape='<wps:spPr>'+$transform+'<a:ln w="'+$Width+'"/></wps:spPr><wps:style><a:fillRef idx="'+$FillIndex+'"><a:schemeClr val="accent1"/></a:fillRef><a:lnRef idx="1"><a:schemeClr val="accent1"/></a:lnRef></wps:style>'
+    }else{
+        $color='<a:solidFill><a:srgbClr val="225588"/></a:solidFill>'
+        $shape='<wps:spPr>'+$transform+$color+'<a:ln w="'+$Width+'">'+$color+'</a:ln></wps:spPr>'
+    }
+    New-WordResidualFixture -Theme $theme -Body ('<w:p><w:r><w:drawing><wp:inline><wp:extent cx="90000" cy="90000"/><a:graphic><a:graphicData><wps:wsp>'+$shape+'</wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>')
+}
+
 if($advancedFixturesOnly){return}
 $runtime=Join-Path $PSScriptRoot '../runtime'
 . (Join-Path $runtime 'compiler-options.ps1')
@@ -92,6 +105,9 @@ $direct=Compare-BcCapturedWord (New-LegacyDocFixture -Text 'Célula' -TableCellW
 Assert-Word ($direct.text -eq 0 -and $direct.structure -eq 0) 'W04 DOC sombreamento direto prevalece'
 $bad=Compare-BcCapturedWord $docA (New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -StyleConditionalShade 0x332211 -TableCondition 3) -Format doc
 Assert-Word (($bad.diagnostics -join '') -match 'condição de tabela parcialmente') 'W04 DOC diagnostica seletor binario invalido'
+$border=Compare-BcCapturedWord (New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -FirstCellBorderColor 1) (
+    New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -FirstCellBorderColor 6) -Format doc
+Assert-Word ($border.text -eq 0 -and $border.structure -eq 1 -and $border.rows[0].b -match 'Borda superior.*#FF0000') 'W04 DOC cor de borda da celula TC80'
 Write-Host 'PASS W04 Word: regras condicionais, herança, precedência e seletor TCnf inválido'
 
 $vmlA=New-WordAdvancedVml
@@ -106,7 +122,14 @@ Assert-Word ($officeArt.text -eq 0 -and $officeArt.structure -eq 1 -and $officeA
 $officeArtHidden=Compare-BcCapturedWord (New-LegacyDocFixture -Text 'Forma' -GroupScale 1 -GroupFill 0x332211 -NoGroupFill) (
     New-LegacyDocFixture -Text 'Forma' -GroupScale 2 -GroupFill 0x665544 -NoGroupFill) -Format doc
 Assert-Word ($officeArtHidden.text -eq 0 -and $officeArtHidden.structure -eq 0) 'W04 OfficeArt normaliza cor inacessivel sem preenchimento'
-foreach($model in @($grid,$reverse,$ambiguous,$merge,$styleChange,$paragraph,$native,$direct,$bad,$vmlEquivalent,$vmlRotated,$officeArt,$officeArtHidden)){
+$drawingDirect=New-WordAdvancedThemeDrawing
+$drawingEquivalent=Compare-BcCapturedWord $drawingDirect (New-WordAdvancedThemeDrawing -Referenced)
+Assert-Word ($drawingEquivalent.status -ceq 'Disponível' -and $drawingEquivalent.structure -eq 0) 'W04 DrawingML normaliza preenchimento e contorno herdados do tema'
+$drawingStroke=Compare-BcCapturedWord $drawingDirect (New-WordAdvancedThemeDrawing -Referenced -Width 18000)
+Assert-Word ($drawingStroke.text -eq 0 -and $drawingStroke.structure -eq 1 -and $drawingStroke.rows[0].b -match '18000') 'W04 DrawingML contorno direto mantém a cor herdada'
+$drawingInvalid=Compare-BcCapturedWord $drawingDirect (New-WordAdvancedThemeDrawing -Referenced -FillIndex 4)
+Assert-Word ($drawingInvalid.status -ceq 'Incompleto' -and ($drawingInvalid.diagnostics -join '') -match 'ausente no tema') 'W04 DrawingML alerta sobre índice ausente'
+foreach($model in @($grid,$reverse,$ambiguous,$merge,$styleChange,$paragraph,$native,$direct,$bad,$border,$vmlEquivalent,$vmlRotated,$officeArt,$officeArtHidden,$drawingEquivalent,$drawingStroke,$drawingInvalid)){
     Assert-Word (@(Select-BcWordEvidence $model 'Texto').Count -eq $model.text -and
         @(Select-BcWordEvidence $model 'Estrutura').Count -eq $model.structure -and
         @(Select-BcWordEvidence $model 'Todas').Count -eq $model.text+$model.structure+$model.metadata) 'Word os tres modos preservam as categorias'
