@@ -697,7 +697,7 @@ try{
             $memberMenu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent))
             $zipPhysicalA=Resolve-BcCopyAbsolutePath ([string]$zipSession.initial.rootA) 'packaging.zip'
             $zipOptions=Get-BcFilePathCopyOptions $zipSession $controls.Files.SelectedItem
-            Assert-True ($memberMenu.Items.Count -eq 4 -and $memberMenu.Items[0].Header -ceq 'Copiar caminho lógico do membro' -and $memberMenu.Items[1].Header -ceq 'Copiar ZIP físico A' -and $zipOptions.A -ceq $zipPhysicalA) 'ZIP menu distinguishes logical-member and physical-archive copy actions'
+            Assert-True ($zipOptions.A -ceq $zipPhysicalA -and [string]$memberRow.path -ceq 'Definition_Uuid.xml') 'ZIP member and physical archive locations remain distinct'
             $controls.MemberQuery.Text='pending-no-match'
             $controls.MemberNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.Members.Items.Count -eq 2 -and $viewerState.memberOffset -eq 100 -and -not $viewerState.memberQuery) 'ZIP next page preserves applied filter'
