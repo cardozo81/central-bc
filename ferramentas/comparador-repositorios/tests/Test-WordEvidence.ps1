@@ -57,7 +57,7 @@ function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[stri
     })
 }
 function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Note='',[string]$Header='',
-    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml,[int]$TableCellWidth=0,[switch]$MergedCell,[switch]$AnchoredPicture,[int]$InheritedFontHalfPoints=0,[string]$FontFamily='',[int]$FontIndex=0,[int]$WmfMapMode=0,[int]$ListStart=-1,[string]$BoxText='',[switch]$BoxReverse,[switch]$BoxBroken,[int]$GroupScale=0,[int]$GroupRotation=0){
+    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml,[int]$TableCellWidth=0,[switch]$MergedCell,[switch]$AnchoredPicture,[int]$InheritedFontHalfPoints=0,[string]$FontFamily='',[int]$FontIndex=0,[int]$WmfMapMode=0,[int]$ListStart=-1,[byte]$ListMarker=0,[string]$BoxText='',[switch]$BoxReverse,[switch]$BoxBroken,[int]$GroupScale=0,[int]$GroupRotation=0){
     $inlinePicture=($Picture64 -and -not $AnchoredPicture) -or $WmfMapMode
     if($inlinePicture){$Text+=[char]1}
     $firstCellLength=$Text.Length+1
@@ -271,6 +271,7 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
         Write-WordI32 ($list+2) 427
         $raw[$list+28]=1
         Write-WordI32 ($list+30) 1
+        $raw[$list+34]=$ListMarker
         $raw[$list+36]=1
         Write-WordU16 ($list+58) 2
         Write-WordU16 ($list+62) 46

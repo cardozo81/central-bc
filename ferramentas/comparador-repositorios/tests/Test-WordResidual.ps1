@@ -65,8 +65,9 @@ function New-WordStyledTableResidualFixture([string]$Fill='F0F0F0',[string]$Dire
     $body+='<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr><w:tc><w:p><w:r><w:t>Externa</w:t></w:r></w:p><w:tbl><w:tblGrid><w:gridCol w:w="800"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>'+$NestedText+'</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/></w:tc></w:tr></w:tbl>'
     New-WordResidualFixture -Body $body -Styles $styles
 }
-function New-WordDrawingGroupResidualFixture([int]$Scale=1,[int]$Rotation=0,[string]$Text='Forma original'){
+function New-WordDrawingGroupResidualFixture([int]$Scale=1,[int]$Rotation=0,[string]$Text='Forma original',[switch]$MissingExtent){
     $box='<wps:wsp><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'+(40*$Scale)+'" cy="'+(20*$Scale)+'"/></a:xfrm></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>'+$Text+'</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp>'
+    if($MissingExtent){$box=$box -replace '<a:ext[^>]*/>',''}
     $group='<wpg:wgp><wpg:grpSpPr><a:xfrm rot="'+($Rotation*60000)+'"><a:off x="0" y="0"/><a:ext cx="100" cy="100"/><a:chOff x="0" y="0"/><a:chExt cx="'+(100*$Scale)+'" cy="'+(100*$Scale)+'"/></a:xfrm></wpg:grpSpPr>'+$box+'</wpg:wgp>'
     New-WordResidualFixture -Body ('<w:p><w:r><w:drawing><wp:inline><wp:extent cx="100" cy="100"/><a:graphic><a:graphicData>'+$group+'</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>')
 }
@@ -100,7 +101,8 @@ Assert-WordResidual (Compare-BcCapturedWord $docx (New-WordNumberedResidualFixtu
 Assert-WordResidual (Compare-BcCapturedWord $docx (New-WordNumberedResidualFixture -Id 59)) 0 0 'R07 ID DOCX'
 $doc=New-LegacyDocFixture -Text 'Item de lista' -ListStart 1
 Assert-WordResidual (Compare-BcCapturedWord $doc (New-LegacyDocFixture -Text 'Item de lista' -ListStart 3) -Format doc) 0 1 'R04 DOC: sobrescrita do início'
-Write-Host 'PASS R04/R05/R07 listas DOCX e sobrescrita DOC'
+Assert-WordResidual (Compare-BcCapturedWord $doc (New-LegacyDocFixture -Text 'Item de lista' -ListStart 1 -ListMarker 4) -Format doc) 0 1 'R05 DOC: formato efetivo do marcador'
+Write-Host 'PASS R04/R05/R07 listas DOCX e sobrescrita e formato DOC'
 
 $docx=New-WordStyledTableResidualFixture
 $conditional=Compare-BcCapturedWord $docx (New-WordStyledTableResidualFixture -Fill 'FFCCAA')
@@ -127,6 +129,12 @@ Assert-WordResidual (Compare-BcCapturedWord $drawing (New-WordDrawingGroupResidu
 $docGroup=New-LegacyDocFixture -Text 'Grupo' -GroupScale 1
 Assert-WordResidual (Compare-BcCapturedWord $docGroup (New-LegacyDocFixture -Text 'Grupo' -GroupScale 2) -Format doc) 0 0 'R07 grupo OfficeArt equivalente'
 Assert-WordResidual (Compare-BcCapturedWord $docGroup (New-LegacyDocFixture -Text 'Grupo' -GroupScale 1 -GroupRotation 90) -Format doc) 0 1 'R11 rotação OfficeArt'
+$missingGeometry=Compare-BcCapturedWord $drawing (New-WordDrawingGroupResidualFixture -MissingExtent)
+Assert-Word ($missingGeometry.status -ceq 'Incompleto' -and $missingGeometry.structure -gt 0 -and
+    ($missingGeometry.diagnostics -join ' ') -match 'Transformação de desenho') 'R15 geometria ausente mantém a diferença técnica e sinaliza cobertura parcial'
+$cellA=New-LegacyDocFixture -Text 'Plano mensal' -TableCellWidth 1500
+$cellB=New-LegacyDocFixture -Text 'Plano anual' -TableCellWidth 2100 -MergedCell
+Assert-WordResidual (Compare-BcCapturedWord $cellA $cellB -Format doc) 1 1 'R13 DOC: alteração mista em célula'
 Write-Host 'PASS R07/R11–R13 transformações compostas, equivalência, texto e alteração mista'
 
 foreach($format in 'doc','docx'){

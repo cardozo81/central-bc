@@ -78,6 +78,9 @@ namespace CentralBC.Comparator {
             var size=node.SelectSingleNode("a:ext",namespaces) as XmlElement;
             var child=node.SelectSingleNode("a:chOff",namespaces) as XmlElement;
             var childExtent=node.SelectSingleNode("a:chExt",namespaces) as XmlElement;
+            if(size==null || !size.HasAttribute("cx") || !size.HasAttribute("cy") ||
+                (group && (childExtent==null || !childExtent.HasAttribute("cx") || !childExtent.HasAttribute("cy"))))
+                throw new InvalidDataException("Transformação sem extents verificáveis.");
             var destination=new WordRectangle(Number(origin,"x",0),Number(origin,"y",0),Number(size,"cx",0),Number(size,"cy",0));
             var source=group?new WordRectangle(Number(child,"x",0),Number(child,"y",0),
                 Number(childExtent,"cx",destination.Width),Number(childExtent,"cy",destination.Height)):Unit;
