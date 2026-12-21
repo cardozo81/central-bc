@@ -13,6 +13,19 @@ function Get-BcWordPropertyText($Node) {
         '{0}.val = {1}' -f $Node.LocalName,$state
         return
     }
+    if($Node.LocalName -cin @('vMerge','hMerge')){
+        $value=$Node.GetAttribute('val',$Node.NamespaceURI)
+        if(-not $value){$value='continue'}
+        '{0}.val = {1}' -f $Node.LocalName,$value
+        return
+    }
+    if($Node.LocalName -ceq 'gridSpan'){
+        $span=0
+        if([int]::TryParse($Node.GetAttribute('val',$Node.NamespaceURI),[ref]$span)){
+            if($span -ne 1){'gridSpan.val = {0}' -f $span}
+            return
+        }
+    }
     foreach ($attribute in @($Node.Attributes | Sort-Object LocalName)) {
         if ($attribute.LocalName -notmatch '^(rsid|paraId|textId|id$)' -and $attribute.NamespaceURI -ne 'http://www.w3.org/2000/xmlns/') {
             '{0} = {1}' -f ($Node.LocalName+'.'+$attribute.LocalName),$attribute.Value
@@ -81,7 +94,7 @@ function Get-BcWordTextBoxOrder($Document,$Ns,$Warnings,[Threading.CancellationT
     $chains=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     $vml=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     $entries=[Collections.Generic.List[object]]::new()
-    $xpath='//wps:wsp[wps:txbx or wps:linkedTxbx] | //v:shape[v:textbox] | //v:rect[v:textbox]'
+    $xpath='//wps:wsp[wps:txbx or wps:linkedTxbx] | //v:*[v:textbox]'
     foreach($shape in $Document.SelectNodes($xpath,$Ns)){
         $Token.ThrowIfCancellationRequested()
         if($shape.SelectSingleNode('ancestor::w:del | ancestor::w:moveFrom',$Ns)){continue}

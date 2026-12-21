@@ -119,6 +119,10 @@ $nested=Compare-BcCapturedWord $docx (New-WordStyledTableResidualFixture -Nested
 Assert-WordResidual $nested 1 0 'R09 alteração apenas na tabela interna'
 Assert-Word ($nested.rows[0].location -match 'Tabela 2') 'R09 localização da tabela interna'
 Assert-Word ((Compare-BcCapturedWord $docx (New-WordStyledTableResidualFixture -Split)).structure -ge 1) 'R10 divisão de célula'
+$implicitMerge='<w:tbl><w:tblGrid><w:gridCol w:w="1200"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Texto</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>'
+$explicitMerge=$implicitMerge.Replace('<w:vMerge/>','<w:gridSpan w:val="1"/><w:vMerge w:val="continue"/>')
+Assert-WordResidual (Compare-BcCapturedWord (New-WordResidualFixture -Body $implicitMerge) (
+    New-WordResidualFixture -Body $explicitMerge)) 0 0 'R07 explícito e implícito na mesma mesclagem vertical'
 Write-Host 'PASS R06–R10 DOCX: estilo efetivo, precedência, tabela irregular, tabela interna e divisão'
 
 $drawing=New-WordDrawingGroupResidualFixture
