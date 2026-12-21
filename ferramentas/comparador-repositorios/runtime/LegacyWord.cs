@@ -22,13 +22,16 @@ namespace CentralBC.Comparator {
         public string Objects {get;internal set;}
         public string Preview {get;internal set;}
         public string TableLocation {get;internal set;}
+        public string TableGeometry {get;internal set;}
         public string TextBoxLocation {get;internal set;}
         internal int SourceStart {get;set;}
+        internal SortedDictionary<string,string> ParagraphProperties {get;set;}
     }
     public sealed class LegacyWordRun {
         public int Start {get;internal set;}
         public int Length {get;internal set;}
         public string Format {get;internal set;}
+        internal SortedDictionary<string,string> CharacterProperties {get;set;}
     }
     public sealed class LegacyWordObservation {
         public LegacyWordStory[] Stories {get;internal set;}
@@ -55,36 +58,43 @@ namespace CentralBC.Comparator {
             public int TableDepth;
             public bool InTable,RowEnd,InnerCellEnd,InnerRowEnd;
             public string[] CellGeometry,CellShading;
+            public Dictionary<int,SortedDictionary<string,string>> CellProperties;
             public SortedDictionary<string,string> RowProperties;
             public int TableStyle=-1;
-            public bool TableConditions;
+            public int TableLook=-1,RowBand,ColumnBand;
+            public string TableShading;
+            public Dictionary<int,FormatSpan> TableConditions;
+            public SortedDictionary<string,string> ConditionalCharacters;
+            public bool TableStyleIncomplete,HasTableShading;
         }
         private sealed class TablePosition {
             public readonly int Number;
             public int Row=1,Column=1;
-            public readonly List<LegacyWordParagraph> Paragraphs=new List<LegacyWordParagraph>();
-            public readonly List<int> Columns=new List<int>();
+            private List<LegacyWordParagraph> paragraphs=new List<LegacyWordParagraph>();
+            private List<int> columns=new List<int>();
+            private List<LegacyWordParagraph> pendingParagraphs;
+            private List<int> pendingColumns;
+            private FormatSpan pendingRow;
+            private int pendingWidth;
             public TablePosition(int number){Number=number;}
             public void Add(LegacyWordParagraph paragraph,bool cellEnd){
                 paragraph.TableLocation=String.Format(System.Globalization.CultureInfo.InvariantCulture,
                     "Tabela {0} / Linha {1} / Coluna {2}",Number,Row,Column);
-                Paragraphs.Add(paragraph);Columns.Add(Column-1);
+                paragraphs.Add(paragraph);columns.Add(Column-1);
                 if(cellEnd)Column++;
             }
             public void NextRow(FormatSpan row,LegacyStyles styles){
-                string rowFormat=styles.TableRowFormat(row);
-                for(int i=0;i<Paragraphs.Count;i++){
-                    int column=Columns[i];
-                    string geometry=row.CellGeometry!=null && column<row.CellGeometry.Length?row.CellGeometry[column]:null;
-                    string shading=row.CellShading!=null && column<row.CellShading.Length?row.CellShading[column]:null;
-                    var paragraph=Paragraphs[i];
-                    if(rowFormat.Length==0 && geometry==null && shading==null)continue;
-                    if(rowFormat.Length>0)paragraph.Format+="\n"+rowFormat;
-                    if(geometry!=null)paragraph.Format+="\n"+geometry;
-                    if(shading!=null)paragraph.Format+="\n"+shading;
-                    paragraph.Format=paragraph.Format.TrimStart('\n');
-                }
-                Row++;Column=1;Paragraphs.Clear();Columns.Clear();
+                Flush(styles,false);
+                pendingRow=row;pendingParagraphs=paragraphs;pendingColumns=columns;
+                pendingWidth=row.CellGeometry==null?Math.Max(Column-1,columns.Count==0?0:columns[columns.Count-1]+1):row.CellGeometry.Length;
+                paragraphs=new List<LegacyWordParagraph>();columns=new List<int>();
+                Row++;Column=1;
+            }
+            public void Flush(LegacyStyles styles,bool last){
+                if(pendingRow==null)return;
+                for(int i=0;i<pendingParagraphs.Count;i++)
+                    styles.ApplyTableCell(pendingParagraphs[i],pendingRow,Row-2,last,pendingColumns[i],pendingWidth);
+                pendingRow=null;pendingParagraphs=null;pendingColumns=null;
             }
         }
         private sealed class DocumentPicture {
@@ -216,6 +226,8 @@ namespace CentralBC.Comparator {
             public WordRectangle? Anchor,GroupCoordinates;
             public bool FlipH,FlipV;
             public double Rotation;
+            public int ShapeType;
+            public Dictionary<int,int> Appearance;
             public readonly List<int> Children=new List<int>();
         }
         private sealed class AnchoredPictures {
@@ -229,6 +241,7 @@ namespace CentralBC.Comparator {
             private readonly Dictionary<int,DocumentPicture> cache=new Dictionary<int,DocumentPicture>();
             private int records;
             public bool Incomplete {get;private set;}
+            public bool AppearanceIncomplete {get;private set;}
             public AnchoredPictures(byte[] drawing,byte[] word,DocumentPictures pictures,CancellationToken token){
                 this.drawing=drawing;this.word=word;this.pictures=pictures;this.token=token;
                 if(drawing.Length==0)return;
@@ -282,17 +295,26 @@ namespace CentralBC.Comparator {
                     if(type==0xf00f && next-offset>=24)shape.Anchor=ReadRectangle(offset+8);
                     if(type==0xf00a && next-offset>=16){
                         id=I32(drawing,offset+8);
+                        shape.ShapeType=U16(drawing,offset)>>4;
                         int flags=I32(drawing,offset+12);
                         shape.FlipH=(flags&64)!=0;shape.FlipV=(flags&128)!=0;
                     }
-                    if(type==0xf00b){
+                    if(type==0xf00b || type==0xf121 || type==0xf122){
                         int count=U16(drawing,offset)>>4;
                         Require(count<=(next-offset-8)/6,"Invalid DOC drawing properties.");
                         for(int entry=offset+8;entry<offset+8+6*count;entry+=6){
                             // pib is an OfficeArt BStore index. Complex/external properties stay inert.
-                            if(U16(drawing,entry)==0x4104)image=I32(drawing,entry+2);
-                            if(U16(drawing,entry)==0x0080)textId=I32(drawing,entry+2);
-                            if(U16(drawing,entry)==0x0004)shape.Rotation=I32(drawing,entry+2)/65536.0;
+                            int property=U16(drawing,entry),value=I32(drawing,entry+2);
+                            if(property==0x4104)image=value;
+                            if(property==0x0080)textId=value;
+                            if(property==0x0004)shape.Rotation=value/65536.0;
+                            switch(property){
+                                case 0x0180:case 0x0181:case 0x0182:case 0x0183:case 0x0184:case 0x01bf:
+                                case 0x01c0:case 0x01c1:case 0x01cb:case 0x01ce:case 0x01d0:case 0x01d1:case 0x01ff:
+                                    if(shape.Appearance==null)shape.Appearance=new Dictionary<int,int>();
+                                    shape.Appearance[property]=value;
+                                    break;
+                            }
                         }
                     }
                     offset=next;
@@ -319,6 +341,7 @@ namespace CentralBC.Comparator {
                 Dictionary<string,string> previews){
                 OfficeShape group;
                 if(!shapes.TryGetValue(root,out group))return;
+                DescribeAppearance(group,location,output);
                 if(!group.GroupCoordinates.HasValue){
                     if(group.Rotation!=0 || group.FlipH || group.FlipV)
                         output[location+" / Geometria efetiva"]=WordAffine.Map(new WordRectangle(0,0,1,1),anchor,
@@ -337,6 +360,7 @@ namespace CentralBC.Comparator {
                     var shape=shapes[id];
                     Require(output.Count<24000,"DOC group evidence budget exceeded.");
                     string label=location+" / Elemento "+(++order);
+                    DescribeAppearance(shape,label,output);
                     if(!shape.Anchor.HasValue){Incomplete=true;continue;}
                     var source=shape.GroupCoordinates??new WordRectangle(0,0,1,1);
                     var transform=WordAffine.Map(source,shape.Anchor.Value,shape.Rotation,shape.FlipH,shape.FlipV).Then(parent);
@@ -353,6 +377,57 @@ namespace CentralBC.Comparator {
                         }
                     }
                 }
+            }
+            private void DescribeAppearance(OfficeShape shape,string location,Dictionary<string,string> output){
+                if(shape.ShapeType!=0 && !shape.GroupCoordinates.HasValue)
+                    output[location+" / Tipo de forma"]=shape.ShapeType.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var props=shape.Appearance;
+                if(props==null)return;
+                bool fill=IsOfficeArtEnabled(props,0x01bf,4),line=IsOfficeArtEnabled(props,0x01ff,3);
+                if(!fill)output[location+" / Preenchimento"]="nenhum";
+                if(!line)output[location+" / Contorno"]="nenhum";
+                int value;
+                if(fill){
+                    if(props.TryGetValue(0x0180,out value) && value!=0){
+                        output[location+" / Tipo de preenchimento"]=value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        if(value>1)AppearanceIncomplete=true;
+                    }
+                    AddColor(props,0x0181,location+" / Cor de preenchimento",output);
+                    if(props.TryGetValue(0x0180,out value) && value!=0)AddColor(props,0x0183,location+" / Cor de fundo",output);
+                    AddOpacity(props,0x0182,location+" / Opacidade de preenchimento",output);
+                    AddOpacity(props,0x0184,location+" / Opacidade de fundo",output);
+                }
+                if(line){
+                    AddColor(props,0x01c0,location+" / Cor de contorno",output);
+                    AddOpacity(props,0x01c1,location+" / Opacidade de contorno",output);
+                    if(props.TryGetValue(0x01cb,out value) && value!=9525)
+                        output[location+" / Largura de contorno"]=value.ToString(System.Globalization.CultureInfo.InvariantCulture)+" EMU";
+                    foreach(var item in OfficeArtLineDecorations){
+                        if(props.TryGetValue(item.Key,out value) && value!=0)
+                            output[location+" / "+item.Value]=value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    }
+                }
+            }
+            private static readonly KeyValuePair<int,string>[] OfficeArtLineDecorations={
+                new KeyValuePair<int,string>(0x01ce,"Traço do contorno"),new KeyValuePair<int,string>(0x01d0,"Seta inicial"),
+                new KeyValuePair<int,string>(0x01d1,"Seta final")
+            };
+            private static bool IsOfficeArtEnabled(Dictionary<int,int> properties,int id,int bit){
+                int value;
+                return !properties.TryGetValue(id,out value) || (value&(1<<(bit+16)))==0 || (value&(1<<bit))!=0;
+            }
+            private void AddColor(Dictionary<int,int> properties,int id,string key,Dictionary<string,string> output){
+                int value;
+                if(!properties.TryGetValue(id,out value))return;
+                uint mode=(uint)value>>24;
+                if(mode==0 || mode==2){output[key]=DocColor(value&0xffffff);return;}
+                output[key]="referência de cor sem resolução visual";
+                AppearanceIncomplete=true;
+            }
+            private static void AddOpacity(Dictionary<int,int> properties,int id,string key,Dictionary<string,string> output){
+                int value;
+                if(properties.TryGetValue(id,out value) && value!=65536)
+                    output[key]=(value/65536.0).ToString("P2",System.Globalization.CultureInfo.InvariantCulture);
             }
             public IEnumerable<KeyValuePair<int,string>> AnchoredShapes(int root){
                 var pending=new Stack<KeyValuePair<int,string>>();
@@ -602,6 +677,7 @@ namespace CentralBC.Comparator {
                 catch(InvalidDataException){diagnostics.Add("DOC: ancoras de formas invalidas em "+area+".");}
             }
             if(anchored!=null && anchored.Incomplete)diagnostics.Add("DOC: uma ou mais imagens ancoradas indisponiveis ou em formato nao suportado.");
+            if(anchored!=null && anchored.AppearanceIncomplete)diagnostics.Add("DOC: aparência de uma ou mais formas parcialmente interpretada.");
             try{
                 byte[] summary=compound.TryReadStream("\u0005SummaryInformation");
                 if(summary!=null)ReadSummary(summary,metadata);
@@ -648,6 +724,7 @@ namespace CentralBC.Comparator {
             var tables=new List<TablePosition>();
             FormatSpan paragraphProperties=null,lastChp=null,lastPap=null;
             string preview=null,characterFormat=null;
+            SortedDictionary<string,string> characterProperties=null;
             for(int i=0;i<source.Length;i++){
                 if((i&4095)==0)token.ThrowIfCancellationRequested();
                 int cp=firstCp+i;
@@ -689,29 +766,31 @@ namespace CentralBC.Comparator {
                 }
                 if(ch!='\t' && ch!=0x0b && ch<0x20)continue;
                 if(characterFormat==null || chp!=lastChp || pap!=lastPap){
-                    characterFormat=styles.CharacterFormat(pap,chp);lastChp=chp;lastPap=pap;
+                    characterFormat=styles.CharacterFormat(pap,chp,out characterProperties);lastChp=chp;lastPap=pap;
                 }
                 if(runs.Count!=0 && runs[runs.Count-1].Format==characterFormat)runs[runs.Count-1].Length++;
-                else runs.Add(new LegacyWordRun{Start=text.Length,Length=1,Format=characterFormat});
+                else runs.Add(new LegacyWordRun{Start=text.Length,Length=1,Format=characterFormat,CharacterProperties=characterProperties});
                 text.Append(ch==0x0b?'\u2028':ch);
             }
             if(text.Length>0 || objects.Count>0 || result.Count==0)
                 AddParagraph(result,tables,ref tableCount,paragraphProperties,false,text,runs,objects,preview,styles,paragraphStart);
+            foreach(var table in tables)table.Flush(styles,true);
             return result.ToArray();
         }
         private static void AddParagraph(List<LegacyWordParagraph> result,List<TablePosition> tables,ref int tableCount,
             FormatSpan properties,bool cellMark,StringBuilder text,List<LegacyWordRun> runs,List<string> objects,string preview,LegacyStyles styles,int paragraphStart){
             int depth=properties==null?0:properties.TableDepth;
             if(depth==0 && properties!=null && properties.InTable)depth=1;
-            while(tables.Count>depth)tables.RemoveAt(tables.Count-1);
+            while(tables.Count>depth){tables[tables.Count-1].Flush(styles,true);tables.RemoveAt(tables.Count-1);}
             while(tables.Count<depth)tables.Add(new TablePosition(++tableCount));
             var table=depth==0?null:tables[depth-1];
             bool rowEnd=table!=null && (properties.RowEnd || properties.InnerRowEnd);
             if(!rowEnd || text.Length>0 || objects.Count>0){
                 Require(result.Count<12000,"DOC paragraph budget exceeded.");
-                var paragraph=new LegacyWordParagraph{Text=text.ToString(),Format=styles.ParagraphFormat(properties),
+                SortedDictionary<string,string> paragraphProperties;
+                var paragraph=new LegacyWordParagraph{Text=text.ToString(),Format=styles.ParagraphFormat(properties,out paragraphProperties),
                     Runs=runs.ToArray(),Objects=String.Join("\n",objects.ToArray()),Preview=preview,SourceStart=paragraphStart};
-                if(table!=null)table.Add(paragraph,cellMark||properties.InnerCellEnd);
+                if(table!=null){paragraph.ParagraphProperties=paragraphProperties;table.Add(paragraph,cellMark||properties.InnerCellEnd);}
                 result.Add(paragraph);
             }
             if(rowEnd)table.NextRow(properties,styles);
@@ -770,7 +849,10 @@ namespace CentralBC.Comparator {
                             PictureOffset=info.PictureOffset,NonPictureObject=info.NonPictureObject,
                             Properties=info.Properties,Style=info.Style,TableDepth=info.TableDepth,InTable=info.InTable,RowEnd=info.RowEnd,
                             InnerCellEnd=info.InnerCellEnd,InnerRowEnd=info.InnerRowEnd,CellGeometry=info.CellGeometry,
-                            RowProperties=info.RowProperties,CellShading=info.CellShading,TableStyle=info.TableStyle,TableConditions=info.TableConditions
+                            RowProperties=info.RowProperties,CellShading=info.CellShading,TableStyle=info.TableStyle,
+                            TableConditions=info.TableConditions,TableStyleIncomplete=info.TableStyleIncomplete,TableLook=info.TableLook,
+                            TableShading=info.TableShading,HasTableShading=info.HasTableShading,RowBand=info.RowBand,ColumnBand=info.ColumnBand,
+                            CellProperties=info.CellProperties
                         });
                         Require(spans.Count<=60000,"DOC formatting run budget exceeded.");
                     }
@@ -780,14 +862,16 @@ namespace CentralBC.Comparator {
             for(int i=1;i<spans.Count;i++)Require(spans[i-1].End<=spans[i].Start,"Overlapping DOC formatting runs.");
             return spans;
         }
-        private static FormatSpan DecodeFormatting(byte[] word,int pos,int end){
+        private static FormatSpan DecodeFormatting(byte[] word,int pos,int end,bool conditional=false){
             var result=new FormatSpan();
             SortedDictionary<string,string> row=null;
-            var values=new SortedDictionary<string,string>(StringComparer.Ordinal);
+            var properties=NewWordPropertyMap();
+            var characters=conditional?NewWordPropertyMap():null;
             while(pos<end){
                 Require(pos<=end-2,"Truncated DOC formatting opcode.");
                 int code=U16(word,pos);
                 pos+=2;
+                var values=conditional && ((code>>10)&7)==2?characters:properties;
                 // Table definitions have a two-byte length, unlike common variable modifiers.
                 int size;
                 if(code==0xd608 || code==0xd606){
@@ -810,8 +894,42 @@ namespace CentralBC.Comparator {
                     }
                 }
                 switch(code){
-                    case 0xd66a:result.TableConditions=true;break;
+                    case 0xd66a:
+                        if(conditional){result.TableStyleIncomplete=true;break;}
+                        ReadTableCondition(result,word,pos,pos+size);
+                        break;
                     case 0x563a:result.TableStyle=U16(word,pos);break;
+                    case 0x740a:result.TableLook=U16(word,pos+2)&0x07ff;break;
+                    case 0x3488:result.RowBand=word[pos];break;
+                    case 0x3489:result.ColumnBand=word[pos];break;
+                    case 0x347c:case 0x347d:
+                        if(row==null)row=NewWordPropertyMap();
+                        SetCellAlignment(row,code==0x347c,word[pos]);
+                        break;
+                    case 0xd62c:case 0xd639:
+                        if(size!=4 || !ValidCellRange(word,pos+1)){result.TableStyleIncomplete=true;break;}
+                        for(int cell=word[pos+1];cell<word[pos+2];cell++)SetCellAlignment(CellProperties(result,cell),code==0xd62c,word[pos+3]);
+                        break;
+                    case 0xd47f:case 0xd680:case 0xd681:case 0xd682:case 0xd683:case 0xd684:case 0xd685:case 0xd686:
+                        if(size!=9){result.TableStyleIncomplete=true;break;}
+                        if(row==null)row=NewWordPropertyMap();
+                        int side=code==0xd47f?0:code-0xd680+1;
+                        row[DocBorderSides[side]]=ReadDocBorder(word,pos+1);
+                        break;
+                    case 0xd62f:
+                        if(size!=12 || !ValidCellRange(word,pos+1)){result.TableStyleIncomplete=true;break;}
+                        string border=ReadDocBorder(word,pos+4);
+                        for(int cell=word[pos+1];cell<word[pos+2];cell++){
+                            var cellProperties=CellProperties(result,cell);
+                            int bits=word[pos+3];
+                            int[] sideBits={1,4,2,8,16,32,64,128};
+                            for(int index=0;index<sideBits.Length;index++)if((bits&sideBits[index])!=0)cellProperties[DocBorderSides[index]]=border;
+                        }
+                        break;
+                    case 0xd687:
+                        if(size==11){result.TableShading=ReadWordShading(word,pos+1);result.HasTableShading=true;}
+                        else result.TableStyleIncomplete=true;
+                        break;
                     case 0xd612:case 0xd616:case 0xd60c:
                         if(result.CellShading==null)result.CellShading=new string[63];
                         ApplyCellShading(result.CellShading,word,pos+1,pos+size,code==0xd612?0:code==0xd616?22:44);
@@ -850,25 +968,51 @@ namespace CentralBC.Comparator {
                     case 0x8411:case 0x8460:values["Recuo da primeira linha"]=unchecked((short)U16(word,pos))+" twips";break;
                     case 0xa413:values["Espaco antes"]=U16(word,pos)+" twips";break;
                     case 0xa414:values["Espaco depois"]=U16(word,pos)+" twips";break;
+                    case 0x9407:case 0x9601:case 0x9602:case 0x3403:case 0x3466:case 0x3404:break;
+                    default:if(conditional)result.TableStyleIncomplete=true;break;
                 }
                 pos+=size;
             }
             Require(result.TableDepth>=0 && result.TableDepth<=63,"Invalid DOC table nesting.");
-            result.Properties=values;
+            result.Properties=properties;
+            result.ConditionalCharacters=characters;
             result.RowProperties=row;
-            result.Format=FormatWordProperties(values);
+            result.Format=FormatWordProperties(properties);
             return result;
         }
         private static void ApplyCellShading(string[] cells,byte[] data,int start,int end,int first){
             int length=end-start;
             Require(length>=0 && length%10==0 && length/10<=22,"Invalid DOC row shading table.");
             for(int i=0;i<length/10 && first+i<cells.Length;i++){
-                int offset=start+i*10,pattern=U16(data,offset+8);
-                int foreground=I32(data,offset),background=I32(data,offset+4);
-                if(pattern==0 && foreground==-1 && background==-1)continue;
-                cells[first+i]="Sombreamento: fundo "+DocColor(background)+
-                    (pattern==0?" (sólido)":"; padrão "+pattern+"; frente "+DocColor(foreground));
+                string shade=ReadWordShading(data,start+i*10);
+                if(shade!=null)cells[first+i]=shade;
             }
+        }
+        private static readonly string[] DocBorderSides={"Borda superior","Borda inferior","Borda esquerda","Borda direita",
+            "Borda horizontal interna","Borda vertical interna","Borda diagonal descendente","Borda diagonal ascendente"};
+        private static bool ValidCellRange(byte[] data,int start){return data[start]<=data[start+1] && data[start+1]<=63;}
+        private static SortedDictionary<string,string> CellProperties(FormatSpan result,int column){
+            if(result.CellProperties==null)result.CellProperties=new Dictionary<int,SortedDictionary<string,string>>();
+            SortedDictionary<string,string> properties;
+            if(!result.CellProperties.TryGetValue(column,out properties))result.CellProperties.Add(column,properties=NewWordPropertyMap());
+            return properties;
+        }
+        private static void SetCellAlignment(SortedDictionary<string,string> target,bool vertical,byte value){
+            if(vertical){
+                if(value<=2)target["Alinhamento vertical da célula"]=value==0?"superior":value==1?"central":"inferior";
+            }else if(value<=1)target["Quebra do texto da célula"]=value==0?"permitida":"bloqueada";
+        }
+        private static string ReadDocBorder(byte[] data,int offset){
+            int width=data[offset+4],type=data[offset+5],spacing=U16(data,offset+6);
+            if(type==0 || I32(data,offset)==-1 && I32(data,offset+4)==-1)return "nenhuma";
+            return String.Format(System.Globalization.CultureInfo.InvariantCulture,"tipo {0}, {1:0.###} pt, {2}, espaço {3} pt{4}",
+                type,width/8.0,DocColor(I32(data,offset)),spacing&31,(spacing&32)!=0?", sombra":"");
+        }
+        private static string ReadWordShading(byte[] data,int offset){
+            int pattern=U16(data,offset+8),foreground=I32(data,offset),background=I32(data,offset+4);
+            if((pattern==0 || pattern==65535) && foreground==-1 && background==-1)return null;
+            return "Sombreamento: fundo "+DocColor(background)+
+                (pattern==0?" (sólido)":"; padrão "+pattern+"; frente "+DocColor(foreground));
         }
         private static string DocColor(int value){
             if(((uint)value>>24)!=0)return "automático";

@@ -162,7 +162,7 @@ jobs:
           $data = Join-Path $env:RUNNER_TEMP 'bc-word-load'
           New-Item -ItemType Directory $data | Out-Null
           $archive = Join-Path $data 'baseline.zip'
-          git archive --format=zip --output=$archive e560bbe4d672905f64a0b3e3edd47d90d4bbbed0
+          git archive --format=zip --output=$archive 667cc171a60367970d10a555f40674403f17e473
           if ($LASTEXITCODE -ne 0) { throw 'Cannot archive certified Word baseline' }
           $baseline = Join-Path $data 'baseline'
           Expand-Archive -LiteralPath $archive -DestinationPath $baseline
@@ -222,6 +222,8 @@ jobs:
         run: .\ferramentas\comparador-repositorios\tests\Test-WordEvidence.ps1
       - name: Word linked text boxes, numbering, effective table styles and groups
         run: .\ferramentas\comparador-repositorios\tests\Test-WordResidual.ps1
+      - name: Word table correspondence and conditional or graphical formatting
+        run: .\ferramentas\comparador-repositorios\tests\Test-WordAdvanced.ps1
       - name: Classic ZIP and shared Definition evidence
         run: .\ferramentas\comparador-repositorios\tests\Test-Packages.ps1
       - name: Native history literal evidence equivalence

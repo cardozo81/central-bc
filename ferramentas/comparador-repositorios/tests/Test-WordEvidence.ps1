@@ -57,7 +57,8 @@ function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[stri
     })
 }
 function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Note='',[string]$Header='',
-    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml,[int]$TableCellWidth=0,[switch]$MergedCell,[switch]$AnchoredPicture,[int]$InheritedFontHalfPoints=0,[string]$FontFamily='',[int]$FontIndex=0,[int]$WmfMapMode=0,[int]$ListStart=-1,[byte]$ListMarker=0,[string]$BoxText='',[int]$BoxBreak=-1,[switch]$BoxGroup,[switch]$ReusableBoxSentinel,[switch]$BoxReverse,[switch]$BoxBroken,[int]$GroupScale=0,[int]$GroupRotation=0,[int]$StyleRowHeight=0,[int]$DirectRowHeight=0,[int]$FirstCellShade=-1){
+    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml,[int]$TableCellWidth=0,[switch]$MergedCell,[switch]$AnchoredPicture,[int]$InheritedFontHalfPoints=0,[string]$FontFamily='',[int]$FontIndex=0,[int]$WmfMapMode=0,[int]$ListStart=-1,[byte]$ListMarker=0,[string]$BoxText='',[int]$BoxBreak=-1,[switch]$BoxGroup,[switch]$ReusableBoxSentinel,[switch]$BoxReverse,[switch]$BoxBroken,[int]$GroupScale=0,[int]$GroupRotation=0,[int]$StyleRowHeight=0,[int]$DirectRowHeight=0,[int]$FirstCellShade=-1,
+    [int]$StyleConditionalShade=-1,[uint16]$TableCondition=4,[uint16]$TableLook=0x0680,[switch]$ConditionalBold,[int]$GroupFill=-1,[switch]$NoGroupFill){
     $inlinePicture=($Picture64 -and -not $AnchoredPicture) -or $WmfMapMode
     if($inlinePicture){$Text+=[char]1}
     $firstCellLength=$Text.Length+1
@@ -210,20 +211,37 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
             Write-WordU16 ($pap+316) $TableCellWidth
             Write-WordU16 ($pap+318) ($TableCellWidth+900)
             if($MergedCell){Write-WordU16 ($pap+320) 64}
-            if($StyleRowHeight -or $DirectRowHeight -or $FirstCellShade -ge 0){
+            if($StyleRowHeight -or $DirectRowHeight -or $FirstCellShade -ge 0 -or $StyleConditionalShade -ge 0){
                 $extra=[Collections.Generic.List[byte]]::new()
-                if($StyleRowHeight){
-                    Write-FibPair 1 1024 44
+                if($StyleRowHeight -or $StyleConditionalShade -ge 0){
+                    $styleBytes=[Collections.Generic.List[byte]]::new()
+                    if($StyleRowHeight){
+                        $styleBytes.AddRange([byte[]]@(0x07,0x94))
+                        $styleBytes.AddRange([BitConverter]::GetBytes([uint16]$StyleRowHeight))
+                    }
+                    if($StyleConditionalShade -ge 0){
+                        $region=[Collections.Generic.List[byte]]::new()
+                        $region.AddRange([BitConverter]::GetBytes($TableCondition))
+                        $region.AddRange([byte[]]@(0x87,0xd6,10,255,255,255,255))
+                        $region.AddRange([BitConverter]::GetBytes($StyleConditionalShade))
+                        $region.AddRange([byte[]]@(0,0))
+                        if($ConditionalBold){$region.AddRange([byte[]]@(0x35,0x08,1))}
+                        $styleBytes.AddRange([byte[]]@(0x6a,0xd6,$region.Count))
+                        $styleBytes.AddRange($region.ToArray())
+                        $extra.AddRange([byte[]]@(0x0a,0x74,0,0))
+                        $extra.AddRange([BitConverter]::GetBytes($TableLook))
+                    }
+                    $paddedStyle=$styleBytes.Count+($styleBytes.Count%2)
+                    Write-FibPair 1 1024 (40+$paddedStyle)
                     $sheet=$tableOffset+1024
                     Write-WordU16 $sheet 18
                     Write-WordU16 ($sheet+2) 2
                     Write-WordU16 ($sheet+4) 10
-                    Write-WordU16 ($sheet+22) 20
+                    Write-WordU16 ($sheet+22) (16+$paddedStyle)
                     Write-WordU16 ($sheet+26) 65523
                     Write-WordU16 ($sheet+28) 1
-                    Write-WordU16 ($sheet+38) 4
-                    Write-WordU16 ($sheet+40) 0x9407
-                    Write-WordU16 ($sheet+42) $StyleRowHeight
+                    Write-WordU16 ($sheet+38) $styleBytes.Count
+                    $styleBytes.ToArray().CopyTo($raw,$sheet+40)
                     $extra.AddRange([byte[]]@(0x3a,0x56,1,0))
                 }
                 if($DirectRowHeight){
@@ -397,7 +415,13 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
                 $childHead=New-OfficeArtFixtureRecord 0xf00a 2 ([BitConverter]::GetBytes([int]($id+1))+[byte[]]::new(4))
                 [BitConverter]::GetBytes([int](50*$GroupScale)).CopyTo($rect,8)
                 $childAnchor=New-OfficeArtFixtureRecord 0xf00f 0 $rect
-                $childShape=New-OfficeArtFixtureRecord 0xf004 15 ($childHead+$childAnchor)
+                $childOptions=[byte[]]@()
+                if($GroupFill -ge 0){
+                    $fill=[byte[]](@(0x81,0x01)+[BitConverter]::GetBytes($GroupFill))
+                    if($NoGroupFill){$fill+=[byte[]]@(0xbf,0x01,0,0,16,0)}
+                    $childOptions=New-OfficeArtFixtureRecord 0xf00b (($fill.Length/6)*16+3) $fill
+                }
+                $childShape=New-OfficeArtFixtureRecord 0xf004 15 ($childHead+$childOptions+$childAnchor)
                 $children.AddRange([byte[]](New-OfficeArtFixtureRecord 0xf003 15 ($rootShape+$childShape)))
             }
         }

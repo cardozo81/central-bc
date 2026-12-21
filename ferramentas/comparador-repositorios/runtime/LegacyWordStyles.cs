@@ -6,8 +6,65 @@ namespace CentralBC.Comparator {
     public static partial class LegacyWord {
         private sealed class WordStyle {
             public int Parent,Kind,BuiltIn;
-            public SortedDictionary<string,string> Paragraph,Character,Row;
-            public bool TableConditions;
+            public SortedDictionary<string,string> Paragraph,Character;
+            public FormatSpan Table;
+        }
+
+        private static void ReadTableCondition(FormatSpan target,byte[] data,int start,int end){
+            if(end-start<3){target.TableStyleIncomplete=true;return;}
+            int condition=U16(data,start+1);
+            // MS-DOC 2.9.41 defines one of twelve single-bit selectors.
+            if(condition==0 || condition>0x0800 || (condition&(condition-1))!=0){target.TableStyleIncomplete=true;return;}
+            try{
+                var patch=DecodeFormatting(data,start+3,end,true);
+                if(target.TableConditions==null)target.TableConditions=new Dictionary<int,FormatSpan>();
+                FormatSpan old;
+                if(target.TableConditions.TryGetValue(condition,out old)){
+                    var combined=new FormatSpan();
+                    ApplyTableLayer(combined,old);
+                    ApplyTableLayer(combined,patch);
+                    patch=combined;
+                }
+                target.TableConditions[condition]=patch;
+            }catch(System.IO.InvalidDataException){target.TableStyleIncomplete=true;}
+        }
+
+        private static void ApplyTableLayer(FormatSpan target,FormatSpan source){
+            if(source==null)return;
+            if(source.RowProperties!=null){
+                if(target.RowProperties==null)target.RowProperties=NewWordPropertyMap();
+                ApplyWordProperties(target.RowProperties,source.RowProperties);
+            }
+            if(source.Properties!=null && source.Properties.Count>0){
+                if(target.Properties==null)target.Properties=NewWordPropertyMap();
+                ApplyWordProperties(target.Properties,source.Properties);
+            }
+            if(source.ConditionalCharacters!=null && source.ConditionalCharacters.Count>0){
+                if(target.ConditionalCharacters==null)target.ConditionalCharacters=NewWordPropertyMap();
+                ApplyWordProperties(target.ConditionalCharacters,source.ConditionalCharacters);
+            }
+            if(source.HasTableShading){target.HasTableShading=true;target.TableShading=source.TableShading;}
+            if(source.TableLook>=0)target.TableLook=source.TableLook;
+            if(source.RowBand!=0)target.RowBand=source.RowBand;
+            if(source.ColumnBand!=0)target.ColumnBand=source.ColumnBand;
+            target.TableStyleIncomplete|=source.TableStyleIncomplete;
+        }
+
+        private static IEnumerable<int> ActiveTableConditions(int look,int row,bool last,int column,int width,int rows,int columns){
+            bool firstRow=row==0 && (look&0x20)!=0,lastRow=last && (look&0x40)!=0;
+            bool firstColumn=column==0 && (look&0x80)!=0,lastColumn=column==width-1 && (look&0x100)!=0;
+            if((look&0x400)==0 && !firstColumn && !lastColumn)
+                yield return (Math.Max(0,column-((look&0x80)!=0?1:0))/Math.Max(1,columns))%2==0?0x10:0x20;
+            if((look&0x200)==0 && !firstRow && !lastRow)
+                yield return (Math.Max(0,row-((look&0x20)!=0?1:0))/Math.Max(1,rows))%2==0?0x40:0x80;
+            if(firstColumn)yield return 4;
+            if(lastColumn)yield return 8;
+            if(firstRow)yield return 1;
+            if(lastRow)yield return 2;
+            if(firstRow && firstColumn)yield return 0x200;
+            if(firstRow && lastColumn)yield return 0x100;
+            if(lastRow && firstColumn)yield return 0x800;
+            if(lastRow && lastColumn)yield return 0x400;
         }
 
         private sealed class LegacyStyles {
@@ -44,14 +101,16 @@ namespace CentralBC.Comparator {
             }
 
             private string WithFontNames(SortedDictionary<string,string> properties){
+                SortedDictionary<string,string> display=null;
                 foreach(string key in FontProperties){
                     string code;
                     if(!properties.TryGetValue(key,out code))continue;
+                    if(display==null)display=new SortedDictionary<string,string>(properties,StringComparer.Ordinal);
                     int index;
-                    if(Int32.TryParse(code,out index) && index>=0 && index<fonts.Length && fonts[index].Length!=0)properties[key]=fonts[index];
-                    else{properties.Remove(key);Incomplete=true;}
+                    if(Int32.TryParse(code,out index) && index>=0 && index<fonts.Length && fonts[index].Length!=0)display[key]=fonts[index];
+                    else{display.Remove(key);Incomplete=true;}
                 }
-                return FormatWordProperties(properties);
+                return FormatWordProperties(display??properties);
             }
 
             private WordStyle Resolve(int index,int kind){
@@ -73,12 +132,22 @@ namespace CentralBC.Comparator {
                     chain.Add(definitions[current]);
                     current=definitions[current].Parent;
                 }
-                var result=new WordStyle{Paragraph=NewWordPropertyMap(),Character=NewWordPropertyMap(),Row=NewWordPropertyMap()};
+                var result=new WordStyle{Paragraph=NewWordPropertyMap(),Character=NewWordPropertyMap(),Table=kind==3?new FormatSpan():null};
                 for(int i=chain.Count-1;i>=0;i--){
                     ApplyWordProperties(result.Paragraph,chain[i].Paragraph);
                     ApplyWordProperties(result.Character,chain[i].Character);
-                    ApplyWordProperties(result.Row,chain[i].Row);
-                    result.TableConditions|=chain[i].TableConditions;
+                    if(kind==3){
+                        var table=result.Table;
+                        var layer=chain[i].Table;
+                        ApplyTableLayer(table,layer);
+                        if(layer==null || layer.TableConditions==null)continue;
+                        if(table.TableConditions==null)table.TableConditions=new Dictionary<int,FormatSpan>();
+                        foreach(var region in layer.TableConditions){
+                            FormatSpan patch;
+                            if(!table.TableConditions.TryGetValue(region.Key,out patch))table.TableConditions.Add(region.Key,patch=new FormatSpan());
+                            ApplyTableLayer(patch,region.Value);
+                        }
+                    }
                 }
                 int builtIn=definitions[index].BuiltIn;
                 if(kind==1 && builtIn>=1 && builtIn<=9)result.Paragraph["Nivel do titulo"]=builtIn.ToString();
@@ -86,7 +155,8 @@ namespace CentralBC.Comparator {
                 return result;
             }
 
-            public string ParagraphFormat(FormatSpan paragraph){
+            public string ParagraphFormat(FormatSpan paragraph,out SortedDictionary<string,string> properties){
+                properties=paragraph==null?null:paragraph.Properties;
                 var style=Resolve(paragraph==null||paragraph.Style<0?0:paragraph.Style,1);
                 if((style==null || style.Paragraph.Count==0) &&
                     (paragraph==null || !paragraph.Properties.ContainsKey(ListInstanceKey) && !paragraph.Properties.ContainsKey(ListLevelKey)))
@@ -109,25 +179,73 @@ namespace CentralBC.Comparator {
                     }else ListsIncomplete=true;
                 }
                 effective.Remove(ListInstanceKey);effective.Remove(ListLevelKey);
+                properties=effective;
                 return FormatWordProperties(effective);
             }
 
-            public string TableRowFormat(FormatSpan row){
+            public void ApplyTableCell(LegacyWordParagraph paragraph,FormatSpan row,int rowIndex,bool last,int column,int width){
                 WordStyle style=null;
                 // Zero/no style is also used for the default table style.
                 if(row.TableStyle>0 && row.TableStyle<4095){
                     style=Resolve(row.TableStyle,3);
                     if(style==null)TableStylesIncomplete=true;
                 }
-                if(row.TableConditions || style!=null && style.TableConditions)TableStylesIncomplete=true;
-                if(style==null && row.RowProperties==null)return "";
-                var effective=NewWordPropertyMap();
-                ApplyWordProperties(effective,style==null?null:style.Row);
-                ApplyWordProperties(effective,row.RowProperties);
-                return FormatWordProperties(effective);
+                var table=style==null?null:style.Table;
+                var effective=new FormatSpan();
+                if(table!=null){
+                    ApplyTableLayer(effective,table);
+                    if(style.Paragraph.Count!=0){
+                        if(effective.Properties==null)effective.Properties=NewWordPropertyMap();
+                        ApplyWordProperties(effective.Properties,style.Paragraph);
+                    }
+                    if(style.Character.Count!=0){
+                        if(effective.ConditionalCharacters==null)effective.ConditionalCharacters=NewWordPropertyMap();
+                        ApplyWordProperties(effective.ConditionalCharacters,style.Character);
+                    }
+                }
+                var inherited=table==null?null:table.TableConditions;
+                int look=row.TableLook>=0?row.TableLook:effective.TableLook;
+                if(inherited!=null || row.TableConditions!=null){
+                    if(look<0)TableStylesIncomplete=true;
+                    else foreach(int selector in ActiveTableConditions(look,rowIndex,last,column,width,
+                        row.RowBand>0?row.RowBand:effective.RowBand,row.ColumnBand>0?row.ColumnBand:effective.ColumnBand)){
+                        FormatSpan inheritedPatch,directPatch;
+                        string previousShade=effective.TableShading;
+                        if(inherited!=null && inherited.TryGetValue(selector,out inheritedPatch))ApplyTableLayer(effective,inheritedPatch);
+                        if(row.TableConditions!=null && row.TableConditions.TryGetValue(selector,out directPatch))ApplyTableLayer(effective,directPatch);
+                        if(effective.TableShading==null)effective.TableShading=previousShade;
+                    }
+                }
+                if(effective.TableStyleIncomplete || row.TableStyleIncomplete)TableStylesIncomplete=true;
+                if(effective.Properties!=null){
+                    ApplyWordProperties(effective.Properties,paragraph.ParagraphProperties);
+                    paragraph.Format=FormatWordProperties(effective.Properties);
+                }
+                if(effective.ConditionalCharacters!=null)foreach(var run in paragraph.Runs){
+                    var visual=new SortedDictionary<string,string>(effective.ConditionalCharacters,StringComparer.Ordinal);
+                    ApplyWordProperties(visual,run.CharacterProperties);
+                    run.Format=WithFontNames(visual);
+                }
+                SortedDictionary<string,string> directCell=null;
+                if(row.CellProperties!=null)row.CellProperties.TryGetValue(column,out directCell);
+                if(effective.RowProperties==null && (row.RowProperties!=null || directCell!=null))effective.RowProperties=NewWordPropertyMap();
+                ApplyWordProperties(effective.RowProperties,row.RowProperties);
+                ApplyWordProperties(effective.RowProperties,directCell);
+                if(effective.RowProperties!=null)AppendCellFormat(paragraph,FormatWordProperties(effective.RowProperties));
+                if(row.CellGeometry!=null && column<row.CellGeometry.Length){
+                    paragraph.TableGeometry=row.CellGeometry[column];
+                    AppendCellFormat(paragraph,paragraph.TableGeometry);
+                }
+                string shading=row.CellShading!=null && column<row.CellShading.Length?row.CellShading[column]:null;
+                AppendCellFormat(paragraph,shading??row.TableShading??effective.TableShading);
             }
 
-            public string CharacterFormat(FormatSpan paragraph,FormatSpan run){
+            private static void AppendCellFormat(LegacyWordParagraph paragraph,string format){
+                if(!String.IsNullOrEmpty(format))paragraph.Format=paragraph.Format.Length==0?format:paragraph.Format+"\n"+format;
+            }
+
+            public string CharacterFormat(FormatSpan paragraph,FormatSpan run,out SortedDictionary<string,string> properties){
+                properties=null;
                 var paragraphStyle=Resolve(paragraph==null||paragraph.Style<0?0:paragraph.Style,1);
                 var runStyle=Resolve(run==null?-1:run.Style,2);
                 if(paragraphStyle==null && runStyle==null && (run==null||run.Properties.Count==0))return "";
@@ -135,6 +253,7 @@ namespace CentralBC.Comparator {
                 ApplyWordProperties(effective,paragraphStyle==null?null:paragraphStyle.Character);
                 ApplyWordProperties(effective,runStyle==null?null:runStyle.Character);
                 ApplyWordProperties(effective,run==null?null:run.Properties);
+                properties=effective;
                 return WithFontNames(effective);
             }
         }
@@ -164,11 +283,11 @@ namespace CentralBC.Comparator {
                         Require(size<=end-pos,"Invalid DOC style properties.");
                         if(kind==3 && j==0){
                             try{
-                                var table=DecodeFormatting(source,pos,pos+size);
-                                style.Row=table.RowProperties;
-                                style.TableConditions=table.TableConditions;
-                            }catch(System.IO.InvalidDataException){style.TableConditions=true;}
+                                style.Table=DecodeFormatting(source,pos,pos+size);
+                            }catch(System.IO.InvalidDataException){style.Table=new FormatSpan{TableStyleIncomplete=true};}
                         }
+                        else if(kind==3 && j==1 && size>=2)style.Paragraph=DecodeFormatting(source,pos+2,pos+size).Properties;
+                        else if(kind==3 && j==2)style.Character=DecodeFormatting(source,pos,pos+size).Properties;
                         else if(kind==1 && j==0 && size>=2)style.Paragraph=DecodeFormatting(source,pos+2,pos+size).Properties;
                         else if((kind==1 && j==1) || (kind==2 && j==0))style.Character=DecodeFormatting(source,pos,pos+size).Properties;
                         pos+=size+(size&1);

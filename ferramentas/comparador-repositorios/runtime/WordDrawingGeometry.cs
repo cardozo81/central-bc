@@ -46,6 +46,7 @@ namespace CentralBC.Comparator {
 
     public static class WordDrawingGeometry {
         private const string Drawing="http://schemas.openxmlformats.org/drawingml/2006/main";
+        private const string Vml="urn:schemas-microsoft-com:vml";
         private static readonly WordRectangle Unit=new WordRectangle(0,0,1,1);
 
         public static string[] Resolve(XmlElement drawing,CancellationToken token){
@@ -71,6 +72,101 @@ namespace CentralBC.Comparator {
                 result.Add("Geometria efetiva "+(result.Count+1)+": "+affine.Corners()+" EMU");
             }
             return result.ToArray();
+        }
+
+        public static string[] ResolveVml(XmlElement picture,CancellationToken token){
+            var result=new List<string>();
+            var namespaces=new XmlNamespaceManager(picture.OwnerDocument.NameTable);
+            namespaces.AddNamespace("v",Vml);
+            foreach(XmlElement shape in picture.SelectNodes(".//v:shape | .//v:rect | .//v:roundrect | .//v:oval",namespaces)){
+                token.ThrowIfCancellationRequested();
+                if(result.Count>=2048)throw new InvalidDataException("Limite de formas VML excedido.");
+                var parent=shape.ParentNode as XmlElement;
+                bool inGroup=IsVmlGroup(parent);
+                var style=VmlStyle(shape);
+                if(!style.ContainsKey("width") || !style.ContainsKey("height"))
+                    throw new InvalidDataException("Forma VML sem dimensões verificáveis.");
+                WordAffine affine=VmlMap(shape,style,inGroup,false);
+                int depth=0;
+                while(IsVmlGroup(parent)){
+                    token.ThrowIfCancellationRequested();
+                    if(++depth>32)throw new InvalidDataException("Limite de grupos VML excedido.");
+                    var group=parent;
+                    parent=group.ParentNode as XmlElement;
+                    affine=affine.Then(VmlMap(group,VmlStyle(group),IsVmlGroup(parent),true));
+                }
+                result.Add("Geometria efetiva "+(result.Count+1)+": "+affine.Corners()+" EMU");
+            }
+            return result.ToArray();
+        }
+
+        private static WordAffine VmlMap(XmlElement node,Dictionary<string,string> style,bool inGroup,bool group){
+            double x=VmlLength(style,"left",inGroup,0),y=VmlLength(style,"top",inGroup,0);
+            if(!inGroup){x+=VmlLength(style,"margin-left",false,0);y+=VmlLength(style,"margin-top",false,0);}
+            var destination=new WordRectangle(x,y,VmlLength(style,"width",inGroup,-1),VmlLength(style,"height",inGroup,-1));
+            var source=Unit;
+            if(group){
+                var origin=VmlPair(node.GetAttribute("coordorigin"),0);
+                var size=VmlPair(node.GetAttribute("coordsize"),1000);
+                source=new WordRectangle(origin[0],origin[1],size[0],size[1]);
+            }
+            string rotation,flip;
+            double angle=0;
+            if(style.TryGetValue("rotation",out rotation)){
+                angle=VmlNumber(rotation.EndsWith("fd",StringComparison.Ordinal)?rotation.Substring(0,rotation.Length-2):rotation);
+                if(rotation.EndsWith("fd",StringComparison.Ordinal))angle/=65536;
+            }
+            style.TryGetValue("flip",out flip);
+            bool horizontal=flip=="x" || flip=="xy" || flip=="yx",vertical=flip=="y" || flip=="xy" || flip=="yx";
+            return WordAffine.Map(source,destination,angle,horizontal,vertical);
+        }
+
+        private static bool IsVmlGroup(XmlElement node){return node!=null && node.NamespaceURI==Vml && node.LocalName=="group";}
+
+        private static Dictionary<string,string> VmlStyle(XmlElement node){
+            var values=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            foreach(string clause in node.GetAttribute("style").Split(';')){
+                int separator=clause.IndexOf(':');
+                if(separator>0)values[clause.Substring(0,separator).Trim()]=clause.Substring(separator+1).Trim();
+            }
+            return values;
+        }
+
+        private static double[] VmlPair(string value,double fallback){
+            if(String.IsNullOrWhiteSpace(value))return new[]{fallback,fallback};
+            var pair=value.Split(',');
+            if(pair.Length!=2)throw new InvalidDataException("Coordenadas de grupo VML inválidas.");
+            return new[]{VmlNumber(pair[0]),VmlNumber(pair[1])};
+        }
+
+        private static double VmlLength(Dictionary<string,string> style,string name,bool inGroup,double fallback){
+            string value;
+            if(!style.TryGetValue(name,out value))return fallback;
+            value=value.Trim().ToLowerInvariant();
+            if(value.Length>2 && Char.IsLetter(value[value.Length-1])){
+                double factor;
+                switch(value.Substring(value.Length-2)){
+                    case "pt":factor=12700;break;
+                    case "in":factor=914400;break;
+                    case "cm":factor=360000;break;
+                    case "mm":factor=36000;break;
+                    case "px":factor=9525;break;
+                    case "pc":factor=152400;break;
+                    default:throw new InvalidDataException("Unidade VML sem conversão verificável.");
+                }
+                if(inGroup)throw new InvalidDataException("Medida absoluta em grupo VML sem conversão verificável.");
+                return VmlNumber(value.Substring(0,value.Length-2))*factor;
+            }
+            double number=VmlNumber(value);
+            return inGroup?number:number*9525;
+        }
+
+        private static double VmlNumber(string value){
+            double result;
+            if(!Double.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out result) ||
+                Double.IsNaN(result) || Double.IsInfinity(result) || Math.Abs(result)>1e10)
+                throw new InvalidDataException("Coordenada VML inválida.");
+            return result;
         }
 
         private static WordAffine Read(XmlElement node,XmlNamespaceManager namespaces,bool group){

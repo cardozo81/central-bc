@@ -5,8 +5,24 @@ function Test-BcWordPath([string]$Path) {
 function New-BcWordLimits {
     @{MaxZipEntries=4096;MaxZipEntryBytes=16MB;MaxZipTotalBytes=64MB;MaxXmlBytes=8MB;MaxXmlCharacters=8MB;ZipBudget=@{entriesA=4096;entriesB=4096;bytesA=96MB;bytesB=96MB}}
 }
-function Get-BcWordPropertyText($Node) {
+function Get-BcWordPropertyText($Node,$Palette,$Warnings) {
     if ($null -eq $Node) { return }
+    if($Node.NamespaceURI -ceq 'http://schemas.openxmlformats.org/drawingml/2006/main' -and
+        $Node.LocalName -cin @('srgbClr','schemeClr','sysClr')){
+        $rgb=switch -CaseSensitive ($Node.LocalName){
+            'srgbClr' {$Node.GetAttribute('val')}
+            'schemeClr' {if($Palette){$Palette[$Node.GetAttribute('val')]}}
+            'sysClr' {$Node.GetAttribute('lastClr')}
+        }
+        if($rgb -match '^[0-9A-Fa-f]{6}$'){
+            'Cor.rgb = '+$rgb.ToUpperInvariant()
+            foreach($modifier in $Node.ChildNodes){
+                if($modifier -is [Xml.XmlElement]){Get-BcWordPropertyText $modifier $Palette $Warnings}
+            }
+            return
+        }
+        if($null -ne $Warnings){[void]$Warnings.Add('Referência de cor sem valor efetivo verificável.')}
+    }
     if($Node.LocalName -cin @('b','bCs','i','iCs','strike','dstrike','caps','smallCaps','vanish','rtl','keepNext','keepLines','pageBreakBefore','widowControl')){
         $value=$Node.GetAttribute('val',$Node.NamespaceURI)
         $state=if($value -cin @('0','false','off')){'0'}else{'1'}
@@ -35,7 +51,7 @@ function Get-BcWordPropertyText($Node) {
     if ($Node.LocalName -notin @('tblGrid','cols','tabs')) { $children=@($children | Sort-Object LocalName) }
     if (-not $Node.Attributes.Count -and -not $children.Count) { $Node.LocalName }
     foreach ($child in $children) {
-        foreach ($property in @(Get-BcWordPropertyText $child)) { $Node.LocalName+'/'+$property }
+        foreach ($property in @(Get-BcWordPropertyText $child $Palette $Warnings)) { $Node.LocalName+'/'+$property }
     }
 }
 function Add-BcWordProperties($Map,$Node) {
@@ -294,7 +310,7 @@ function Get-BcWordNumbering($Document,$Styles,$Ns,$Warnings,[Threading.Cancella
     return ,$instances
 }
 
-function Get-BcWordTableConditions($Look,$Word,[int]$Row,[int]$LastRow,[int]$Column,[int]$EndColumn,[int]$LastColumn,[int]$RowBand,[int]$ColBand,$RowFlags,$CellFlags) {
+function Get-BcWordTableConditions($Look,$Word,[int]$Row,[int]$LastRow,[int]$Column,[int]$EndColumn,[int]$LastColumn,[int]$RowBand,[int]$ColBand,$RowFlags,$CellFlags,$ParagraphFlags) {
     $mask=0
     if($Look){[void][int]::TryParse($Look.GetAttribute('val',$Word),[Globalization.NumberStyles]::HexNumber,[Globalization.CultureInfo]::InvariantCulture,[ref]$mask)}
     $enabled=@{}
@@ -321,7 +337,7 @@ function Get-BcWordTableConditions($Look,$Word,[int]$Row,[int]$LastRow,[int]$Col
         if([Math]::Floor($index/$RowBand)%2){$active.band2Horz=$true}else{$active.band1Horz=$true}
     }
     $overridden=@{}
-    foreach($flags in @($RowFlags,$CellFlags)){
+    foreach($flags in @($RowFlags,$CellFlags,$ParagraphFlags)){
         if(-not $flags){continue}
         $vector=$flags.GetAttribute('val',$Word)
         $validVector=$vector -match '^[01]{12}$'
@@ -340,6 +356,48 @@ function Get-BcWordTableConditions($Look,$Word,[int]$Row,[int]$LastRow,[int]$Col
     'wholeTable'
     foreach($region in @(4,5,6,7,2,3,0,1,8,9,10,11)){
         if($active[$regions[$region]]){$regions[$region]}
+    }
+}
+
+function Get-BcWordRowCells($Row,$Ns,$Warnings,$IgnoredCells,[ref]$GeometryCount,[Threading.CancellationToken]$Token) {
+    $word=$Ns.LookupNamespace('w')
+    $spanRoot=$null
+    foreach($cell in $Row.SelectNodes('w:tc | w:sdt/w:sdtContent/w:tc | w:customXml/w:tc',$Ns)){
+        $Token.ThrowIfCancellationRequested()
+        if(++$GeometryCount.Value -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
+        $span=1
+        $spanNode=$cell.SelectSingleNode('w:tcPr/w:gridSpan',$Ns)
+        if($spanNode -and (-not [int]::TryParse($spanNode.GetAttribute('val',$word),[ref]$span) -or $span -lt 1 -or $span -gt 1024)){
+            [void]$Warnings.Add('Junção horizontal de célula inválida.');$span=1
+        }
+        $merge=$cell.SelectSingleNode('w:tcPr/w:hMerge',$Ns)
+        $mergeType=if($merge){$merge.GetAttribute('val',$word)}
+        $widthNode=$cell.SelectSingleNode('w:tcPr/w:tcW',$Ns)
+        $width=0
+        $hasWidth=$widthNode -and $widthNode.GetAttribute('type',$word) -eq 'dxa' -and
+            [int]::TryParse($widthNode.GetAttribute('w',$word),[ref]$width) -and $width -ge 0
+        if($merge -and (-not $mergeType -or $mergeType -ceq 'continue')){
+            if($spanRoot -and -not $cell.SelectSingleNode('.//w:t | .//w:tab | .//w:br | .//w:drawing | .//w:pict | .//w:tbl | .//w:fldSimple | .//w:hyperlink',$Ns)){
+                $spanRoot.span+=$span
+                if($spanRoot.hasWidth -and $hasWidth){$spanRoot.width+=[long]$width}else{$spanRoot.hasWidth=$false}
+                [void]$IgnoredCells.Add($cell)
+                continue
+            }
+            [void]$Warnings.Add('Continuação de mesclagem horizontal sem origem ou com conteúdo próprio.')
+        }
+        $entry=[pscustomobject]@{node=$cell;span=$span;hasWidth=$hasWidth;width=[long]$width;mergeRoot=($mergeType -ceq 'restart')}
+        $spanRoot=if($entry.mergeRoot){$entry}
+        $entry
+    }
+}
+
+function Get-BcWordTableStyleLayers($Chain,$Conditions,$Ns) {
+    foreach($style in $Chain){$style}
+    foreach($condition in $Conditions){
+        foreach($style in $Chain){
+            $rule=$style.SelectSingleNode("w:tblStylePr[@w:type='$condition']",$Ns)
+            if($rule){$rule}
+        }
     }
 }
 
@@ -389,6 +447,8 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
 
         $rels=Get-BcWordPartRels $main
         $defaults=$null;$defaultStyle='';$defaultTableStyle='';$textUnits=0
+        $drawingColors=@{}
+        $colorMap=@{bg1='lt1';tx1='dk1';bg2='lt2';tx2='dk2'}
         $numbering=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
         $numberingDocument=$null
         $loadedParts=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -429,14 +489,30 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                 'numbering' { $numberingDocument=$partDoc }
                 'settings' {
                     if($partDoc.SelectSingleNode('//w:documentProtection',$ns)){[void]$warnings.Add('Documento com proteção registrada.')}
+                    $mapping=$partDoc.SelectSingleNode('/w:settings/w:clrSchemeMapping',$ns)
+                    if($mapping){
+                        $names=@{light1='lt1';light2='lt2';dark1='dk1';dark2='dk2';hyperlink='hlink';followedHyperlink='folHlink'}
+                        foreach($attribute in $mapping.Attributes){
+                            if($attribute.NamespaceURI -cne $word){continue}
+                            $name=switch($attribute.LocalName){'t1'{'tx1'} 't2'{'tx2'} 'hyperlink'{'hlink'} 'followedHyperlink'{'folHlink'} default{$attribute.LocalName}}
+                            $colorMap[$name]=if($names.ContainsKey($attribute.Value)){$names[$attribute.Value]}else{$attribute.Value}
+                        }
+                    }
                 }
                 'theme' {
                     $themeText=@($partDoc.SelectNodes('//*[local-name()="clrScheme" or local-name()="fontScheme"]') |
                         ForEach-Object { Get-BcWordPropertyText $_ })
                     $facts['Paleta e fontes do tema']=$themeText -join "`n"
+                    foreach($slot in $partDoc.SelectNodes('/a:theme/a:themeElements/a:clrScheme/a:*',$ns)){
+                        $rgb=$slot.SelectSingleNode('a:srgbClr',$ns);$system=$slot.SelectSingleNode('a:sysClr',$ns)
+                        if($rgb){$drawingColors[$slot.LocalName]=$rgb.GetAttribute('val')}
+                        elseif($system){$drawingColors[$slot.LocalName]=$system.GetAttribute('lastClr')}
+                    }
                 }
             }
         }
+        $palette=$drawingColors.Clone()
+        foreach($slot in $colorMap.Keys){$palette[$slot]=$drawingColors[$colorMap[$slot]]}
         if($numberingDocument){$numbering=Get-BcWordNumbering $numberingDocument $styles $ns $warnings $Token}
         foreach($entry in $rootRels.Values){
             if($entry.type -notmatch '/(core-properties|extended-properties|custom-properties)$' -or $entry.mode -eq 'External'){continue}
@@ -462,6 +538,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
         $resolvedNotes=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $storyOrder=@($parts|Where-Object {$_.doc.DocumentElement.LocalName -cnotin @('footnotes','endnotes')})+
             @($parts|Where-Object {$_.doc.DocumentElement.LocalName -cin @('footnotes','endnotes')})
+        $hasTables=$false
         foreach($story in $storyOrder){
             $Token.ThrowIfCancellationRequested()
             $partCounts[$story.label]=1+[int]$partCounts[$story.label]
@@ -470,8 +547,10 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
             $geometryIndex=0;$sectionIndex=0;$tableIndex=0
             $cellPaths=[Collections.Generic.Dictionary[Xml.XmlNode,string]]::new()
             $cellGeometry=[Collections.Generic.Dictionary[Xml.XmlNode,string]]::new()
+            $cellDimensions=[Collections.Generic.Dictionary[Xml.XmlNode,string]]::new()
             $seenCell=[Collections.Generic.HashSet[Xml.XmlNode]]::new()
             $cellStyles=[Collections.Generic.Dictionary[Xml.XmlNode,object]]::new()
+            $ignoredCells=[Collections.Generic.HashSet[Xml.XmlNode]]::new()
             foreach($item in $story.doc.SelectNodes('//w:sectPr[not(ancestor::w:sectPrChange)] | //w:tbl',$ns)){
                 $Token.ThrowIfCancellationRequested()
                 if(++$geometryIndex -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
@@ -499,6 +578,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                     }
                     continue
                 }
+                $hasTables=$true
                 $tableIndex++
                 $tableKey='Tabela '+$tableIndex
                 $tableStyle=$item.SelectSingleNode('w:tblPr/w:tblStyle',$ns)
@@ -538,35 +618,36 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                         $gridBefore=0
                         if([int]::TryParse($skip.GetAttribute('val',$word),[ref]$gridBefore) -and $gridBefore -ge 0 -and $gridBefore -lt 1024){$column+=$gridBefore}
                     }
-                    foreach($cell in $row.SelectNodes('w:tc | w:sdt/w:sdtContent/w:tc | w:customXml/w:tc',$ns)){
-                        if(++$geometryIndex -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
+                    foreach($entryCell in @(Get-BcWordRowCells $row $ns $warnings $ignoredCells ([ref]$geometryIndex) $Token)){
+                        $cell=$entryCell.node;$span=$entryCell.span
                         $cellKey=$rowKey+' / Coluna '+$column
                         $cellPaths.Add($cell,$cellKey)
-                        $spanNode=$cell.SelectSingleNode('w:tcPr/w:gridSpan',$ns)
-                        $span=1
-                        if($spanNode -and (-not [int]::TryParse($spanNode.GetAttribute('val',$word),[ref]$span) -or $span -lt 1 -or $span -gt 1024)){
-                            [void]$warnings.Add('Junção horizontal de célula inválida.');$span=1
-                        }
-                        $layers=[Collections.Generic.List[Xml.XmlNode]]::new()
-                        foreach($style in $tableChain){$layers.Add($style)}
+                        $layers=@();$cellFlags=$null
                         if($tableChain.Count){
                             $cellFlags=$cell.SelectSingleNode('w:tcPr/w:cnfStyle',$ns)
-                            foreach($condition in (Get-BcWordTableConditions $look $word $rowIndex $tableRows.Count $column ($column+$span-1) $lastColumn $rowBand $colBand $rowFlags $cellFlags)){
-                                foreach($style in $tableChain){
-                                    $rule=$style.SelectSingleNode("w:tblStylePr[@w:type='$condition']",$ns)
-                                    if($rule){$layers.Add($rule)}
-                                }
-                            }
+                            $conditions=@(Get-BcWordTableConditions $look $word $rowIndex $tableRows.Count $column ($column+$span-1) $lastColumn $rowBand $colBand $rowFlags $cellFlags)
+                            $layers=@(Get-BcWordTableStyleLayers $tableChain $conditions $ns)
+                            $cellStyles.Add($cell,@{layers=$layers;chain=$tableChain;look=$look;row=$rowIndex;rows=$tableRows.Count;
+                                column=$column;end=$column+$span-1;columns=$lastColumn;rowBand=$rowBand;colBand=$colBand;rowFlags=$rowFlags;cellFlags=$cellFlags})
                         }
                         $effective=@{}
                         foreach($layer in $layers){
                             Add-BcWordProperties $effective ($layer.SelectSingleNode('w:trPr',$ns))
                             Add-BcWordProperties $effective ($layer.SelectSingleNode('w:tcPr',$ns))
                         }
+                        Add-BcWordProperties $effective ($row.SelectSingleNode('w:tblPrEx',$ns))
                         Add-BcWordProperties $effective ($row.SelectSingleNode('w:trPr',$ns))
                         Add-BcWordProperties $effective ($cell.SelectSingleNode('w:tcPr',$ns))
+                        if($entryCell.mergeRoot){
+                            $effective.Remove('tcPr/hMerge.val')
+                            if($span -gt 1){$effective['tcPr/gridSpan.val']=[string]$span}
+                            if($entryCell.hasWidth){$effective['tcPr/tcW.w']=[string]$entryCell.width}
+                            elseif($span -gt 1 -and $effective.ContainsKey('tcPr/tcW.w')){
+                                [void]$warnings.Add('Largura de célula mesclada parcialmente interpretada.')
+                            }
+                        }
                         $cellGeometry.Add($cell,(Format-BcWordProperties $effective))
-                        if($layers.Count){$cellStyles.Add($cell,$layers.ToArray())}
+                        $cellDimensions.Add($cell,(@($span,$effective['tcPr/tcW.w'],$effective['tcPr/vMerge.val']) -join '/'))
                         $column+=$span
                     }
                 }
@@ -619,6 +700,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                     $regionKey+=' / '+$(if($boxInfo.chain){'Caixas encadeadas '+$boxInfo.chain+' / posição '+($boxInfo.sequence+1)}else{'Caixa de texto '+$boxInfo.number})
                 }
                 $cell=if($cellPaths.Count){$p.SelectSingleNode('ancestor::w:tc[1]',$ns)}
+                if($cell -and $ignoredCells.Contains($cell)){continue}
                 if($cell -and $cellPaths.ContainsKey($cell)){$regionKey+=' / '+$cellPaths[$cell]}
                 $position=$regionKey+' / parágrafo '+$paragraphIndex
                 if(-not $noteKind){
@@ -643,7 +725,14 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                     Add-BcWordProperties $baseRun ($defaults.SelectSingleNode('w:rPrDefault/w:rPr',$ns))
                 }
                 if($cell -and $cellStyles.ContainsKey($cell)){
-                    foreach($layer in $cellStyles[$cell]){
+                    $styleContext=$cellStyles[$cell];$paragraphLayers=$styleContext.layers
+                    $paragraphFlags=$p.SelectSingleNode('w:pPr/w:cnfStyle',$ns)
+                    if($paragraphFlags){
+                        $conditions=@(Get-BcWordTableConditions $styleContext.look $word $styleContext.row $styleContext.rows $styleContext.column `
+                            $styleContext.end $styleContext.columns $styleContext.rowBand $styleContext.colBand $styleContext.rowFlags $styleContext.cellFlags $paragraphFlags)
+                        $paragraphLayers=@(Get-BcWordTableStyleLayers $styleContext.chain $conditions $ns)
+                    }
+                    foreach($layer in $paragraphLayers){
                         Add-BcWordProperties $paragraphProps ($layer.SelectSingleNode('w:pPr',$ns))
                         Add-BcWordProperties $baseRun ($layer.SelectSingleNode('w:rPr',$ns))
                     }
@@ -694,20 +783,30 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                         $objectCount++
                         $shape=if($node.LocalName -eq 'hyperlink'){'Hyperlink'}else{'Objeto'}
                         $effectiveGeometry=@()
-                        if($node.LocalName -ceq 'drawing'){
-                            try{$effectiveGeometry=@([CentralBC.Comparator.WordDrawingGeometry]::Resolve($node,$Token))}
-                            catch{$Token.ThrowIfCancellationRequested();[void]$warnings.Add('Transformação de desenho parcialmente interpretada.')}
+                        if($node.LocalName -cin @('drawing','pict')){
+                            try{
+                                $effectiveGeometry=if($node.LocalName -ceq 'drawing'){@([CentralBC.Comparator.WordDrawingGeometry]::Resolve($node,$Token))}
+                                    else{@([CentralBC.Comparator.WordDrawingGeometry]::ResolveVml($node,$Token))}
+                            }catch{$Token.ThrowIfCancellationRequested();[void]$warnings.Add('Transformação de desenho parcialmente interpretada.')}
                         }
-                        $props=@($node.SelectNodes('.//wp:anchor | .//wp:inline | .//a:xfrm | .//a:solidFill | .//a:ln | .//a:prstGeom | .//a:srcRect | .//v:shape | .//v:rect | .//v:oval',$ns) | ForEach-Object {
+                        $props=@($node.SelectNodes('.//wp:anchor | .//wp:inline | .//a:xfrm | .//a:solidFill[not(parent::a:ln)] | .//a:noFill[not(parent::a:ln)] | .//a:gradFill[not(parent::a:ln)] | .//a:pattFill[not(parent::a:ln)] | .//a:ln | .//a:prstGeom | .//a:custGeom | .//a:srcRect | .//a:effectLst | .//v:shape | .//v:group | .//v:rect | .//v:roundrect | .//v:oval',$ns) | ForEach-Object {
                             # Effective geometry supersedes the serialized transformations when available.
                             if($_.LocalName -ceq 'xfrm' -and $effectiveGeometry.Count){return}
-                            if($_.NamespaceURI -eq $ns.LookupNamespace('a') -and $_.LocalName -ne 'xfrm'){Get-BcWordPropertyText $_}
+                            if($_.NamespaceURI -eq $ns.LookupNamespace('a') -and $_.LocalName -ne 'xfrm'){Get-BcWordPropertyText $_ $palette $warnings}
                             foreach($name in @('rot','flipH','flipV','behindDoc','relativeHeight','layoutInCell','allowOverlap')){
                                 if($_.HasAttribute($name)){$name+' = '+$_.GetAttribute($name)}
                             }
                             if($_.NamespaceURI -eq 'urn:schemas-microsoft-com:vml'){
+                                Get-BcWordPropertyText ($_.SelectSingleNode('v:fill',$ns))
+                                Get-BcWordPropertyText ($_.SelectSingleNode('v:stroke',$ns))
+                                foreach($property in @('filled','fillcolor','stroked','strokecolor','strokeweight','path','adj')){
+                                    if($_.HasAttribute($property)){$property+' = '+$_.GetAttribute($property)}
+                                }
+                                if(-not $effectiveGeometry.Count){
+                                    foreach($property in @('coordsize','coordorigin')){if($_.HasAttribute($property)){$property+' = '+$_.GetAttribute($property)}}
+                                }
                                 @($_.GetAttribute('style') -split ';'|ForEach-Object {$_.Trim()}|
-                                    Where-Object {$_ -match '^(left|top|width|height|position|rotation|z-index|margin-left|margin-top):'}|Sort-Object)
+                                    Where-Object {$_ -match '^(position|z-index):' -or (-not $effectiveGeometry.Count -and $_ -match '^(left|top|width|height|rotation|flip|margin-left|margin-top):')}|Sort-Object)
                             }
                             @($_.SelectNodes('wp:positionH | wp:positionV | wp:extent | wp:effectExtent | a:off | a:ext',$ns) |
                                 ForEach-Object {Get-BcWordPropertyText $_; if($_.InnerText.Trim()){$_.InnerText.Trim()}})
@@ -770,7 +869,9 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                 $textUnits+=$text.Length
                 if($textUnits -gt 2MB){throw 'Limite cumulativo de texto do DOCX excedido.'}
                 $format=Format-BcWordProperties $paragraphProps
-                $blocks.Add([pscustomobject]@{location=$position;story=$blockStory;chained=$chained;text=$text.ToString();format=$format;runs=$runs.ToArray();objects=($layout -join "`n");preview=$preview})
+                $geometry=if($cell -and $cellDimensions.ContainsKey($cell)){$cellDimensions[$cell]}
+                $blocks.Add([pscustomobject]@{location=$position;story=$blockStory;chained=$chained;text=$text.ToString();format=$format;
+                    runs=$runs.ToArray();objects=($layout -join "`n");preview=$preview;geometry=[string]$geometry})
             }
             $recorded=@($story.doc.SelectNodes('//w:del | //w:ins | //w:moveFrom | //w:moveTo',$ns))
             if($recorded.Count){
@@ -785,7 +886,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
         if($resolvedNotes.Count -ne ($noteOrder.footnote.Count+$noteOrder.endnote.Count)){
             [void]$warnings.Add('Uma ou mais referências de nota não apontam para conteúdo legível.')
         }
-        [pscustomobject]@{blocks=$blocks.ToArray();facts=$facts;factPreviews=$null;metadata=$metadata;warnings=@($warnings)}
+        [pscustomobject]@{blocks=$blocks.ToArray();hasTables=$hasTables;facts=$facts;factPreviews=$null;metadata=$metadata;warnings=@($warnings)}
     } finally {$package.archive.Dispose()}
 }
 
@@ -848,15 +949,39 @@ function Add-BcWordBlockPair($Rows,$A,$B,[string]$Change) {
         }
     }
 }
-function Compare-BcWordInventory($A,$B,[Threading.CancellationToken]$Token) {
+function Compare-BcWordInventory($A,$B,[Threading.CancellationToken]$Token,$Diagnostics) {
     $rows=[Collections.Generic.List[object]]::new()
     $blocksA=@($A.blocks | Where-Object {$null -ne $_})
     $blocksB=@($B.blocks | Where-Object {$null -ne $_})
-    $rolesA=@(foreach($block in $blocksA){if($block.location -match ' / Tabela '){'Célula'}else{'Parágrafo'}})
-    $rolesB=@(foreach($block in $blocksB){if($block.location -match ' / Tabela '){'Célula'}else{'Parágrafo'}})
+    $rebasedTables=$null
+    if($A.hasTables -and $B.hasTables){
+        $tables=[CentralBC.Comparator.WordTableAlignment]::Compare(
+            [string[]]@($blocksA|ForEach-Object location),[string[]]@($blocksA|ForEach-Object story),[string[]]@($blocksA|ForEach-Object text),
+            [string[]]@($blocksA|ForEach-Object geometry),[string[]]@($blocksB|ForEach-Object location),[string[]]@($blocksB|ForEach-Object story),
+            [string[]]@($blocksB|ForEach-Object text),[string[]]@($blocksB|ForEach-Object geometry),$Token)
+        $rebasedTables=$tables.RebasedTables
+        foreach($item in $tables.Diagnostics){$Diagnostics.Add($item)}
+        foreach($pair in $tables.Cells){
+            $left=if($pair.A -ge 0){$blocksA[$pair.A]}
+            $right=if($pair.B -ge 0){$blocksB[$pair.B]}
+            Add-BcWordBlockPair $rows $left $right $pair.Change
+            if((-not $left -or -not $right) -and -not ($left.objects -or $right.objects)){
+                $cell=if($left){$left}else{$right}
+                if($cell.format){Add-BcWordStructuralRow $rows $pair.Change $cell.location $left.format $right.format $null $null}
+            }
+        }
+        foreach($order in $tables.Orders){Add-BcWordStructuralRow $rows 'Deslocado' $order.Location $order.A $order.B $null $null}
+        $blocksA=@(foreach($index in $tables.OtherA){$blocksA[$index]})
+        $blocksB=@(foreach($index in $tables.OtherB){$blocksB[$index]})
+    }
+    $rolesA=[string[]]::new($blocksA.Count);$rolesB=[string[]]::new($blocksB.Count)
+    if([bool]$A.hasTables -ne [bool]$B.hasTables){
+        if($A.hasTables){for($i=0;$i -lt $blocksA.Count;$i++){if($blocksA[$i].location -match ' / Tabela '){$rolesA[$i]='Célula'}}}
+        if($B.hasTables){for($i=0;$i -lt $blocksB.Count;$i++){if($blocksB[$i].location -match ' / Tabela '){$rolesB[$i]='Célula'}}}
+    }
     $pairs=[CentralBC.Comparator.WordAlignment]::Align(
-        [string[]]@($blocksA|ForEach-Object story),[string[]]@($blocksA|ForEach-Object text),[string[]]$rolesA,
-        [string[]]@($blocksB|ForEach-Object story),[string[]]@($blocksB|ForEach-Object text),[string[]]$rolesB,$Token)
+        [string[]]@($blocksA|ForEach-Object story),[string[]]@($blocksA|ForEach-Object text),$rolesA,
+        [string[]]@($blocksB|ForEach-Object story),[string[]]@($blocksB|ForEach-Object text),$rolesB,$Token)
     foreach($pair in $pairs){
         $left=if($pair.A -ge 0){$blocksA[$pair.A]}
         $right=if($pair.B -ge 0){$blocksB[$pair.B]}
@@ -865,6 +990,17 @@ function Compare-BcWordInventory($A,$B,[Threading.CancellationToken]$Token) {
     foreach($dimension in @('facts','metadata')){
         $category=if($dimension -eq 'facts'){'Estrutura'}else{'Metadados'}
         $mapA=$A.$dimension;$mapB=$B.$dimension
+        if($dimension -eq 'facts' -and $rebasedTables -and $mapB -and @($rebasedTables.GetEnumerator()|Where-Object {$_.Key -cne $_.Value}).Count){
+            $aligned=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+            $destinations=[Collections.Generic.HashSet[string]]::new($rebasedTables.Values,[StringComparer]::Ordinal)
+            foreach($key in $mapB.Keys){
+                $target=$key
+                if($rebasedTables.ContainsKey($key)){$target=$rebasedTables[$key]}
+                elseif($destinations.Contains($key)){$target=$key+' (B)'}
+                $aligned[$target]=$mapB[$key]
+            }
+            $mapB=$aligned
+        }
         $keys=@(@($mapA.Keys)+@($mapB.Keys)|Where-Object {$_}|Sort-Object -CaseSensitive -Unique)
         foreach($key in $keys){
             $vA=if($mapA -and $mapA.ContainsKey($key)){[string]$mapA[$key]}else{$null}
@@ -902,7 +1038,7 @@ function Compare-BcCapturedWord {
                 $legacyMetadata=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
                 foreach($key in $legacy.Metadata.Keys){$legacyMetadata.Add($key,$legacy.Metadata[$key])}
                 $counts=@{}
-                $blockCount=0
+                $blockCount=0;$hasTables=$false
                 $legacyBlocks=@(foreach($legacyStory in $legacy.Stories){
                     if($legacyStory.Administrative){
                         $legacyMetadata[$legacyStory.Label]=$legacyStory.Text
@@ -915,12 +1051,13 @@ function Compare-BcCapturedWord {
                         $blockCount++
                         if($blockCount -gt 12000){throw 'Limite de parágrafos do DOC excedido.'}
                         $index++
-                        $location=if($paragraph.TableLocation){$label+' / '+$paragraph.TableLocation+' / parágrafo '+$index}
+                        $location=if($paragraph.TableLocation){$hasTables=$true;$label+' / '+$paragraph.TableLocation+' / parágrafo '+$index}
                             else{$label+' / parágrafo '+$index}
                         if($legacyStory.ReferenceCharacter){$location+=' · referência no caractere '+$legacyStory.ReferenceCharacter+' do corpo'}
                         if($paragraph.TextBoxLocation){$location+=' · '+$paragraph.TextBoxLocation}
                         elseif($legacyStory.Anchor){$location+=' · '+$legacyStory.Anchor}
-                        [pscustomobject]@{location=$location;story=$label;text=$paragraph.Text;format=$paragraph.Format;runs=@($paragraph.Runs);objects=$paragraph.Objects;preview=$paragraph.Preview}
+                        [pscustomobject]@{location=$location;story=$label;text=$paragraph.Text;format=$paragraph.Format;
+                            runs=@($paragraph.Runs);objects=$paragraph.Objects;preview=$paragraph.Preview;geometry=[string]$paragraph.TableGeometry}
                     }
                 })
                 $legacyFacts=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
@@ -928,7 +1065,7 @@ function Compare-BcCapturedWord {
                     $last=$key.LastIndexOf(' / ',[StringComparison]::Ordinal)
                     $legacyFacts[$key]=($key.Substring($last+3)+' = '+$legacy.Sections[$key])
                 }
-                $sides[$side]=[pscustomobject]@{blocks=$legacyBlocks;facts=$legacyFacts;factPreviews=$legacy.ShapePreviews;metadata=$legacyMetadata;
+                $sides[$side]=[pscustomobject]@{blocks=$legacyBlocks;hasTables=$hasTables;facts=$legacyFacts;factPreviews=$legacy.ShapePreviews;metadata=$legacyMetadata;
                     warnings=@($legacy.Diagnostics)+@('DOC legado: propriedades e objetos sem interpretação integral; evidência parcial.')}
             }else{$sides[$side]=Read-BcWordSide $bytes $limits $Token $side}
             foreach($warning in $sides[$side].warnings){$diagnostics.Add($side+': '+$warning)}
@@ -939,7 +1076,7 @@ function Compare-BcCapturedWord {
     $status=if($diagnostics.Count){'Incompleto'}elseif(-not $HasA -or -not $HasB){'Unilateral'}else{'Disponível'}
     $rows=@()
     if(-not $sameCapture -and ((-not $HasA) -or $sides.ContainsKey('A')) -and ((-not $HasB) -or $sides.ContainsKey('B'))){
-        try{$rows=@(Compare-BcWordInventory $sides.A $sides.B $Token)}
+        try{$rows=@(Compare-BcWordInventory $sides.A $sides.B $Token $diagnostics);if($diagnostics.Count){$status='Incompleto'}}
         catch{$Token.ThrowIfCancellationRequested();$diagnostics.Add($_.Exception.Message);$status='Incompleto'}
     }
     [pscustomobject]@{status=$status;diagnostics=$diagnostics.ToArray();rows=$rows;extractionMs=$extractionClock.Elapsed.TotalMilliseconds;comparisonMs=$comparisonClock.Elapsed.TotalMilliseconds;

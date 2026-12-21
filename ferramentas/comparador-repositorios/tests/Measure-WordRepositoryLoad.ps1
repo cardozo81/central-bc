@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $Runtime=[IO.Path]::GetFullPath($Runtime)
-. (Join-Path $PSScriptRoot 'Test-WordResidual.ps1') -FixturesOnly
+. (Join-Path $PSScriptRoot 'Test-WordAdvanced.ps1') -FixturesOnly
 if($Portable){
     . (Join-Path $Runtime 'compiler-options.ps1')
     $compilerOptions=Get-BcRuntimeCompilerOptions
@@ -39,14 +39,14 @@ $corpus=@(
     @{Name='05-invalid.docx';A=[byte[]]@(1,2,3);B=$modernB},
     @{Name='06-nested.zip';A=(New-WordFixtureZip @{'inner.zip'=(New-WordFixtureZip @{'nested.docx'=$modernA;'nested.doc'=$shapeA})});
         B=(New-WordFixtureZip @{'inner.zip'=(New-WordFixtureZip @{'nested.docx'=$modernB;'nested.doc'=$shapeB})})},
-    @{Name='07-table.doc';A=(New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500);
-        B=(New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1900)},
+    @{Name='07-table.doc';A=(New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -StyleConditionalShade 0x332211);
+        B=(New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1900 -StyleConditionalShade 0x665544 -ConditionalBold)},
     @{Name='08-drawing.docx';A=(New-WordDrawingFixture);B=(New-WordDrawingFixture -X 98000)},
     @{Name='09-other.txt';A=[Text.Encoding]::UTF8.GetBytes('linha A');B=[Text.Encoding]::UTF8.GetBytes('linha B')},
     @{Name='10-boxes.docx';A=(New-WordChainedFixture);B=(New-WordChainedFixture -Reverse)},
     @{Name='11-boxes.doc';A=(New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText ($boxHead+'Texto A') -BoxBreak $boxHead.Length -BoxGroup);
         B=(New-LegacyDocFixture -Text 'Trecho ancorado' -BoxText ($boxHead+'Texto B') -BoxBreak $boxHead.Length -BoxGroup -ReusableBoxSentinel)},
-    @{Name='12-table.docx';A=(New-WordStyledTableResidualFixture);B=(New-WordStyledTableResidualFixture -Fill 'FFAA33' -NestedText 'Interna alterada')},
+    @{Name='12-table.docx';A=(New-WordAdvancedGrid);B=(New-WordAdvancedGrid -Changed)},
     @{Name='13-group.doc';A=(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1);B=(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1 -GroupRotation 45)}
 )
 $process=[Diagnostics.Process]::GetCurrentProcess()
