@@ -1623,7 +1623,8 @@ function Show-BcComparisonViewer {
             $dest=$selection.Directory
             $controls.Export.IsEnabled=$false
             $worker=Start-BcExportWorker -Session $Session -Directory $dest -Filter $filter @ExportLimits
-            $result=Show-BcWorkerProgress -Worker $worker -Title 'Exportação em execução' -InitialMessage 'Preparando pacote...' -Owner $window
+            $owner=if($window.IsVisible){$window}else{$null}
+            $result=Show-BcWorkerProgress -Worker $worker -Title 'Exportação em execução' -InitialMessage 'Preparando pacote...' -Owner $owner
             if($result.status -ceq 'ExportedExperimental'){$controls.Status.Text='ZIP exportado: '+$result.path+' | Sessão: '+$Session.id+' | SHA-256: '+$result.sha256;$state.lastExportDirectory=[IO.Path]::GetDirectoryName($result.path);$controls.OpenExport.IsEnabled=$true}
             else{$controls.Status.Text='Exportação não concluída: '+(Get-BcPresentationLabel $result.status)+' | '+$result.diagnostic}
         }catch{$controls.Status.Text=$_.Exception.Message}
