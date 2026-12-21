@@ -526,6 +526,11 @@ function Show-BcComparisonViewer {
         </WrapPanel>
         <TextBlock Name="WordInfo" TextWrapping="Wrap" Margin="4" AutomationProperties.Name="Cobertura e contagens Word"/>
        </StackPanel>
+       <Grid Name="WordPreviewPanel" DockPanel.Dock="Bottom" Visibility="Collapsed" MaxHeight="160">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Image Name="WordImageA" Grid.Column="0" Stretch="Uniform" AutomationProperties.Name="Imagem Word do repositório A"/>
+        <Image Name="WordImageB" Grid.Column="1" Stretch="Uniform" AutomationProperties.Name="Imagem Word do repositório B"/>
+       </Grid>
        <DataGrid Name="WordRows" Tag="Wrap" SelectionMode="Extended" ClipboardCopyMode="ExcludeHeader" AutomationProperties.Name="Evidências do documento Word">
         <DataGrid.Columns>
          <DataGridTextColumn Header="Categoria" Binding="{Binding category}" Width="95"/>
@@ -598,7 +603,7 @@ function Show-BcComparisonViewer {
         $controls[$name]=$window.FindName($name)
         if($null -eq $controls[$name]){throw "Missing viewer control: $name"}
     }
-    foreach($wordControl in @('WordTab','WordSource','WordMode','WordQuery','WordPrevious','WordNext','WordCopy','WordExport','WordExportAll','WordInfo','WordRows')){
+    foreach($wordControl in @('WordTab','WordSource','WordMode','WordQuery','WordPrevious','WordNext','WordCopy','WordExport','WordExportAll','WordInfo','WordRows','WordPreviewPanel','WordImageA','WordImageB')){
         $controls[$wordControl]=$window.FindName($wordControl)
         if($null -eq $controls[$wordControl]){throw "Missing Word viewer control: $wordControl"}
     }
@@ -2334,6 +2339,21 @@ function Show-BcComparisonViewer {
             }finally{$stream.Dispose()}
         }
     }
+    $controls.WordRows.Add_SelectionChanged({
+        $controls.WordImageA.Source=$null;$controls.WordImageB.Source=$null
+        $controls.WordPreviewPanel.Visibility='Collapsed'
+        $row=$controls.WordRows.SelectedItem
+        if(-not $row){return}
+        foreach($side in @('A','B')){
+            $encoded=$row.('preview'+$side)
+            if($encoded){
+                try{
+                    $controls['WordImage'+$side].Source=Convert-BcWicImageFrame ([Convert]::FromBase64String($encoded))
+                    $controls.WordPreviewPanel.Visibility='Visible'
+                }catch{$controls.Status.Text='Prévia visual Word indisponível: '+$_.Exception.Message}
+            }
+        }
+    })
     $controls.WordSource.Add_SelectionChanged({try{Update-BcWordViewer}catch{$controls.WordInfo.Text=$_.Exception.Message}})
     $controls.WordMode.Add_SelectionChanged({if(-not $wordViewer.busy){Set-BcWordRows}})
     $controls.WordQuery.Add_TextChanged({if(-not $wordViewer.busy){Set-BcWordRows}})

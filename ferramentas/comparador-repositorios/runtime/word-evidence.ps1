@@ -68,7 +68,8 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
         $facts=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
         $metadata=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
         $styles=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
-        $assets=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+        $assets=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+        $previewBudget=1MB
         $parts=[Collections.Generic.List[object]]::new()
         $parts.Add([pscustomobject]@{name=$main;label='Corpo';doc=$doc})
 
@@ -184,7 +185,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                 $text=[Text.StringBuilder]::new()
                 $runs=[Collections.Generic.List[object]]::new()
                 $layout=[Collections.Generic.List[string]]::new()
-                $objectCount=0
+                $objectCount=0;$preview=$null
                 foreach($node in $p.SelectNodes('.//w:t | .//w:tab | .//w:br | .//w:cr | .//w:drawing | .//w:pict | .//w:hyperlink',$ns)){
                     $owner=$node.SelectSingleNode('ancestor::w:p[1]',$ns)
                     if(-not [object]::ReferenceEquals($p,$owner) -or $node.SelectSingleNode('ancestor::w:del | ancestor::w:moveFrom',$ns)){continue}
@@ -210,10 +211,20 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                                 if($binding.type.EndsWith('/image')){
                                     if(-not $assets.ContainsKey($asset)){
                                         if(-not $package.index.ContainsKey($asset)){throw 'Imagem ausente.'}
-                                        $image=Read-BcVerifiedPackageEntry $package.index[$asset] $Limits.MaxZipEntryBytes $Token $false
-                                        $assets.Add($asset,$image.sha256)
+                                        $imageEntry=$package.index[$asset]
+                                        $capture=[CentralBC.Comparator.RasterPreview]::IsCandidate($asset) -and $imageEntry.record.Length -le [Math]::Min($previewBudget,128KB)
+                                        $image=Read-BcVerifiedPackageEntry $imageEntry $Limits.MaxZipEntryBytes $Token $capture
+                                        $raster=if($capture){
+                                            $previewBudget-=$image.bytes.Length
+                                            [CentralBC.Comparator.RasterPreview]::Capture($image.bytes,$Side,128KB,$Token)
+                                        }
+                                        $assets.Add($asset,[pscustomobject]@{hash=$image.sha256;raster=$raster})
                                     }
-                                    'Imagem SHA-256: '+$assets[$asset]
+                                    $assetEvidence=$assets[$asset]
+                                    if($null -eq $preview -and $assetEvidence.raster.status -ceq 'Captured'){
+                                        $preview=$assetEvidence.raster.base64
+                                    }
+                                    'Imagem SHA-256: '+$assetEvidence.hash
                                 }else{$asset}
                             }catch{[void]$warnings.Add('Imagem ou vínculo interno indisponível.')}
                         })
@@ -243,7 +254,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                 $textUnits+=$text.Length
                 if($textUnits -gt 2MB){throw 'Limite cumulativo de texto do DOCX excedido.'}
                 $format=Format-BcWordProperties $paragraphProps
-                $blocks.Add([pscustomobject]@{location=$position;story=$storyLabel;text=$text.ToString();format=$format;runs=$runs.ToArray();objects=($layout -join "`n")})
+                $blocks.Add([pscustomobject]@{location=$position;story=$storyLabel;text=$text.ToString();format=$format;runs=$runs.ToArray();objects=($layout -join "`n");preview=$preview})
             }
             $recorded=@($story.doc.SelectNodes('//w:del | //w:ins | //w:moveFrom | //w:moveTo',$ns))
             if($recorded.Count){
@@ -261,6 +272,11 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
 
 function New-BcWordRow([string]$Category,[string]$Change,[string]$Location,[string]$A,[string]$B) {
     [pscustomobject]@{category=$Category;change=$Change;location=$Location;a=$A;b=$B}
+}
+function Add-BcWordStructuralRow($Rows,[string]$Change,[string]$Location,[string]$A,[string]$B,$PreviewA,$PreviewB) {
+    $row=New-BcWordRow 'Estrutura' $Change $Location $A $B
+    $row | Add-Member -NotePropertyMembers @{previewA=$PreviewA;previewB=$PreviewB}
+    $Rows.Add($row)
 }
 function Get-BcWordBlockKey($Block) {
     [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Block.story+[char]0+$Block.text))
@@ -283,11 +299,11 @@ function Add-BcWordBlockPair($Rows,$A,$B,[string]$Change) {
         }
         $valueA=(@($A.format,$runA,$A.objects) -join "`n").Trim()
         $valueB=(@($B.format,$runB,$B.objects) -join "`n").Trim()
-        if($valueA -cne $valueB){$Rows.Add((New-BcWordRow 'Estrutura' 'Alterado' $location $valueA $valueB))}
+        if($valueA -cne $valueB){Add-BcWordStructuralRow $Rows 'Alterado' $location $valueA $valueB $A.preview $B.preview}
     }else{
         $block=if($A){$A}else{$B}
         if($block.objects){
-            $Rows.Add((New-BcWordRow 'Estrutura' $Change $location $A.objects $B.objects))
+            Add-BcWordStructuralRow $Rows $Change $location $A.objects $B.objects $A.preview $B.preview
         }
     }
 }

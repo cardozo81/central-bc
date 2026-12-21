@@ -235,7 +235,7 @@ namespace CentralBC.Comparator {
                     int p=(int)id*128;int type=dir[p+66];Need(type==1||type==2,"Invalid directory child type.");
                     pending.Push(U32(dir,p+68));pending.Push(U32(dir,p+72));
                     string name=Name(dir,p);
-                    if(type==2&&Array.Exists(names,n=>String.Equals(name,n,StringComparison.OrdinalIgnoreCase))){
+                    if(type==2&&Array.Exists(names,streamName=>String.Equals(name,streamName,StringComparison.OrdinalIgnoreCase))){
                         Need(streamEntry<0,"Ambiguous CFB stream.");streamEntry=p;
                     }
                 }

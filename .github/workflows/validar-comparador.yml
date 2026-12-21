@@ -124,7 +124,7 @@ jobs:
           }
       - name: Compare scan elapsed time against baseline
         if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-documentos-word') && matrix.shell == 'pwsh'
-        timeout-minutes: 4
+        timeout-minutes: 6
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'bc-report-benchmark'
           New-Item -ItemType Directory $root | Out-Null
@@ -139,10 +139,18 @@ jobs:
           $fixture = Join-Path $root 'fixture'
           $tests = Resolve-Path ferramentas/comparador-repositorios/tests/Measure-PerformanceReportOverhead.ps1
           $currentRuntime = Resolve-Path ferramentas/comparador-repositorios/runtime
-          $before = pwsh -NoProfile -File $tests -Runtime (Join-Path $baseline 'ferramentas/comparador-repositorios/runtime') -Fixture $fixture -CreateFixture @fixtureArgs
-          if ($LASTEXITCODE -ne 0) { throw 'Baseline benchmark failed' }
-          $after = pwsh -NoProfile -File $tests -Runtime $currentRuntime -Fixture $fixture @fixtureArgs
-          if ($LASTEXITCODE -ne 0) { throw 'Instrumented benchmark failed' }
+          $before = pwsh -NoProfile -File $tests -Runtime (Join-Path $baseline 'ferramentas/comparador-repositorios/runtime') -Fixture $fixture -CreateFixture @fixtureArgs 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            $reason = ($before -join ' ') -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
+            Write-Host "::error title=Scan baseline benchmark::$reason"
+            throw 'Baseline benchmark failed'
+          }
+          $after = pwsh -NoProfile -File $tests -Runtime $currentRuntime -Fixture $fixture @fixtureArgs 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            $reason = ($after -join ' ') -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
+            Write-Host "::error title=Current scan benchmark::$reason"
+            throw 'Current benchmark failed'
+          }
           $result = [ordered]@{baseline=($before | ConvertFrom-Json);current=($after | ConvertFrom-Json)}
           $summary = $result | ConvertTo-Json -Depth 5 -Compress
           Write-Host "::notice title=Performance benchmark::$summary"

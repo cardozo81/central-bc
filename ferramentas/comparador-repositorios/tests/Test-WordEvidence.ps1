@@ -1,7 +1,7 @@
 ﻿param([switch]$FixturesOnly)
 $ErrorActionPreference='Stop'
-$runtime=Join-Path $PSScriptRoot '../runtime'
 if(-not $FixturesOnly){
+    $runtime=Join-Path $PSScriptRoot '../runtime'
     . (Join-Path $runtime 'compiler-options.ps1')
     $compilerOptions=Get-BcRuntimeCompilerOptions
     Add-Type @compilerOptions -Path @((Get-ChildItem -LiteralPath $runtime -Filter '*.cs' -File | Sort-Object Name).FullName)
@@ -39,6 +39,20 @@ function New-WordFixture([string]$Text='Prazo de 12 meses',[string]$Color='00000
         'word/document.xml'='<w:document xmlns:w="'+$w+'" xmlns:r="'+$r+'"><w:body><w:tbl><w:tr><w:tc><w:p><w:pPr><w:pStyle w:val="Body"/></w:pPr>'+$runs+'</w:p></w:tc></w:tr></w:tbl>'+$tail+'<w:sectPr><w:pgMar w:left="'+$Margin+'"/></w:sectPr></w:body></w:document>'
         'word/styles.xml'='<w:styles xmlns:w="'+$w+'"><w:style w:styleId="Base" w:type="paragraph"><w:rPr><w:color w:val="'+$Color+'"/></w:rPr></w:style><w:style w:styleId="Body" w:type="paragraph"><w:basedOn w:val="Base"/></w:style></w:styles>'
         'docProps/core.xml'='<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>'+$Author+'</dc:creator></cp:coreProperties>'
+    })
+}
+function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[string]$Link='https://example.invalid/a'){
+    $w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+    $r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    $wp='http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'
+    $a='http://schemas.openxmlformats.org/drawingml/2006/main'
+    $drawing='<w:r><w:drawing><wp:anchor><wp:positionH relativeFrom="page"><wp:posOffset>'+$X+'</wp:posOffset></wp:positionH><wp:extent cx="914400" cy="457200"/><a:graphic><a:graphicData><a:blip r:embed="image"/><w:txbxContent><w:p><w:r><w:t>'+$Caption+'</w:t></w:r></w:p></w:txbxContent></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>'
+    New-WordFixtureZip ([ordered]@{
+        '[Content_Types].xml'='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+        '_rels/.rels'='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="doc" Type="'+$r+'/officeDocument" Target="word/document.xml"/></Relationships>'
+        'word/_rels/document.xml.rels'='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="image" Type="'+$r+'/image" Target="media/teste.png"/><Relationship Id="link" Type="'+$r+'/hyperlink" TargetMode="External" Target="'+$Link+'"/></Relationships>'
+        'word/document.xml'='<w:document xmlns:w="'+$w+'" xmlns:r="'+$r+'" xmlns:wp="'+$wp+'" xmlns:a="'+$a+'"><w:body><w:p>'+$drawing+'</w:p><w:p><w:hyperlink r:id="link"><w:r><w:t>Referência</w:t></w:r></w:hyperlink></w:p></w:body></w:document>'
+        'word/media/teste.png'=[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC')
     })
 }
 if($FixturesOnly){return}
@@ -116,3 +130,12 @@ Assert-Word ($doc.text -eq 1 -and $doc.structure -eq 0 -and $doc.status -ceq 'In
 $protected=Compare-BcCapturedWord -A (New-LegacyDocFixture 'Protegido' $true) -B $docB -Format doc
 Assert-Word ($protected.status -ceq 'Incompleto' -and $protected.rows.Count -eq 0) 'Encrypted legacy DOC unavailable rather than equal'
 Write-Host 'PASS DOC legacy piece table with explicit coverage and encrypted DOC rejection'
+
+$drawingBase=New-WordDrawingFixture
+$geometry=Compare-BcCapturedWord $drawingBase (New-WordDrawingFixture -X 92000)
+Assert-Word ($geometry.text -eq 0 -and $geometry.structure -eq 1 -and $geometry.rows[0].previewA -and $geometry.rows[0].previewB) ('Position and verified PNG preview: '+($geometry.diagnostics -join '; '))
+$caption=Compare-BcCapturedWord $drawingBase (New-WordDrawingFixture -Caption 'Rótulo B')
+Assert-Word ($caption.text -eq 1 -and $caption.structure -eq 0) 'Text inside shape without shifting its geometry'
+$link=Compare-BcCapturedWord $drawingBase (New-WordDrawingFixture -Link 'https://example.invalid/b')
+Assert-Word ($link.text -eq 0 -and $link.structure -eq 1 -and $link.rows[0].b -match 'invalid/b') 'External link is compared as a literal destination'
+Write-Host 'PASS Word shape movement, embedded text, verified image preview and inert hyperlink destination'
