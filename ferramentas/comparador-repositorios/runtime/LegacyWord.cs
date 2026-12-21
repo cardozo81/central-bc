@@ -17,6 +17,7 @@ namespace CentralBC.Comparator {
         public string Format {get;internal set;}
         public LegacyWordRun[] Runs {get;internal set;}
         public string Objects {get;internal set;}
+        public string Preview {get;internal set;}
     }
     public sealed class LegacyWordRun {
         public int Start {get;internal set;}
@@ -40,7 +41,82 @@ namespace CentralBC.Comparator {
         private sealed class FormatSpan {
             public int Start,End;
             public string Format;
-            public bool Deleted,Inserted;
+            public bool Deleted,Inserted,NonPictureObject;
+            public int PictureOffset=-1;
+        }
+        private sealed class InlinePicture {
+            public string Evidence,Preview;
+        }
+        private sealed class InlinePictures {
+            private readonly byte[] data;
+            private readonly CancellationToken token;
+            private readonly Dictionary<int,InlinePicture> cache=new Dictionary<int,InlinePicture>();
+            private int occurrences,contentBudget=16*1024*1024,previewBudget=1024*1024;
+            public bool Incomplete {get;private set;}
+            public InlinePictures(byte[] data,CancellationToken token){this.data=data;this.token=token;}
+            public InlinePicture Find(int offset){
+                if(++occurrences>12000){Incomplete=true;return null;}
+                InlinePicture picture;
+                if(cache.TryGetValue(offset,out picture))return picture;
+                try{picture=Read(offset);}
+                catch(InvalidDataException){picture=null;}
+                if(picture==null)Incomplete=true;
+                cache.Add(offset,picture);
+                return picture;
+            }
+            private int RecordEnd(int start,int limit){
+                Require(start>=0 && start<=limit-8,"Truncated DOC picture record.");
+                int size=I32(data,start+4);
+                Require(size>=0 && size<=limit-start-8,"Invalid DOC picture record size.");
+                return start+8+size;
+            }
+            private InlinePicture Read(int start){
+                const int descriptorSize=68;
+                token.ThrowIfCancellationRequested();
+                Require(data!=null && start>=0 && start<=data.Length-descriptorSize,"DOC picture storage unavailable.");
+                int length=I32(data,start),header=U16(data,start+4),mode=U16(data,start+6);
+                Require(header>=descriptorSize && length>header && length<=data.Length-start,"Invalid DOC picture descriptor.");
+                // External picture names and OLE data are deliberately not resolved.
+                if(mode!=0x64)return null;
+                int end=start+length,shape=start+header;
+                int record=RecordEnd(shape,end);
+                Require(U16(data,shape+2)==0xf004,"DOC inline picture shape is missing.");
+                if(record==end)return null;
+                int recordEnd=RecordEnd(record,end);
+                if(U16(data,record+2)==0xf007){
+                    const int storeHeader=36;
+                    int store=record+8;
+                    Require(recordEnd-store>=storeHeader,"Truncated DOC picture store entry.");
+                    record=store+storeHeader+data[store+33];
+                    recordEnd=RecordEnd(record,recordEnd);
+                }
+                int type=U16(data,record+2);
+                if(type!=0xf01e && type!=0xf01d && type!=0xf02a)return null;
+                string format=type==0xf01e?"PNG":"JPEG";
+                for(int tags=17;tags<=33;tags+=16){
+                    int content=record+8+tags,contentLength=recordEnd-content;
+                    if(contentLength<8 || contentLength>contentBudget)continue;
+                    bool signature=type==0xf01e?
+                        data[content]==137&&data[content+1]==80&&data[content+2]==78&&data[content+3]==71&&
+                        data[content+4]==13&&data[content+5]==10&&data[content+6]==26&&data[content+7]==10:
+                        data[content]==255&&data[content+1]==216&&data[content+2]==255;
+                    if(!signature)continue;
+                    var bytes=new byte[contentLength];
+                    Buffer.BlockCopy(data,content,bytes,0,contentLength);
+                    contentBudget-=contentLength;
+                    var picture=new InlinePicture{Evidence=String.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "Imagem {0} SHA-256: {1}; largura: {2}; altura: {3} twips; escala: {4} / {5} milésimos",format,ZipIntegrity.Sha256(bytes),
+                        U16(data,start+28),U16(data,start+30),U16(data,start+32),U16(data,start+34))};
+                    if(type==0xf01e && contentLength<=Math.Min(previewBudget,128*1024)){
+                        previewBudget-=contentLength;
+                        var raster=RasterPreview.Capture(bytes,"A",128*1024,token);
+                        if(raster.status=="Captured")picture.Preview=raster.base64;
+                        else Incomplete=true;
+                    }
+                    return picture;
+                }
+                return null;
+            }
         }
         private sealed class FieldProjection {
             public bool ShowsResult;
@@ -143,6 +219,12 @@ namespace CentralBC.Comparator {
             catch(InvalidDataException){diagnostics.Add("DOC: formatacao de caracteres parcialmente interpretada.");}
             try{paragraphSpans=ReadFormatting(word,ReadFibTable(word,table,pairs,13),layout,true,token);}
             catch(InvalidDataException){diagnostics.Add("DOC: formatacao de paragrafos parcialmente interpretada.");}
+            byte[] data=null;
+            if(characterSpans.Exists(span=>span.PictureOffset>=0 && !span.NonPictureObject)){
+                try{data=compound.TryReadStream("Data");}
+                catch(InvalidDataException){diagnostics.Add("DOC: stream de imagens indisponivel.");}
+            }
+            var pictures=new InlinePictures(data,token);
             string logicalText=text.ToString();
             int storyStart=0;
             string[] labels={"Corpo","Nota de rodape","Cabecalho/rodape","Macro","Comentario","Nota final","Caixa de texto","Caixa de texto de cabecalho"};
@@ -177,13 +259,14 @@ namespace CentralBC.Comparator {
                             int contentIndex=part-6;
                             label=roles[contentIndex%6]+" / secao "+(contentIndex/6+1);
                         }
-                        AddStory(stories,label,story.Substring(first,last-first),index==4,start+first,characterSpans,paragraphSpans,token);
+                        AddStory(stories,label,story.Substring(first,last-first),index==4,start+first,characterSpans,paragraphSpans,pictures,token);
                     }
                 }else{
                     if(indexes[index]>=0)diagnostics.Add("DOC: regioes agrupadas, sem indice individual de "+labels[index]+".");
-                    AddStory(stories,labels[index],story,index==4,start,characterSpans,paragraphSpans,token);
+                    AddStory(stories,labels[index],story,index==4,start,characterSpans,paragraphSpans,pictures,token);
                 }
             }
+            if(pictures.Incomplete)diagnostics.Add("DOC: uma ou mais imagens inline indisponiveis ou em formato nao suportado.");
             try{ReadSections(word,ReadFibTable(word,table,pairs,6),sections,token);}
             catch(InvalidDataException){diagnostics.Add("DOC: limites ou propriedades da secao invalidos.");}
             foreach(int section in new int[]{40,41}){
@@ -206,13 +289,13 @@ namespace CentralBC.Comparator {
             return new LegacyWordObservation{Stories=stories.ToArray(),Sections=sections,Metadata=metadata,Diagnostics=diagnostics.ToArray()};
         }
         private static void AddStory(List<LegacyWordStory> stories,string label,string value,bool administrative,int start,
-            List<FormatSpan> characters,List<FormatSpan> paragraphs,CancellationToken token){
+            List<FormatSpan> characters,List<FormatSpan> paragraphs,InlinePictures pictures,CancellationToken token){
             Require(stories.Count<12000,"DOC story count exceeds budget.");
             if(administrative){
                 stories.Add(new LegacyWordStory{Label=label,Text=VisibleText(value,token),Administrative=true,Paragraphs=new LegacyWordParagraph[0]});
                 return;
             }
-            var result=ProjectParagraphs(value,start,characters,paragraphs,token);
+            var result=ProjectParagraphs(value,start,characters,paragraphs,pictures,token);
             var readable=new List<string>();
             foreach(var paragraph in result)readable.Add(paragraph.Text);
             stories.Add(new LegacyWordStory{Label=label,Text=String.Join("\n",readable.ToArray()),Paragraphs=result});
@@ -226,7 +309,7 @@ namespace CentralBC.Comparator {
             }
             return first;
         }
-        private static LegacyWordParagraph[] ProjectParagraphs(string source,int firstCp,List<FormatSpan> characters,List<FormatSpan> paragraphs,CancellationToken token){
+        private static LegacyWordParagraph[] ProjectParagraphs(string source,int firstCp,List<FormatSpan> characters,List<FormatSpan> paragraphs,InlinePictures pictures,CancellationToken token){
             int charIndex=FirstSpan(characters,firstCp),paraIndex=FirstSpan(paragraphs,firstCp);
             var result=new List<LegacyWordParagraph>();
             var text=new StringBuilder();
@@ -234,7 +317,7 @@ namespace CentralBC.Comparator {
             var fields=new Stack<FieldProjection>();
             var objects=new List<string>();
             int hidden=0;
-            string paragraphFormat="";
+            string paragraphFormat="",preview=null;
             for(int i=0;i<source.Length;i++){
                 if((i&4095)==0)token.ThrowIfCancellationRequested();
                 int cp=firstCp+i;
@@ -260,10 +343,18 @@ namespace CentralBC.Comparator {
                     if(fields.Count>0 && !fields.Peek().ShowsResult && fields.Peek().Instruction.Length<4096)fields.Peek().Instruction.Append(ch);
                     continue;
                 }
+                if(ch==1 && chp!=null && chp.PictureOffset>=0 && !chp.NonPictureObject){
+                    var picture=pictures.Find(chp.PictureOffset);
+                    if(picture!=null){
+                        objects.Add(picture.Evidence);
+                        if(preview==null)preview=picture.Preview;
+                    }
+                    continue;
+                }
                 if(ch=='\r' || ch==0x07){
-                    result.Add(new LegacyWordParagraph{Text=text.ToString(),Format=paragraphFormat,Runs=runs.ToArray(),Objects=String.Join("\n",objects.ToArray())});
+                    result.Add(new LegacyWordParagraph{Text=text.ToString(),Format=paragraphFormat,Runs=runs.ToArray(),Objects=String.Join("\n",objects.ToArray()),Preview=preview});
                     Require(result.Count<12000,"DOC paragraph budget exceeded.");
-                    text.Length=0;runs.Clear();objects.Clear();paragraphFormat="";
+                    text.Length=0;runs.Clear();objects.Clear();paragraphFormat="";preview=null;
                     continue;
                 }
                 if(ch!='\t' && ch!=0x0b && ch<0x20)continue;
@@ -272,7 +363,7 @@ namespace CentralBC.Comparator {
                 else runs.Add(new LegacyWordRun{Start=text.Length,Length=1,Format=format});
                 text.Append(ch==0x0b?'\u2028':ch);
             }
-            if(text.Length>0 || result.Count==0)result.Add(new LegacyWordParagraph{Text=text.ToString(),Format=paragraphFormat,Runs=runs.ToArray(),Objects=String.Join("\n",objects.ToArray())});
+            if(text.Length>0 || objects.Count>0 || result.Count==0)result.Add(new LegacyWordParagraph{Text=text.ToString(),Format=paragraphFormat,Runs=runs.ToArray(),Objects=String.Join("\n",objects.ToArray()),Preview=preview});
             return result.ToArray();
         }
         private static List<FormatSpan> ReadFormatting(byte[] word,byte[] plc,List<Piece> pieces,bool paragraph,CancellationToken token){
@@ -307,7 +398,7 @@ namespace CentralBC.Comparator {
                     }
                     Require(pos<=end-length,"Invalid DOC formatting modifier length.");
                     FormatSpan info=DecodeFormatting(word,pos,pos+length);
-                    if(info.Format.Length==0 && !info.Deleted && !info.Inserted)continue;
+                    if(info.Format.Length==0 && !info.Deleted && !info.Inserted && info.PictureOffset<0)continue;
                     foreach(var piece in pieces){
                         Require(++checkedPieces<=2000000,"DOC formatting projection budget exceeded.");
                         int first=Math.Max(piece.Fc,fcStart),last=Math.Min(piece.Fc+piece.Count*piece.Width,fcEnd);
@@ -315,7 +406,8 @@ namespace CentralBC.Comparator {
                         Require((first-piece.Fc)%piece.Width==0 && (last-piece.Fc)%piece.Width==0,"DOC format splits a character.");
                         spans.Add(new FormatSpan{
                             Start=piece.Cp+(first-piece.Fc)/piece.Width,End=piece.Cp+(last-piece.Fc)/piece.Width,
-                            Format=info.Format,Deleted=info.Deleted,Inserted=info.Inserted
+                            Format=info.Format,Deleted=info.Deleted,Inserted=info.Inserted,
+                            PictureOffset=info.PictureOffset,NonPictureObject=info.NonPictureObject
                         });
                         Require(spans.Count<=60000,"DOC formatting run budget exceeded.");
                     }
@@ -342,6 +434,8 @@ namespace CentralBC.Comparator {
                 switch(code){
                     case 0x0800:result.Deleted=word[pos]==1;break;
                     case 0x0801:result.Inserted=word[pos]==1;break;
+                    case 0x6a03:result.PictureOffset=I32(word,pos);break;
+                    case 0x0806:case 0x080a:case 0x0856:result.NonPictureObject|=word[pos]==1;break;
                     case 0x0835:if(word[pos]<2)values["Negrito"]=word[pos]==1?"sim":"nao";break;
                     case 0x0836:if(word[pos]<2)values["Italico"]=word[pos]==1?"sim":"nao";break;
                     case 0x2a3e:values["Sublinhado"]=word[pos].ToString();break;

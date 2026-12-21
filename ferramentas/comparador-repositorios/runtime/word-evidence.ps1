@@ -515,7 +515,7 @@ function Compare-BcCapturedWord {
                         $blockCount++
                         if($blockCount -gt 12000){throw 'Limite de parágrafos do DOC excedido.'}
                         $index++
-                        [pscustomobject]@{location=$label+' / parágrafo '+$index;story=$label;text=$paragraph.Text;format=$paragraph.Format;runs=@($paragraph.Runs);objects=$paragraph.Objects}
+                        [pscustomobject]@{location=$label+' / parágrafo '+$index;story=$label;text=$paragraph.Text;format=$paragraph.Format;runs=@($paragraph.Runs);objects=$paragraph.Objects;preview=$paragraph.Preview}
                     }
                 })
                 $legacyFacts=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)

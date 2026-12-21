@@ -57,7 +57,8 @@ function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[stri
     })
 }
 function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Note='',[string]$Header='',
-    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000){
+    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64=''){
+    if($Picture64){$Text+=[char]1}
     $storyText=$Text+$Note+$Header+$Comment
     $textOffset=if($storyText.Length -le 400){1000}else{3072}
     $wordSectors=[int][Math]::Max(8,[Math]::Ceiling(($textOffset+2*$storyText.Length)/512.0))
@@ -97,7 +98,8 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
     Write-CompoundDirectory 0 'Root Entry' 5 -1 1 -2 0
     Write-CompoundDirectory 1 'WordDocument' 2 2 -1 $wordStart ($wordSectors*512)
     Write-CompoundDirectory 2 '0Table' 2 3 -1 $tableStart 4096
-    Write-CompoundDirectory 3 (([string][char]5)+'SummaryInformation') 2 -1 -1 $summaryStart 4096
+    $assetStream=if($Picture64){'Data'}else{([string][char]5)+'SummaryInformation'}
+    Write-CompoundDirectory 3 $assetStream 2 -1 -1 $summaryStart 4096
     $wordOffset=($wordStart+1)*512
     $tableOffset=($tableStart+1)*512
     Write-WordU16 $wordOffset 42476;Write-WordU16 ($wordOffset+2) 193
@@ -147,11 +149,12 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
     Write-WordI32 $page $textOffset
     Write-WordI32 ($page+4) ($textOffset+2*$storyText.Length)
     $raw[$page+8]=120
-    $raw[$page+240]=if($Deleted){6}else{3}
+    $raw[$page+240]=if($Deleted){6}elseif($Picture64){9}else{3}
     Write-WordU16 ($page+241) 0x0835
     $raw[$page+243]=[byte]$Bold
     $raw[$page+511]=1
     if($Deleted){Write-WordU16 ($page+244) 0x0800;$raw[$page+246]=1}
+    if($Picture64){Write-WordU16 ($page+244) 0x6a03;Write-WordI32 ($page+246) 0}
     if($Table){
         Write-FibPair 13 224 12
         Write-WordI32 ($tableOffset+224) $textOffset
@@ -176,14 +179,32 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
         Write-WordI32 ($tableOffset+276) ($ShapeX+300)
         Write-WordI32 ($tableOffset+280) 600
     }
-    $summary=($summaryStart+1)*512
-    $authorBytes=[Text.Encoding]::Unicode.GetBytes($Author+[char]0)
-    Write-WordU16 $summary 65534;Write-WordI32 ($summary+24) 1;Write-WordI32 ($summary+44) 48
-    Write-WordI32 ($summary+48) (24+$authorBytes.Length)
-    Write-WordI32 ($summary+52) 1
-    Write-WordI32 ($summary+56) 4;Write-WordI32 ($summary+60) 16
-    Write-WordI32 ($summary+64) 31;Write-WordI32 ($summary+68) ($Author.Length+1)
-    $authorBytes.CopyTo($raw,$summary+72)
+    $assetOffset=($summaryStart+1)*512
+    if($Picture64){
+        $png=[Convert]::FromBase64String($Picture64)
+        Write-WordI32 $assetOffset (101+$png.Length)
+        Write-WordU16 ($assetOffset+4) 68
+        Write-WordU16 ($assetOffset+6) 100
+        Write-WordU16 ($assetOffset+28) 450
+        Write-WordU16 ($assetOffset+30) 600
+        Write-WordU16 ($assetOffset+32) 1000
+        Write-WordU16 ($assetOffset+34) 1000
+        Write-WordU16 ($assetOffset+68) 15
+        Write-WordU16 ($assetOffset+70) 0xf004
+        Write-WordU16 ($assetOffset+76) 0x6e00
+        Write-WordU16 ($assetOffset+78) 0xf01e
+        Write-WordI32 ($assetOffset+80) (17+$png.Length)
+        $raw[$assetOffset+100]=255
+        $png.CopyTo($raw,$assetOffset+101)
+    }else{
+        $authorBytes=[Text.Encoding]::Unicode.GetBytes($Author+[char]0)
+        Write-WordU16 $assetOffset 65534;Write-WordI32 ($assetOffset+24) 1;Write-WordI32 ($assetOffset+44) 48
+        Write-WordI32 ($assetOffset+48) (24+$authorBytes.Length)
+        Write-WordI32 ($assetOffset+52) 1
+        Write-WordI32 ($assetOffset+56) 4;Write-WordI32 ($assetOffset+60) 16
+        Write-WordI32 ($assetOffset+64) 31;Write-WordI32 ($assetOffset+68) ($Author.Length+1)
+        $authorBytes.CopyTo($raw,$assetOffset+72)
+    }
     return ,$raw
 }
 if($FixturesOnly){return}
@@ -264,6 +285,15 @@ Assert-Word ($docShapeMove.structure -eq 1 -and $docShapeMove.text -eq 0 -and $d
 $docShapeRenumber=Compare-BcCapturedWord $docShapeA (New-LegacyDocFixture -Text 'Rótulo' -ShapeX 100 -ShapeId 2000) -Format doc
 Assert-Word ($docShapeRenumber.rows.Count -eq 0 -and $docShapeRenumber.status -ceq 'Incompleto') 'DOC shape ID changes preserve observed bounds without asserting completeness'
 Write-Host 'PASS DOC anchored shape bounds and stable comparison across internal identifiers'
+
+$imageA='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgqDgBAAG8AUGYBKi+AAAAAElFTkSuQmCC'
+$imageB='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPYEsUAAALUAQ8nbtEJAAAAAElFTkSuQmCC'
+$inlineDocA=New-LegacyDocFixture -Text 'Logotipo' -Picture64 $imageA
+$inlineDocB=New-LegacyDocFixture -Text 'Logotipo' -Picture64 $imageB
+$inlinePicture=Compare-BcCapturedWord $inlineDocA $inlineDocB -Format doc
+Assert-Word ($inlinePicture.structure -eq 1 -and $inlinePicture.text -eq 0 -and $inlinePicture.rows[0].a -match '450' -and
+    $inlinePicture.rows[0].previewA -ceq $imageA -and $inlinePicture.rows[0].previewB -ceq $imageB) ('Verified legacy inline image diff: '+($inlinePicture.diagnostics -join '; '))
+Write-Host 'PASS DOC inline image content, dimensions and verified bilateral PNG preview'
 
 function New-WordSemanticFixture([int]$ListId=1,[int]$AbstractId=1,[string]$HeaderPart='header1.xml',[string]$HeaderText='Cabeçalho A',
     [string]$CellText='Prazo de 12 meses',[int]$Span=2,[switch]$ExtraRow){
