@@ -252,13 +252,29 @@ namespace CentralBC.Comparator {
             AddOrder(a.Location+" / Ordem de linhas",rows,orders);
             AddOrder(a.Location+" / Ordem de colunas",columns,orders);
             var used=new HashSet<Cell>();var unmatchedA=new List<Cell>();
-            foreach(var row in a.Rows)foreach(var entry in row.Value){
+            foreach(var row in a.Rows){
                 token.ThrowIfCancellationRequested();
-                int y,x;SortedDictionary<int,Cell> target;Cell cell;
-                if(rows.TryGetValue(row.Key,out y) && columns.TryGetValue(entry.Key,out x) &&
-                    b.Rows.TryGetValue(y,out target) && target.TryGetValue(x,out cell)){
-                    used.Add(cell);PairCell(entry.Value,cell,textsA,textsB,pairs,token);
-                }else unmatchedA.Add(entry.Value);
+                int y;SortedDictionary<int,Cell> target;
+                if(!rows.TryGetValue(row.Key,out y) || !b.Rows.TryGetValue(y,out target)){
+                    unmatchedA.AddRange(row.Value.Values);continue;
+                }
+                // A row spanning different grid tracks can still have a unique local cell.
+                // Reserve those matches before falling back to columns shared across rows.
+                var matchedInRow=new Dictionary<Cell,Cell>();
+                var targetTexts=UniqueCells(target.Values);
+                foreach(var entry in UniqueCells(row.Value.Values)){
+                    Cell cell;
+                    if(entry.Value!=null && targetTexts.TryGetValue(entry.Key,out cell) && cell!=null){
+                        matchedInRow.Add(entry.Value,cell);used.Add(cell);
+                    }
+                }
+                foreach(var entry in row.Value){
+                    int x;Cell cell;
+                    if(matchedInRow.TryGetValue(entry.Value,out cell) ||
+                        columns.TryGetValue(entry.Key,out x) && target.TryGetValue(x,out cell) && used.Add(cell))
+                        PairCell(entry.Value,cell,textsA,textsB,pairs,token);
+                    else unmatchedA.Add(entry.Value);
+                }
             }
             var unmatchedB=b.Rows.Values.SelectMany(row=>row.Values).Where(cell=>!used.Contains(cell)).ToArray();
             var unresolvedTexts=new HashSet<string>(unmatchedA.Select(cell=>cell.Text),StringComparer.Ordinal);
@@ -266,6 +282,14 @@ namespace CentralBC.Comparator {
                 diagnostics.Add(a.Location+": correspondência indeterminada entre células. As diferenças técnicas foram preservadas.");
             foreach(var cell in unmatchedA)AddCell(cell,true,pairs);
             foreach(var cell in unmatchedB)AddCell(cell,false,pairs);
+        }
+
+        private static Dictionary<string,Cell> UniqueCells(IEnumerable<Cell> cells){
+            var result=new Dictionary<string,Cell>(StringComparer.Ordinal);
+            foreach(var cell in cells){
+                if(!String.IsNullOrWhiteSpace(cell.Text))result[cell.Text]=result.ContainsKey(cell.Text)?null:cell;
+            }
+            return result;
         }
 
         private static void AddOrder(string location,Dictionary<int,int> map,List<WordTableOrder> orders){

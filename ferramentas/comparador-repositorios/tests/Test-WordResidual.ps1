@@ -140,7 +140,7 @@ Assert-Word ($irregular.text -eq 1 -and @($irregular.rows|Where-Object category 
 $nested=Compare-BcCapturedWord $docx (New-WordStyledTableResidualFixture -NestedText 'Interna alterada')
 Assert-WordResidual $nested 1 0 'R09 alteração apenas na tabela interna'
 Assert-Word ($nested.rows[0].location -match 'Tabela 2') 'R09 localização da tabela interna'
-Assert-Word ((Compare-BcCapturedWord $docx (New-WordStyledTableResidualFixture -Split)).structure -ge 1) 'R10 divisão de célula'
+Assert-WordResidual (Compare-BcCapturedWord $docx (New-WordStyledTableResidualFixture -Split)) 0 1 'R10 divisão de célula em grade irregular sem alterações textuais'
 $implicitMerge='<w:tbl><w:tblGrid><w:gridCol w:w="1200"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Texto</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>'
 $explicitMerge=$implicitMerge.Replace('<w:vMerge/>','<w:gridSpan w:val="1"/><w:vMerge w:val="continue"/>')
 Assert-WordResidual (Compare-BcCapturedWord (New-WordResidualFixture -Body $implicitMerge) (
