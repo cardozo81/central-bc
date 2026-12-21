@@ -3,7 +3,8 @@ param(
     [string]$Runtime=(Join-Path $PSScriptRoot '../runtime'),
     [Parameter(Mandatory)][string]$Fixture,
     [ValidateRange(1,10)][int]$Cycles=3,
-    [switch]$Portable
+    [switch]$Portable,
+    [switch]$ReuseFixture
 )
 $ErrorActionPreference='Stop'
 $Runtime=[IO.Path]::GetFullPath($Runtime)
@@ -48,10 +49,16 @@ try{
         $root=Join-Path $Fixture ([string]$volume)
         foreach($side in @('A','B')){
             $sideRoot=Join-Path $root $side
-            [void][IO.Directory]::CreateDirectory($sideRoot)
-            for($i=0;$i -lt $volume;$i++){
-                $sample=$corpus[$i % $corpus.Count]
-                [IO.File]::WriteAllBytes((Join-Path $sideRoot ('{0:D4}-{1}' -f $i,$sample.Name)),$sample[$side])
+            if($ReuseFixture){
+                if(-not [IO.Directory]::Exists($sideRoot) -or [IO.Directory]::GetFiles($sideRoot).Length -ne $volume){
+                    throw "Missing or incorrect baseline fixture in $sideRoot"
+                }
+            }else{
+                [void][IO.Directory]::CreateDirectory($sideRoot)
+                for($i=0;$i -lt $volume;$i++){
+                    $sample=$corpus[$i % $corpus.Count]
+                    [IO.File]::WriteAllBytes((Join-Path $sideRoot ('{0:D4}-{1}' -f $i,$sample.Name)),$sample[$side])
+                }
             }
         }
         for($cycle=1;$cycle -le $Cycles;$cycle++){

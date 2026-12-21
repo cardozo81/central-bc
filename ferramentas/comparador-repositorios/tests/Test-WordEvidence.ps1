@@ -541,6 +541,13 @@ foreach($format in @('docx','doc')){
     $aligned=Compare-BcCapturedWord $moveA $moveB -Format $format
     Assert-Word ($aligned.text -eq 1 -and $aligned.rows[0].change -ceq 'Deslocado' -and
         $aligned.rows[0].a -ceq $original -and $aligned.rows[0].b -ceq $modified) ('Moved and edited ' + $format)
+    $secondOriginal='Enviar os relatórios trimestrais para revisão no dia 15'
+    $secondModified='Enviar os relatórios trimestrais para revisão no dia 22'
+    $moveA=New-WordAlignmentFixture @($anchor1,$original,$secondOriginal,$anchor4)
+    $moveB=New-WordAlignmentFixture @($anchor1,$secondModified,$modified,$anchor4)
+    $aligned=Compare-BcCapturedWord $moveA $moveB -Format $format
+    Assert-Word ($aligned.text -eq 2 -and @($aligned.rows|Where-Object {$_.change -ceq 'Deslocado'}).Count -eq 2) (
+        'Two edited paragraphs reordered between the same anchors ' + $format)
     $long=@($anchor1)+(@($repeatText)*350)+@($anchor4)
     $longA=New-WordAlignmentFixture $long
     $long[175]=$editedRepeat

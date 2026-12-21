@@ -129,6 +129,7 @@ namespace CentralBC.Comparator {
                 if(left[i].Best>=0 || right[j].Best>=0)continue;
                 pairA.Add(i,j);pairedB.Add(j);
             }
+            var reordered=FindReordered(left,right,pairA);
             var output=new List<WordBlockPair>();
             foreach(var row in diff.Rows){
                 token.ThrowIfCancellationRequested();
@@ -137,13 +138,33 @@ namespace CentralBC.Comparator {
                 else if(row.Kind=="Remove"){
                     int j,i=leftIndex[l];
                     if(pairA.TryGetValue(i,out j)){
-                        bool moved=left[i].Gap!=right[j].Gap;
+                        bool moved=left[i].Gap!=right[j].Gap || reordered.Contains(i);
                         output.Add(new WordBlockPair{A=l,B=right[j].Block,Change=moved?"Deslocado":"Substituído"});
                     }else output.Add(new WordBlockPair{A=l,B=-1,Change="Removido"});
                 }else if(row.Kind=="Add" && !pairedB.Contains(rightIndex[r]))
                     output.Add(new WordBlockPair{A=-1,B=r,Change="Adicionado"});
             }
             return output.ToArray();
+        }
+
+        private static HashSet<int> FindReordered(List<Candidate> left,List<Candidate> right,Dictionary<int,int> pairs){
+            var result=new HashSet<int>();
+            var limits=new Dictionary<int,int>();
+            // Only matched blocks in the same exact-anchor interval can form a local reordering.
+            for(int i=0;i<left.Count;i++){
+                int j,limit,gap=left[i].Gap;
+                if(!pairs.TryGetValue(i,out j) || right[j].Gap!=gap)continue;
+                if(limits.TryGetValue(gap,out limit) && limit>j)result.Add(i);
+                else limits[gap]=j;
+            }
+            limits.Clear();
+            for(int i=left.Count-1;i>=0;i--){
+                int j,limit,gap=left[i].Gap;
+                if(!pairs.TryGetValue(i,out j) || right[j].Gap!=gap)continue;
+                if(limits.TryGetValue(gap,out limit) && limit<j)result.Add(i);
+                else limits[gap]=j;
+            }
+            return result;
         }
 
         private static Dictionary<string,int> SingleByGap(List<Candidate> items,string[] stories,string[] roles,Func<int,bool> matched){

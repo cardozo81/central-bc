@@ -171,7 +171,7 @@ jobs:
           $output = Join-Path $env:RUNNER_TEMP 'viewer-dpi'
           $before = pwsh -NoProfile -File $script -Runtime (Join-Path $baseline 'ferramentas/comparador-repositorios/runtime') -Fixture $fixture
           if ($LASTEXITCODE -ne 0) { throw 'Certified Word baseline load failed' }
-          $after = pwsh -NoProfile -File $script -Fixture $fixture
+          $after = pwsh -NoProfile -File $script -Fixture $fixture -ReuseFixture
           if ($LASTEXITCODE -ne 0) { throw 'Current Word load failed' }
           $summary = [ordered]@{baseline=@($before | ConvertFrom-Json);current=@($after | ConvertFrom-Json)} | ConvertTo-Json -Depth 8 -Compress
           Write-Host "::notice title=Word sustained load::$summary"
