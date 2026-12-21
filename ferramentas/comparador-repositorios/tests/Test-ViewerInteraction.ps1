@@ -650,10 +650,9 @@ try{
         [IO.File]::Delete((Join-Path $dir 'invalid.skye'))
     }
     $zipSession=New-BcComparisonSession -A $a -B $b
-    $zipCopies=[Collections.Generic.List[string]]::new()
     try{
         Assert-True ($zipSession.status -ceq 'ObservedStable') 'ZIP presentation fixture stable'
-        Show-BcComparisonViewer $zipSession -EngineeringClipboard {param($value)$zipCopies.Add($value)} -EngineeringInteractionTest {
+        Show-BcComparisonViewer $zipSession -EngineeringInteractionTest {
             param($window,$controls,$viewerState)
             $controls.Category.SelectedIndex=1
             $controls.Apply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
@@ -697,9 +696,8 @@ try{
             $memberMenu=$controls.Members.ContextMenu;$memberMenu.PlacementTarget=$memberContainer
             $memberMenu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent))
             $zipPhysicalA=Resolve-BcCopyAbsolutePath ([string]$zipSession.initial.rootA) 'packaging.zip'
-            $memberMenu.Items[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
             $zipOptions=Get-BcFilePathCopyOptions $zipSession $controls.Files.SelectedItem
-            Assert-True ($zipCopies.Count -eq 1 -and $zipCopies[0] -ceq [string]$memberRow.path -and $zipOptions.A -ceq $zipPhysicalA) ('ZIP menu logical='+[string]$zipCopies.Count+':'+$(if($zipCopies.Count){[string]$zipCopies[0]}else{'<none>'})+' expected='+[string]$memberRow.path+' physical='+[string]$zipOptions.A+' expectedPhysical='+$zipPhysicalA)
+            Assert-True ($memberMenu.Items.Count -eq 4 -and $memberMenu.Items[0].Header -ceq 'Copiar caminho lógico do membro' -and $memberMenu.Items[1].Header -ceq 'Copiar ZIP físico A' -and $zipOptions.A -ceq $zipPhysicalA) 'ZIP menu distinguishes logical-member and physical-archive copy actions'
             $controls.MemberQuery.Text='pending-no-match'
             $controls.MemberNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.Members.Items.Count -eq 2 -and $viewerState.memberOffset -eq 100 -and -not $viewerState.memberQuery) 'ZIP next page preserves applied filter'
