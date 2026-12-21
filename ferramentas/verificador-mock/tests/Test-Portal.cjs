@@ -17,6 +17,9 @@ if(!report) throw Error('BC_TEST_REPORT deve apontar somente para fixture gerada
   page.on('pageerror',e=>errors.push(e.message));
   page.on('dialog',async d=>{errors.push('Diálogo inesperado');await d.dismiss();});
   await page.goto(pathToFileURL(path.join(root,'index.html')).href);
+ const portalVersion=await page.evaluate(()=>window.BC_VERSAO);
+ assert.match(portalVersion,/^\d+\.\d+\.\d+$/);
+ assert.equal(await page.locator('.brand a').textContent(),'Central BC · v'+portalVersion);
   assert.equal(await page.locator('#nav a').count(),9);
   await page.locator('#nav').getByText('Comparador de Repositórios',{exact:true}).click();
   await page.waitForURL('**/ferramentas/comparador-repositorios/index.html');
@@ -30,6 +33,19 @@ if(!report) throw Error('BC_TEST_REPORT deve apontar somente para fixture gerada
   await page.locator('#nav').getByText('Comparação de repositórios',{exact:true}).click();
   await page.waitForURL('**/manuais/comparador-repositorios/index.html');
   assert.match(await page.locator('main').textContent(),/SHA-256/);
+  for(const name of ['nova-comparacao','varredura-geral','varredura-definitions']){
+    const trigger=page.locator('a[data-image-zoom][href$="/'+name+'.png"]');
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const modal=page.getByRole('dialog');
+    assert(await modal.isVisible());
+    assert.equal(await modal.getByRole('button',{name:'Fechar',exact:true}).evaluate(e=>document.activeElement===e),true);
+    await modal.locator('img').evaluate(img=>img.decode());
+    await page.keyboard.press('Escape');
+    await modal.waitFor({state:'hidden'});
+    await trigger.evaluate(e=>new Promise(resolve=>requestAnimationFrame(resolve)));
+    assert(await trigger.evaluate(e=>document.activeElement===e),'Volta o foco para a imagem');
+  }
   await page.locator('#nav').getByText('Instalação e atualização',{exact:true}).click();
   await page.waitForURL('**/instalacao/index.html');
   assert.equal(await page.locator('h1').textContent(),'Instalação e atualização');
@@ -94,14 +110,14 @@ if(!report) throw Error('BC_TEST_REPORT deve apontar somente para fixture gerada
   const examples=await page.locator('pre[data-copy="skye-url"]').allTextContents();
   assert.equal(examples.length,3);
   for(const [index,condition] of [[1,'0'],[2,'1']]){
-    assert.equal(examples[index],"%if(DemoProduct.Mock->rawValue=='ALL' OR DemoProduct.Mock->rawValue=='"+condition+"','http://localhost:8443/apis/endpoint_simulado','%{SkyeConfigurationProperty['Basic']}%{SkyeConfigurationProperty['endpoint_destino']}')",'Exemplo usa identificadores por finalidade');
+    assert.equal(examples[index],"%if(DemoProduct.Mock->rawValue=='ALL' OR DemoProduct.Mock->rawValue=='"+condition+"','http://localhost:8443/apis/MockDemoConsultar','%{SkyeConfigurationProperty['Basic']}%{SkyeConfigurationProperty['endpoint_destino']}')",'Exemplo usa uma rota sintética com o identificador de mock');
   }
   for(const [term,legend] of [['Mock','nome_atributo_mock'],['endpoint_original','endpoint_destino'],['brick_definition','nome_brick_root'],['endpoint_mock','endpoint_simulado']]) {
     const row=page.locator('#contexto-sintaxe tbody tr').filter({has:page.getByText(legend,{exact:true})});
     assert.equal(await row.locator('td').first().textContent(),term,'Legenda contextual: '+legend);
   }
   assert.match(await page.locator('#contexto-sintaxe tbody tr').filter({has:page.getByText('endpoint_destino',{exact:true})}).textContent(),/Nome da variável no arquivo YAML de properties/,'Nome da variável YAML explícito');
-  assert.match(await page.locator('main').textContent(),/marcador didático, não um nome pronto para uso/,'Limite do marcador endpoint_simulado');
+  assert.match(await page.locator('main').textContent(),/Substitua esses valores pelos da Definition e do ambiente/);
   assert.equal(await page.locator('#variavel-yaml').count(),1);
   const term=page.locator('[data-term]').first();
   const trigger=term.locator('button');
@@ -752,6 +768,8 @@ if(!report) throw Error('BC_TEST_REPORT deve apontar somente para fixture gerada
   const suggestionFixture=integrated+'.redesign.html';
   assert(fs.existsSync(suggestionFixture),'Redesign gerado pela execução real da fixture');
   await page.goto(pathToFileURL(suggestionFixture).href);
+  assert.equal(await page.locator('aside h1').textContent(),'Central BC · v'+portalVersion);
+  assert((await page.title()).endsWith(' · v'+portalVersion));
   const officialCentralLink=page.locator('aside a.central-link');
   assert.equal(await officialCentralLink.count(),1,'Link offline da Central BC preservado no relatório oficial');
   assert.equal(await officialCentralLink.getAttribute('href'),'../../../../../index.html');

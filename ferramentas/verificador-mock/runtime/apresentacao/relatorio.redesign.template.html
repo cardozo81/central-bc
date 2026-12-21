@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Central BC — Auditoria de mocks</title>
+<title>Central BC — Auditoria de mocks · __BC_VERSION_LABEL__</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <style>
 :root{--side:#18374f;--tx:#20394b;--ac:#176f83;--bg:#f3f6f9;--bd:#dce5ec;--surf:#fff;--mut:#5d7384;--crit:#a22c40;--critbg:#fbeef0;--warn:#865d1a;--warnbg:#fbf4e4;--ok:#246b5c;--okbg:#e9f5f1;--unk:#5a4f8a;--unkbg:#f0eef8;--na:#66727c;--nabg:#eef1f3;--inf:#176f83;--infbg:#e6f3f6;--mono:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace}
@@ -150,7 +150,7 @@ function run(t){const s=S.st[t.id],fs=flt(t),dF=fs.filter(f=>f.lv==='Definition'
   if(kF.length&&!ks.length&&!(parentRule&&kF.every(f=>f.id==='rl')))continue;res.push({d,ks})}
  return res}
 /* ---------- UI ---------- */
-function nav(){const n=$('#nav');n.replaceChildren(h('h1',{},'Central BC'),h('p',{class:'sub'},'Auditoria de mocks · '+(D.environment||'')));
+function nav(){const n=$('#nav');n.replaceChildren(h('h1',{},'Central BC · __BC_VERSION_LABEL__'),h('p',{class:'sub'},'Auditoria de mocks · '+(D.environment||'')));
  const centralPaths={'../../../../../manuais/utilizacao-mocks/index.html':'../../../../../index.html','../../../manuais/utilizacao-mocks/index.html':'../../../index.html'};
  if(Object.prototype.hasOwnProperty.call(centralPaths,D.manualHref))n.append(h('a',{class:'central-link',href:centralPaths[D.manualHref],target:'_blank',rel:'noopener',title:'Abrir a Central BC em nova aba'},'⌂ Central BC'));
  const items={u:[['ind','Indicadores'],['dir','Diretórios'],['defs','Definitions e Attributes'],['diag','Diagnóstico e correção']],e:[['ind','Indicadores'],['defs','Definitions e Endpoints'],['cov','Cobertura e diagnósticos'],['diag','Diagnóstico e correção']]};

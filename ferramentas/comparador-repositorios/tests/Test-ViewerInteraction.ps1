@@ -130,6 +130,7 @@ function Invoke-BcModalViewerFixture($ComparisonSession,[int]$ExpectedCount,[str
         $viewerTimer.Stop()
         try{
             Assert-True ($null -ne $resultsWindow) 'The actual results window opened'
+            Assert-True ($resultsWindow.Title.EndsWith(' · '+(Get-BcVersionLabel))) 'Results window shows the shared version'
             $filesGrid=$resultsWindow.FindName('Files')
             Assert-True ($filesGrid.Items.Count -eq $ExpectedCount -and $filesGrid.SelectedIndex -eq -1) 'Initial results list and no selection'
             if($ExpectedCount -gt 0){

@@ -18,6 +18,8 @@ $files = @(
     "$rt\apresentacao\relatorio.template.html",
     "$rt\apresentacao\relatorio.redesign.template.html",
     "$rt\remediacao.ps1",
+    'compartilhado\apresentacao\versao.ps1',
+    'portal\versao.js',
     'compartilhado\definitions\leitor-definition.ps1',
     'compartilhado\definitions\comentarios.ps1',
         'compartilhado\configuracao\caminhos.ps1',

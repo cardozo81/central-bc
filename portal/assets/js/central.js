@@ -1,6 +1,8 @@
 'use strict';
 (() => {
  const body=document.body, base=body.dataset.root, current=body.dataset.module, nav=document.getElementById('nav');
+ const brand=document.querySelector('.brand a');
+ if(brand&&window.BC_VERSAO)brand.append(' · v'+window.BC_VERSAO);
  let category='';
  for(const item of window.BC_CATALOGO||[]){
    if(category!==item.categoria){category=item.categoria;const h=document.createElement('div');h.className='nav-title';h.textContent=category;nav.append(h);}
@@ -85,6 +87,34 @@
        const area=document.createElement('textarea');area.className='copy-manual';area.readOnly=true;area.value=value;area.setAttribute('aria-label',pre.dataset.copy==='skye-url'?'Comando em uma linha para copiar manualmente':'Código para copiar manualmente');wrapper.append(area);area.focus();area.select();
      }
    });
+ }
+ const zoomLinks=document.querySelectorAll('a[data-image-zoom]');
+ if(zoomLinks.length&&typeof HTMLDialogElement!=='undefined'&&typeof HTMLDialogElement.prototype.showModal==='function'){
+   const dialog=document.createElement('dialog');
+   dialog.className='doc-image-dialog';
+   dialog.setAttribute('aria-labelledby','doc-image-caption');
+   const header=document.createElement('div');header.className='doc-image-header';
+   const caption=document.createElement('p');caption.id='doc-image-caption';
+   const close=document.createElement('button');close.type='button';close.textContent='Fechar';close.autofocus=true;
+   header.append(caption,close);
+   const content=document.createElement('div');content.className='doc-image-content';content.tabIndex=0;
+   content.setAttribute('role','region');content.setAttribute('aria-labelledby',caption.id);
+   const enlarged=document.createElement('img');content.append(enlarged);
+   dialog.append(header,content);body.append(dialog);
+   let trigger;
+   close.addEventListener('click',()=>dialog.close());
+   dialog.addEventListener('close',()=>{trigger.focus();});
+   for(const link of zoomLinks){
+     link.addEventListener('click',event=>{
+       if(event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
+       const thumbnail=link.querySelector('img'),figure=link.closest('figure');
+       if(!thumbnail)return;
+       event.preventDefault();
+       trigger=link;enlarged.src=link.href;enlarged.alt=thumbnail.alt;
+       caption.textContent=figure?.querySelector('figcaption')?.textContent||thumbnail.alt;
+       dialog.showModal();content.scrollTo(0,0);close.focus();
+     });
+   }
  }
  const list=document.getElementById('termos');if(list){
   const terms=window.BC_TERMOS||[];

@@ -43,6 +43,11 @@ try{
     $runtimeDir=Join-Path $fixture 'ferramentas/synthetic/runtime'
     [void][IO.Directory]::CreateDirectory($runtimeDir)
     foreach($name in @('iniciar.cmd','menu-ferramentas.ps1')){Copy-Item -LiteralPath (Join-Path $repoRoot $name) -Destination (Join-Path $fixture $name)}
+    foreach($name in @('compartilhado/apresentacao/versao.ps1','portal/versao.js')){
+        $versionTarget=Join-Path $fixture $name
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $versionTarget))
+        Copy-Item -LiteralPath (Join-Path $repoRoot $name) -Destination $versionTarget
+    }
     [IO.File]::WriteAllText((Join-Path $fixture 'iniciar.ps1'),"Write-Output 'PORTAL_LAUNCH_OK'")
     [IO.File]::WriteAllText((Join-Path $runtimeDir 'launch.ps1'),"Write-Output 'TOOL_LAUNCH_OK'")
     [IO.File]::WriteAllText((Join-Path $fixture 'ferramentas/synthetic/launcher.psd1'),"@{Label='Synthetic tool'; Script='runtime/launch.ps1'}")
@@ -58,6 +63,8 @@ try{
     $process.StandardInput.Close()
     if(-not $process.WaitForExit(30000)){$process.Kill();throw 'Central CMD interaction timed out.'}
     $output=$stdout.GetAwaiter().GetResult();$errors=$stderr.GetAwaiter().GetResult()
+    . (Join-Path $repoRoot 'compartilhado/apresentacao/versao.ps1')
+    Assert-True ($output.Contains('('+(Get-BcVersionLabel)+')')) 'Central menu shows the shared version'
     Assert-True ($process.ExitCode -eq 0 -and $output.Contains('TOOL_LAUNCH_OK') -and $output.Contains('PORTAL_LAUNCH_OK') -and [regex]::Matches($output,'Central BC - Ferramentas').Count -ge 4) ('CMD interactive launch, invalid selection and return: '+$errors+' '+$output)
 }finally{
     if($process){$process.Dispose()}

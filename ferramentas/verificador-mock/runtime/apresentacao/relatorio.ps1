@@ -1,4 +1,5 @@
 ﻿# Renderização pura: consome contrato de dados; sem regras de auditoria.
+. (Join-Path $PSScriptRoot '../../../../compartilhado/apresentacao/versao.ps1')
 function New-HtmlReport {
     param([System.Collections.IDictionary]$Payload,[string]$ManualHref,[switch]$Redesign)
     $view = [ordered]@{}
@@ -15,6 +16,7 @@ function New-HtmlReport {
     $templateName = if ($Redesign) { 'relatorio.redesign.template.html' } else { 'relatorio.template.html' }
     $templatePath = Join-Path $PSScriptRoot $templateName
     $template = [System.IO.File]::ReadAllText($templatePath, [System.Text.Encoding]::UTF8)
+    if ($Redesign) { $template = $template.Replace('__BC_VERSION_LABEL__', (Get-BcVersionLabel)) }
     return $template.Replace('__REPORT_DATA_BASE64__', $encoded)
 }
 

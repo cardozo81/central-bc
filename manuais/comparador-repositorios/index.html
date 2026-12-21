@@ -25,6 +25,7 @@
 
 <h2 id="executar">Preparar e executar</h2>
 <p>Abra <code>iniciar.cmd</code> na raiz da Central BC e selecione <strong>Comparador de Repositórios</strong>. A tela <strong>Nova comparação A/B</strong> abre no Windows. Para iniciar diretamente, consulte a <a href="../../ferramentas/comparador-repositorios/index.html#preparacao">página da ferramenta</a>.</p>
+<figure class="diagram doc-image"><a href="../../portal/assets/img/manual/nova-comparacao.png" data-image-zoom aria-label="Ampliar: Janela Nova comparação A/B com campos de origem vazios e armazenamento em arquivo temporário"><img src="../../portal/assets/img/manual/nova-comparacao.png" width="803" height="727" alt="Janela Nova comparação A/B com campos de origem vazios e armazenamento em arquivo temporário" loading="lazy"><span class="doc-image-action">Ampliar imagem</span></a><figcaption>Preencha A e B, confira o escopo e escolha como guardar as evidências. Em Arquivo temporário, informe uma pasta local existente fora de A e B antes de comparar.</figcaption></figure>
 <div class="table-wrap"><table>
   <caption>Controles da janela inicial</caption>
   <thead><tr><th scope="col">Controle</th><th scope="col">Como usar</th></tr></thead>
@@ -44,6 +45,7 @@
 <h2 id="varredura">Configurar a varredura</h2>
 <p>Use <strong>Configurações de varredura</strong> para definir o que será investigado antes da leitura. <strong>Aplicar</strong> valida e retorna à tela inicial, onde você confere o resumo. <strong>Cancelar</strong> abandona o rascunho. <strong>Restaurar padrão</strong> volta a <strong>Geral</strong>, limpa a busca de formatos e prepara uma comparação completa. Clique em <strong>Aplicar</strong> para confirmar o padrão. Configuração inválida desabilita <strong>Aplicar</strong> e mostra o ajuste necessário.</p>
 <h3>Geral</h3>
+<figure class="diagram doc-image"><a href="../../portal/assets/img/manual/varredura-geral.png" data-image-zoom aria-label="Ampliar: Aba Geral com o modo Tudo e a árvore de formatos"><img src="../../portal/assets/img/manual/varredura-geral.png" width="777" height="670" alt="Aba Geral com o modo Tudo e a árvore de formatos" loading="lazy"><span class="doc-image-action">Ampliar imagem</span></a><figcaption>Use Geral para decidir quais formatos entram na análise. Localizar formato apenas reduz a árvore exibida. Com Apenas ou Exceto, marque o que deve participar da seleção e clique em Aplicar para voltar à tela inicial.</figcaption></figure>
 <div class="table-wrap"><table>
   <caption>Formatos, existência e relevância</caption>
   <thead><tr><th scope="col">Controle</th><th scope="col">Opções e efeitos</th></tr></thead>
@@ -82,6 +84,7 @@
 </details>
 <p>Selecionar um formato delimita a varredura. A disponibilidade do diff depende do tipo e da cobertura descritos em <a href="#formatos">Formatos e evidências</a>.</p>
 <h3>Definitions</h3>
+<figure class="diagram doc-image"><a href="../../portal/assets/img/manual/varredura-definitions.png" data-image-zoom aria-label="Ampliar: Aba Definitions com a seleção de componentes internos e grupos de versão, comentários e histórico"><img src="../../portal/assets/img/manual/varredura-definitions.png" width="775" height="672" alt="Aba Definitions com a seleção de componentes internos e grupos de versão, comentários e histórico" loading="lazy"><span class="doc-image-action">Ampliar imagem</span></a><figcaption>Escolha os componentes internos e abra os grupos de versão, comentários ou histórico conforme o objetivo. Aplicar guarda o escopo para a próxima comparação. O botão Comparar fica na janela inicial.</figcaption></figure>
 <p>Uma Definition reconhecida tem um único <code>Definition_*.xml</code> na raiz do ZIP e um diretório <code>Editor</code> explícito ou inferido. A aba <strong>Definitions</strong> fica desabilitada quando o escopo de formatos não inclui Definitions ou a seleção é inválida. XMLs principais ambíguos e evidência insuficiente ficam inconclusivos, preservando o par.</p>
 <div class="table-wrap"><table>
   <caption>Controles exclusivos de Definitions</caption>
@@ -116,6 +119,7 @@
 
 <h2 id="resultados">Conhecer a janela de resultados</h2>
 <p>O cabeçalho <strong>Comparação de Repositórios</strong> mostra o estado da sessão, os cartões com quantidades por condição, o início, o término e o tempo total em UTC quando disponíveis. A duração mede a execução efetiva, independentemente do tempo com a janela aberta. As quantidades do cabeçalho pertencem à sessão. <strong>Arquivos</strong> e o intervalo da página respondem ao recorte aplicado. O rodapé mostra o último estado, aviso ou caminho publicado.</p>
+<figure class="diagram doc-image"><img src="../../portal/assets/img/manual/visualizacao.png" width="377" height="183" alt="Menu Visualização com Lista ampla, Recolher arquivos e Expandir visualização" loading="lazy"><figcaption>Abra Visualização para ajustar a proporção da lista e das evidências. Clique novamente na ação escolhida para restaurar a organização.</figcaption></figure>
 <div class="table-wrap"><table>
   <caption>Regiões e ações da janela</caption>
   <thead><tr><th scope="col">Região ou ação</th><th scope="col">Uso</th></tr></thead>
@@ -132,6 +136,7 @@
 <p>O aviso <strong>Cobertura incompleta</strong> identifica limites pertinentes ao item. <strong>DIAGNÓSTICO PARCIAL</strong> indica uma sessão diagnóstica separada. Igualdade, revisão humana, cobertura e estado final são informações independentes.</p>
 
 <h2 id="interpretar">Interpretar condições e aplicar filtros</h2>
+<figure class="diagram doc-image"><img src="../../portal/assets/img/manual/filtros-avancados.png" width="431" height="157" alt="Filtros avançados de resultados com tipo de arquivo, campo, modo, distinção de caixa e cobertura" loading="lazy"><figcaption>Depois da varredura, abra Filtros avançados para refinar a evidência disponível. Para mudar o que será lido, configure a varredura antes de uma nova comparação.</figcaption></figure>
 <div class="table-wrap"><table>
   <caption>Condições da lista</caption>
   <thead><tr><th scope="col">Condição</th><th scope="col">Significado</th></tr></thead>
@@ -322,6 +327,8 @@
   <thead><tr><th scope="col">Tarefa</th><th scope="col">Passos</th></tr></thead>
   <tbody>
     <tr><th scope="row">Comparar duas pastas completas</th><td>Preencha A e B → <strong>Configurações de varredura</strong> → <strong>Restaurar padrão</strong> → <strong>Aplicar</strong> → <strong>Comparar</strong>. Confira o estado e as condições ao concluir.</td></tr>
+    <tr><th scope="row">Revisar uma promoção</th><td>Use A para a exportação candidata e B para a referência do destino. Confira <strong>Somente A</strong> e <strong>Somente B</strong> antes de abrir o <strong>Diff</strong> dos pares diferentes. Em uma Definition, confira o membro XML na aba <strong>Conteúdo ZIP</strong>; registre o motivo das diferenças antes de compartilhar evidências.</td></tr>
+    <tr><th scope="row">Investigar incompletude</th><td>Em <strong>Execuções</strong>, selecione a causa e o arquivo afetado. Leia o limite efetivo, a unidade e o observado. Use <strong>Localizar arquivo no comparador</strong> para consultar a evidência, ou exporte o log técnico se precisar analisar a causa.</td></tr>
     <tr><th scope="row">Ver somente arquivos de um lado</th><td>Em resultados, escolha <strong>Somente A</strong> ou <strong>Somente B</strong> em <strong>Condição</strong>. Para limitar a leitura seguinte, use o filtro de existência na varredura inicial.</td></tr>
     <tr><th scope="row">Localizar alterações em scripts</th><td>Antes de comparar, escolha <strong>Apenas</strong> e a categoria <strong>Scripts e código-fonte</strong> ou os formatos desejados. Na lista, selecione <strong>Arquivos diferentes</strong> e abra <strong>Diff</strong>. Em uma sessão existente, procure o sufixo desejado no campo <strong>Nome do arquivo</strong>.</td></tr>
     <tr><th scope="row">Identificar versões diferentes do editor</th><td>Em <strong>Definitions</strong> → <strong>Versão do editor</strong>, escolha <strong>Versões diferentes confirmadas em A e B (com ou sem outras alterações)</strong>. Aplique, compare e confira <strong>Correspondências</strong> e <strong>Metadados A/B</strong>.</td></tr>
@@ -383,4 +390,4 @@
 <h2 id="benchmark">Validação de escala</h2><p>Smoke é teste sintético de regressão. Ensaios Reference e zip563 são perfis de engenharia, não exigências de uso rotineiro. Resultados de CI e metodologia na Issue #4; não extrapolar para seu equipamento. Registre hardware, volume, parâmetros e tempos se medir desempenho.</p>
 <p><a href="../../ferramentas/comparador-repositorios/index.html">Ferramenta</a> · <a href="../../docs/comparador-repositorios-arquitetura.md">Arquitetura</a> · <a href="../../glossario/index.html">Glossário</a></p>
 <footer class="footer">Central de Engenharia e Qualidade BC · análise estática e uso local.</footer>
-</main></div><script src="../../portal/catalogo.js"></script><script src="../../glossario/termos.js"></script><script src="../../portal/assets/js/central.js"></script></body></html>
+</main></div><script src="../../portal/versao.js"></script><script src="../../portal/catalogo.js"></script><script src="../../glossario/termos.js"></script><script src="../../portal/assets/js/central.js"></script></body></html>

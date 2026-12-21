@@ -14,10 +14,12 @@ foreach($folder in @(Get-ChildItem -LiteralPath (Join-Path $root 'ferramentas') 
     $catalog.Add([pscustomobject]@{Id=$folder.Name;Label=$data.Label;Path=$path})
 }
 if($ListOnly){return $catalog.ToArray()}
+. (Join-Path $root 'compartilhado/apresentacao/versao.ps1')
+$versionLabel=Get-BcVersionLabel
 $hostExe=(Get-Process -Id $PID).Path
 do{
     Write-Host ''
-    Write-Host 'Central BC - Ferramentas disponíveis' -ForegroundColor Cyan
+    Write-Host "Central BC - Ferramentas disponíveis ($versionLabel)" -ForegroundColor Cyan
     for($i=0;$i -lt $catalog.Count;$i++){Write-Host ('{0}. {1}' -f ($i+1),$catalog[$i].Label)}
     Write-Host '0. Sair'
     $choice=Read-Host 'Escolha uma opção'
