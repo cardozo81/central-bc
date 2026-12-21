@@ -57,7 +57,7 @@ function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[stri
     })
 }
 function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Note='',[string]$Header='',
-    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table){
+    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000){
     $storyText=$Text+$Note+$Header+$Comment
     $textOffset=if($storyText.Length -le 400){1000}else{3072}
     $wordSectors=[int][Math]::Max(8,[Math]::Ceiling(($textOffset+2*$storyText.Length)/512.0))
@@ -167,6 +167,15 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
         $raw[$pap+245]=1
         $raw[$pap+511]=1
     }
+    if($ShapeX){
+        Write-FibPair 40 256 34
+        Write-WordI32 ($tableOffset+260) $Text.Length
+        Write-WordI32 ($tableOffset+264) $ShapeId
+        Write-WordI32 ($tableOffset+268) $ShapeX
+        Write-WordI32 ($tableOffset+272) 200
+        Write-WordI32 ($tableOffset+276) ($ShapeX+300)
+        Write-WordI32 ($tableOffset+280) 600
+    }
     $summary=($summaryStart+1)*512
     $authorBytes=[Text.Encoding]::Unicode.GetBytes($Author+[char]0)
     Write-WordU16 $summary 65534;Write-WordI32 ($summary+24) 1;Write-WordI32 ($summary+44) 48
@@ -248,6 +257,13 @@ $docLink=Compare-BcCapturedWord (New-LegacyDocFixture -Text $fldA) (New-LegacyDo
 Assert-Word ($docLink.text -eq 0 -and $docLink.structure -eq 1 -and $docLink.rows[0].b -match 'invalid/b') 'DOC field result and literal hyperlink destination'
 $docTable=Compare-BcCapturedWord $docA (New-LegacyDocFixture -Text 'Prazo de 12 meses' -Table) -Format doc
 Assert-Word ($docTable.structure -eq 1 -and $docTable.text -eq 0 -and $docTable.rows[0].b -match 'Em tabela') 'DOC paragraph table flag is structural'
+
+$docShapeA=New-LegacyDocFixture -Text 'Rótulo' -ShapeX 100
+$docShapeMove=Compare-BcCapturedWord $docShapeA (New-LegacyDocFixture -Text 'Rótulo' -ShapeX 220) -Format doc
+Assert-Word ($docShapeMove.structure -eq 1 -and $docShapeMove.text -eq 0 -and $docShapeMove.rows[0].b -match 'X: 220; Y: 200; largura: 300') 'DOC shape movement with unchanged visible text'
+$docShapeRenumber=Compare-BcCapturedWord $docShapeA (New-LegacyDocFixture -Text 'Rótulo' -ShapeX 100 -ShapeId 2000) -Format doc
+Assert-Word ($docShapeRenumber.rows.Count -eq 0 -and $docShapeRenumber.status -ceq 'Incompleto') 'DOC shape ID changes preserve observed bounds without asserting completeness'
+Write-Host 'PASS DOC anchored shape bounds and stable comparison across internal identifiers'
 
 function New-WordSemanticFixture([int]$ListId=1,[int]$AbstractId=1,[string]$HeaderPart='header1.xml',[string]$HeaderText='Cabeçalho A',
     [string]$CellText='Prazo de 12 meses',[int]$Span=2,[switch]$ExtraRow){

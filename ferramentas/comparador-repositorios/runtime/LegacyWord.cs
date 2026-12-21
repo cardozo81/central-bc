@@ -186,6 +186,11 @@ namespace CentralBC.Comparator {
             }
             try{ReadSections(word,ReadFibTable(word,table,pairs,6),sections,token);}
             catch(InvalidDataException){diagnostics.Add("DOC: limites ou propriedades da secao invalidos.");}
+            foreach(int section in new int[]{40,41}){
+                string area=section==40?"Corpo":"Cabecalhos e rodapes";
+                try{ReadShapeAnchors(ReadFibTable(word,table,pairs,section),area,sections,token);}
+                catch(InvalidDataException){diagnostics.Add("DOC: ancoras de formas invalidas em "+area+".");}
+            }
             try{
                 byte[] summary=compound.TryReadStream("\u0005SummaryInformation");
                 if(summary!=null)ReadSummary(summary,metadata);
@@ -413,6 +418,29 @@ namespace CentralBC.Comparator {
                     }
                     pos+=size;
                 }
+            }
+        }
+        private static void ReadShapeAnchors(byte[] plc,string area,Dictionary<string,string> output,CancellationToken token){
+            if(plc.Length==0)return;
+            const int recordSize=26;
+            const int entrySize=4+recordSize;
+            Require(plc.Length>=4 && (plc.Length-4)%entrySize==0 && plc.Length<=4+entrySize*12000,"Invalid DOC shape table.");
+            int count=(plc.Length-4)/entrySize,records=(count+1)*4;
+            for(int i=0;i<count;i++){
+                token.ThrowIfCancellationRequested();
+                Require(I32(plc,i*4)>=0 && I32(plc,i*4)<=I32(plc,(i+1)*4),"Invalid DOC shape anchor order.");
+            }
+            for(int i=0;i<count;i++){
+                token.ThrowIfCancellationRequested();
+                int record=records+i*recordSize;
+                int x=I32(plc,record+4),y=I32(plc,record+8);
+                long width=(long)I32(plc,record+12)-x,height=(long)I32(plc,record+16)-y;
+                int flags=U16(plc,record+20);
+                // Compare observed bounds and positioning flags independently of internal shape IDs.
+                string key=area+" / Forma "+(i+1)+" / Posicao e dimensoes";
+                output[key]=String.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "X: {0}; Y: {1}; largura: {2}; altura: {3} twips; referencia horizontal: {4}; referencia vertical: {5}; quebra: {6}{7}",
+                    x,y,width,height,(flags>>1)&3,(flags>>3)&3,(flags>>5)&15,(flags&0x4000)!=0?"; atras do texto":"");
             }
         }
         private static int SprmOperandSize(byte[] data,int pos,int end,int code){

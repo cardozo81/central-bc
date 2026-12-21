@@ -1126,7 +1126,7 @@ try{
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'termo.doc')[0]
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
             $viewControls.WordMode.SelectedValue='Todas'
-            Assert-True ($viewControls.WordRows.Items.Count -eq 2 -and $viewControls.WordInfo.Text -match 'Incompleto') 'DOC uses shared evidence and exposes partial coverage'
+            Assert-True ($viewControls.WordRows.Items.Count -eq 2 -and $viewControls.WordInfo.Text -match 'Evidência incompleta') ('DOC uses shared evidence and exposes partial coverage: '+$viewControls.WordInfo.Text)
             Save-BcViewerRender $viewWindow 'word-doc-escuro' 1280 768 1
             $viewControls.ThemeToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Save-BcViewerRender $viewWindow 'word-doc-claro' 1280 768 1
