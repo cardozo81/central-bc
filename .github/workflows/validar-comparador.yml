@@ -155,6 +155,27 @@ jobs:
           $summary = $result | ConvertTo-Json -Depth 5 -Compress
           Write-Host "::notice title=Performance benchmark::$summary"
           $summary | Set-Content -Encoding utf8 (Join-Path (Join-Path $env:RUNNER_TEMP 'viewer-dpi') 'benchmark.json')
+      - name: Word repository load against certified baseline
+        if: github.ref_name == 'feat/comparador-documentos-word' && matrix.shell == 'pwsh'
+        timeout-minutes: 20
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP 'bc-word-load'
+          New-Item -ItemType Directory $data | Out-Null
+          $archive = Join-Path $data 'baseline.zip'
+          git archive --format=zip --output=$archive 03abade1ed6bae5b3309caa6c0ae0a074d749e10
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot archive certified Word baseline' }
+          $baseline = Join-Path $data 'baseline'
+          Expand-Archive -LiteralPath $archive -DestinationPath $baseline
+          $script = Resolve-Path ferramentas/comparador-repositorios/tests/Measure-WordRepositoryLoad.ps1
+          $fixture = Join-Path $data 'fixture'
+          $output = Join-Path $env:RUNNER_TEMP 'viewer-dpi'
+          $before = pwsh -NoProfile -File $script -Runtime (Join-Path $baseline 'ferramentas/comparador-repositorios/runtime') -Fixture $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Certified Word baseline load failed' }
+          $after = pwsh -NoProfile -File $script -Fixture $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Current Word load failed' }
+          $summary = [ordered]@{baseline=@($before | ConvertFrom-Json);current=@($after | ConvertFrom-Json)} | ConvertTo-Json -Depth 8 -Compress
+          Write-Host "::notice title=Word sustained load::$summary"
+          $summary | Set-Content -Encoding utf8 (Join-Path $output 'word-load.json')
       - name: Preserve synthetic WPF renders
         if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'feat/comparador-documentos-word') && matrix.shell == 'pwsh'
         uses: actions/upload-artifact@v4
