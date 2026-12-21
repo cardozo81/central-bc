@@ -81,6 +81,82 @@ function Invoke-BcScopeModalFixture($ParentWindow,$ConfigureButton,[string]$Acti
     }finally{$modalTimer.Stop()}
     Assert-True ($modalFixture.Seen -and -not $modalFixture.Error) ('Actual scan scope modal: '+$modalFixture.Error)
 }
+function Invoke-BcModalExportFixture($Viewer,[string]$ButtonName,[string]$Destination){
+    $pickerResult=[pscustomobject]@{Accepted=$false;Error=$null}
+    $pickerTimer=[Windows.Threading.DispatcherTimer]::new()
+    $pickerTimer.Interval=[TimeSpan]::FromMilliseconds(50)
+    $pickerDeadline=[DateTime]::UtcNow.AddSeconds(10)
+    $pickerTimer.Add_Tick({
+        $picker=@($Viewer.OwnedWindows | Where-Object {$_.IsVisible -and $_.FindName('PathDestination')}) | Select-Object -First 1
+        if(-not $picker -and [DateTime]::UtcNow -lt $pickerDeadline){return}
+        $pickerTimer.Stop()
+        try{
+            Assert-True ($null -ne $picker) 'The actual export destination dialog opened'
+            # Force a viewer event while Show-BcDirectorySelection owns the dispatcher frame.
+            $diffGrid=$Viewer.FindName('Split')
+            Assert-True ($diffGrid.ActualWidth -gt 24) 'Diff grid has completed initial layout'
+            $diffGrid.Tag='Pending resize'
+            $diffGrid.Width=$diffGrid.ActualWidth-24
+            $Viewer.UpdateLayout()
+            Assert-True ($diffGrid.Tag -in @('Wrap','Scroll')) 'Viewer layout callback ran inside the destination dialog'
+            $diffGrid.ClearValue([Windows.FrameworkElement]::WidthProperty)
+            $picker.FindName('PathDestination').Text=$Destination
+            $picker.FindName('Accept').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True (-not $picker.IsVisible) ('Destination accepted: '+$picker.FindName('Validation').Text)
+            $pickerResult.Accepted=$true
+        }catch{
+            $pickerResult.Error=Format-BcOperationFailure -Phase 'Owned export dialog' -ErrorRecord $_
+            if($picker -and $picker.IsVisible){$picker.Close()}
+        }
+    })
+    try{
+        $pickerTimer.Start()
+        $Viewer.FindName('ShowExports').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $Viewer.FindName($ButtonName).RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    }finally{$pickerTimer.Stop()}
+    $statusText=$Viewer.FindName('Status').Text
+    $expected=if($ButtonName -eq 'Export'){'ZIP exportado:'}else{'TXT exportado:'}
+    Assert-True ($pickerResult.Accepted -and $statusText.StartsWith($expected) -and $Viewer.IsVisible) "Actual $ButtonName action: $statusText `n$($pickerResult.Error)"
+}
+function Invoke-BcModalViewerFixture($ComparisonSession,[int]$ExpectedCount,[string]$ExportDirectory){
+    $viewerResult=[pscustomobject]@{Seen=$false;Error=$null}
+    $viewerTimer=[Windows.Threading.DispatcherTimer]::new()
+    $viewerTimer.Interval=[TimeSpan]::FromMilliseconds(50)
+    $viewerDeadline=[DateTime]::UtcNow.AddSeconds(10)
+    $viewerTimer.Add_Tick({
+        $resultsWindow=@([Windows.PresentationSource]::CurrentSources | ForEach-Object RootVisual |
+            Where-Object {$_ -is [Windows.Window] -and $_.IsVisible -and $_.FindName('FilesHeading')}) | Select-Object -First 1
+        if(-not $resultsWindow -and [DateTime]::UtcNow -lt $viewerDeadline){return}
+        $viewerTimer.Stop()
+        try{
+            Assert-True ($null -ne $resultsWindow) 'The actual results window opened'
+            $filesGrid=$resultsWindow.FindName('Files')
+            Assert-True ($filesGrid.Items.Count -eq $ExpectedCount -and $filesGrid.SelectedIndex -eq -1) 'Initial results list and no selection'
+            if($ExpectedCount -gt 0){
+                $filesGrid.SelectedIndex=0
+                $tabs=$resultsWindow.FindName('EvidenceTabs')
+                $tabs.SelectedItem=$resultsWindow.FindName('OverviewTab')
+                $tabs.SelectedItem=$resultsWindow.FindName('DiffTab')
+                $resultsWindow.UpdateLayout()
+                Assert-True ($resultsWindow.FindName('Split').Items.Count -gt 0) 'Record selection and navigation loaded text evidence'
+                if($ExportDirectory){
+                    Invoke-BcModalExportFixture $resultsWindow 'Export' $ExportDirectory
+                    Invoke-BcModalExportFixture $resultsWindow 'ExportList' $ExportDirectory
+                    Assert-True (@(Get-ChildItem -LiteralPath $ExportDirectory -Filter '*.zip').Count -eq 1) 'Actual ZIP export published one file'
+                    Assert-True (@(Get-ChildItem -LiteralPath $ExportDirectory -Filter '*.txt').Count -eq 1) 'Actual TXT export published one file'
+                }
+            }
+            $viewerResult.Seen=$true
+        }catch{
+            $viewerResult.Error=Format-BcOperationFailure -Phase 'Results window' -ErrorRecord $_
+        }finally{if($resultsWindow -and $resultsWindow.IsVisible){$resultsWindow.Close()}}
+    })
+    try{
+        $viewerTimer.Start()
+        Show-BcComparisonViewer $ComparisonSession
+    }finally{$viewerTimer.Stop()}
+    Assert-True ($viewerResult.Seen -and -not $viewerResult.Error) ('Actual results ShowDialog: '+$viewerResult.Error)
+}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('bc-wpf-'+[guid]::NewGuid().ToString('N'))
 $session=$null
 try{
@@ -251,11 +327,20 @@ try{
         try{Show-BcWorkerProgress -Worker $worker -Owner 'invalid owner'|Out-Null}catch{$rejected=$true}
         Assert-True ($rejected -and $worker.completed -and @(Get-ChildItem -LiteralPath $output -Force).Count -eq 1) 'Modal setup failure joins worker and publishes no additional ZIP'
         $firstId=$controller.current.id
-        Show-BcComparisonViewer $controller.current -EngineeringInteractionTest {param($w,$c) Assert-True ($c.Files.Items.Count -eq 1) 'First view opened before repeat'}
+        $modalExportDirectory=Join-Path $root 'Modal exports'
+        [void][IO.Directory]::CreateDirectory($modalExportDirectory)
+        Invoke-BcModalViewerFixture $controller.current 1 $modalExportDirectory
         $worker=Start-BcComparisonWorker -Controller $controller -A $a -B $b -WorkspaceDirectory $workspace
         $attempt=Show-BcWorkerProgress $worker
         Assert-True ($worker.completed -and $attempt.replaced -and -not $controller.busy -and $controller.current.id -cne $firstId) 'Repeat same A/B/workspace after viewer close produces a fresh stable session'
-        Show-BcComparisonViewer $controller.current -EngineeringInteractionTest {param($w,$c) Assert-True ($c.Files.Items.Count -eq 1) 'Second view reopened'}
+        Invoke-BcModalViewerFixture $controller.current 1
+        $identical=Join-Path $root 'Identical'
+        [void][IO.Directory]::CreateDirectory($identical)
+        [IO.File]::Copy((Join-Path $a 'sample.skye'),(Join-Path $identical 'sample.skye'))
+        $worker=Start-BcComparisonWorker -Controller $controller -A $a -B $identical -WorkspaceDirectory $workspace
+        $attempt=Show-BcWorkerProgress $worker
+        Assert-True $attempt.replaced 'Identical comparison completed'
+        Invoke-BcModalViewerFixture $controller.current 0
         $failureText=$null
         try{throw [IO.IOException]::new('synthetic-repeat-failure')}catch{$failureText=Format-BcOperationFailure -Phase 'Varredura' -ErrorRecord $_}
         Assert-True ($failureText.Contains('synthetic-repeat-failure') -and $failureText.Contains('Varredura') -and $failureText.Contains('IOException')) 'Unexpected worker errors have a copyable diagnostic'

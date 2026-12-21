@@ -181,186 +181,188 @@ function Show-BcDirectorySelection {
 </Window>
 '@
     $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($xaml))
-    try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Dispose()}
-    if($null -ne $Owner){$window.Owner=$Owner;$window.WindowStartupLocation='CenterOwner'}
-    $controls=@{}
+    # The owner's callbacks can run while this ShowDialog pumps the dispatcher.
+    # Keep selector variables distinct from the viewer's dynamically scoped state.
+    try{$selectionWindow=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Dispose()}
+    if($null -ne $Owner){$selectionWindow.Owner=$Owner;$selectionWindow.WindowStartupLocation='CenterOwner'}
+    $selectionControls=@{}
     foreach($name in @('Heading','Intro','Sources','PathA','PathB','BrowseA','BrowseB','Disk','Ram','StorageNote','Swap','Quota','DiskSpace','Destination','DestinationLabel','PathDestination','BrowseDestination','DestinationNote','Validation','Accept','Cancel','ScanSetup','ConfigureScan','ScanSummary','ScanError','ClearPreferences')){
-        $controls[$name]=$window.FindName($name)
-        if($null -eq $controls[$name]){throw ('Controle de seleção ausente: '+$name)}
+        $selectionControls[$name]=$selectionWindow.FindName($name)
+        if($null -eq $selectionControls[$name]){throw ('Controle de seleção ausente: '+$name)}
     }
     $workArea=[Windows.SystemParameters]::WorkArea
-    $window.MinWidth=[Math]::Min($window.MinWidth,$workArea.Width)
-    $window.MaxWidth=$workArea.Width
-    $window.MaxHeight=$workArea.Height
-    $state=[pscustomobject]@{selection=$null;storageMode='Disk';ramText='';diskText='';scanDraft=$null;scanScope=$null}
+    $selectionWindow.MinWidth=[Math]::Min($selectionWindow.MinWidth,$workArea.Width)
+    $selectionWindow.MaxWidth=$workArea.Width
+    $selectionWindow.MaxHeight=$workArea.Height
+    $selectionState=[pscustomobject]@{selection=$null;storageMode='Disk';ramText='';diskText='';scanDraft=$null;scanScope=$null}
     if($Mode -ceq 'Compare'){
         . (Join-Path $PSScriptRoot 'scan-scope-window.ps1')
         if($PreviousSelection -and $PreviousSelection.ContainsKey('ScanScope')){
-            $state.scanDraft=$PreviousSelection.ScanScope.Clone()
-            $state.scanScope=Resolve-BcScanScope $state.scanDraft
-            $controls.ScanSummary.Text=Get-BcScanScopeSummary $state.scanScope
+            $selectionState.scanDraft=$PreviousSelection.ScanScope.Clone()
+            $selectionState.scanScope=Resolve-BcScanScope $selectionState.scanDraft
+            $selectionControls.ScanSummary.Text=Get-BcScanScopeSummary $selectionState.scanScope
         }
-        $controls.ConfigureScan.Add_Click({
+        $selectionControls.ConfigureScan.Add_Click({
             try{
-                $choice=Show-BcScanScopeWindow -Owner $window -PreviousDraft $state.scanDraft
+                $choice=Show-BcScanScopeWindow -Owner $selectionWindow -PreviousDraft $selectionState.scanDraft
                 if($null -ne $choice){
-                    $state.scanDraft=$choice.Draft;$state.scanScope=$choice.Effective
-                    $controls.ScanSummary.Text=Get-BcScanScopeSummary $state.scanScope
+                    $selectionState.scanDraft=$choice.Draft;$selectionState.scanScope=$choice.Effective
+                    $selectionControls.ScanSummary.Text=Get-BcScanScopeSummary $selectionState.scanScope
                 }
-                $controls.ScanError.Text=''
-                $controls.Accept.IsEnabled=$true
+                $selectionControls.ScanError.Text=''
+                $selectionControls.Accept.IsEnabled=$true
             }catch{
-                $controls.ScanError.Text='Não foi possível abrir ou aplicar a configuração: '+$_.Exception.Message
-                $controls.Accept.IsEnabled=$false
+                $selectionControls.ScanError.Text='Não foi possível abrir ou aplicar a configuração: '+$_.Exception.Message
+                $selectionControls.Accept.IsEnabled=$false
             }
         })
-        $window.Title='Central BC - Nova comparação'
-        $controls.Heading.Text='Nova comparação A/B'
-        $controls.Intro.Text='Digite, cole ou arraste uma pasta do Explorer para cada campo, ou use Procurar. Os repositórios serão acessados somente para leitura.'
-        $controls.PathA.Text=$RootA;$controls.PathB.Text=$RootB
-        [Windows.Automation.AutomationProperties]::SetName($controls.PathDestination,'Caminho da pasta temporária')
+        $selectionWindow.Title='Central BC - Nova comparação'
+        $selectionControls.Heading.Text='Nova comparação A/B'
+        $selectionControls.Intro.Text='Digite, cole ou arraste uma pasta do Explorer para cada campo, ou use Procurar. Os repositórios serão acessados somente para leitura.'
+        $selectionControls.PathA.Text=$RootA;$selectionControls.PathB.Text=$RootB
+        [Windows.Automation.AutomationProperties]::SetName($selectionControls.PathDestination,'Caminho da pasta temporária')
         $ramLimit=if($Limits.ContainsKey('MaxEvidenceBytes')){$Limits.MaxEvidenceBytes}else{67108864}
         $diskLimit=if($Limits.ContainsKey('MaxEvidenceBytes')){$Limits.MaxEvidenceBytes}else{1073741824}
-        $state.ramText=Format-BcEvidenceLimitMiB $ramLimit
-        $state.diskText=Format-BcEvidenceLimitMiB $diskLimit
+        $selectionState.ramText=Format-BcEvidenceLimitMiB $ramLimit
+        $selectionState.diskText=Format-BcEvidenceLimitMiB $diskLimit
         if($PreviousSelection){
-            $controls.PathA.Text=$PreviousSelection.A;$controls.PathB.Text=$PreviousSelection.B
+            $selectionControls.PathA.Text=$PreviousSelection.A;$selectionControls.PathB.Text=$PreviousSelection.B
             if($PreviousSelection.ContainsKey('WorkspaceDirectory')){
-                $controls.PathDestination.Text=$PreviousSelection.WorkspaceDirectory
-                if(-not $LockEvidenceLimit -and $PreviousSelection.ContainsKey('MaxEvidenceBytes')){$state.diskText=Format-BcEvidenceLimitMiB $PreviousSelection.MaxEvidenceBytes}
+                $selectionControls.PathDestination.Text=$PreviousSelection.WorkspaceDirectory
+                if(-not $LockEvidenceLimit -and $PreviousSelection.ContainsKey('MaxEvidenceBytes')){$selectionState.diskText=Format-BcEvidenceLimitMiB $PreviousSelection.MaxEvidenceBytes}
             }else{
-                $controls.Ram.IsChecked=$true;$controls.Destination.IsEnabled=$false;$state.storageMode='RAM'
-                if(-not $LockEvidenceLimit -and $PreviousSelection.ContainsKey('MaxEvidenceBytes')){$state.ramText=Format-BcEvidenceLimitMiB $PreviousSelection.MaxEvidenceBytes}
+                $selectionControls.Ram.IsChecked=$true;$selectionControls.Destination.IsEnabled=$false;$selectionState.storageMode='RAM'
+                if(-not $LockEvidenceLimit -and $PreviousSelection.ContainsKey('MaxEvidenceBytes')){$selectionState.ramText=Format-BcEvidenceLimitMiB $PreviousSelection.MaxEvidenceBytes}
             }
         }
-        $controls.Quota.Text=if($state.storageMode -ceq 'RAM'){$state.ramText}else{$state.diskText}
-        $controls.Quota.IsReadOnly=[bool]$LockEvidenceLimit
-        $controls.StorageNote.Text='RAM: até 256 MiB. Arquivo temporário: até 8192 MiB físicos. O temporário é descartado ao encerrar a sessão.'
-        if($LockEvidenceLimit){$controls.StorageNote.Text+=' Limite fixado pelo argumento explícito de inicialização.'}
-        $controls.Ram.Add_Checked({
-            if($state.storageMode -ceq 'Disk'){$state.diskText=$controls.Quota.Text}
-            $state.storageMode='RAM';$controls.Quota.Text=$state.ramText
-            $controls.Destination.IsEnabled=$false;$controls.Validation.Text='';$controls.DiskSpace.Text=''
+        $selectionControls.Quota.Text=if($selectionState.storageMode -ceq 'RAM'){$selectionState.ramText}else{$selectionState.diskText}
+        $selectionControls.Quota.IsReadOnly=[bool]$LockEvidenceLimit
+        $selectionControls.StorageNote.Text='RAM: até 256 MiB. Arquivo temporário: até 8192 MiB físicos. O temporário é descartado ao encerrar a sessão.'
+        if($LockEvidenceLimit){$selectionControls.StorageNote.Text+=' Limite fixado pelo argumento explícito de inicialização.'}
+        $selectionControls.Ram.Add_Checked({
+            if($selectionState.storageMode -ceq 'Disk'){$selectionState.diskText=$selectionControls.Quota.Text}
+            $selectionState.storageMode='RAM';$selectionControls.Quota.Text=$selectionState.ramText
+            $selectionControls.Destination.IsEnabled=$false;$selectionControls.Validation.Text='';$selectionControls.DiskSpace.Text=''
         })
-        $controls.Disk.Add_Checked({
-            if($state.storageMode -ceq 'RAM'){$state.ramText=$controls.Quota.Text}
-            $state.storageMode='Disk';$controls.Quota.Text=$state.diskText
-            $controls.Destination.IsEnabled=$true;$controls.Validation.Text=''
+        $selectionControls.Disk.Add_Checked({
+            if($selectionState.storageMode -ceq 'RAM'){$selectionState.ramText=$selectionControls.Quota.Text}
+            $selectionState.storageMode='Disk';$selectionControls.Quota.Text=$selectionState.diskText
+            $selectionControls.Destination.IsEnabled=$true;$selectionControls.Validation.Text=''
         })
-        $controls.ClearPreferences.Add_Click({
+        $selectionControls.ClearPreferences.Add_Click({
             try{
                 if($null -ne $EngineeringInteractionTest){throw 'Limpeza de preferências reais indisponível em teste de engenharia.'}
                 Clear-BcComparatorPreferences
-                $controls.PathA.Text='';$controls.PathB.Text='';$controls.PathDestination.Text=''
-                $controls.Disk.IsChecked=$true
-                $state.scanDraft=$null;$state.scanScope=$null
-                $controls.ScanSummary.Text='Comparação completa';$controls.ScanError.Text=''
-                $controls.Accept.IsEnabled=$true;$controls.Validation.Text='Preferências locais removidas.'
-            }catch{$controls.Validation.Text=$_.Exception.Message}
+                $selectionControls.PathA.Text='';$selectionControls.PathB.Text='';$selectionControls.PathDestination.Text=''
+                $selectionControls.Disk.IsChecked=$true
+                $selectionState.scanDraft=$null;$selectionState.scanScope=$null
+                $selectionControls.ScanSummary.Text='Comparação completa';$selectionControls.ScanError.Text=''
+                $selectionControls.Accept.IsEnabled=$true;$selectionControls.Validation.Text='Preferências locais removidas.'
+            }catch{$selectionControls.Validation.Text=$_.Exception.Message}
         })
         if($PreviousSelection){
-            $missing=@(foreach($field in @($controls.PathA,$controls.PathB,$controls.PathDestination)){if($field.Text -and -not [IO.Directory]::Exists($field.Text)){$field.Text}})
-            if($missing.Count){$controls.Validation.Text='Há caminhos salvos indisponíveis. Revise os campos antes de comparar.'}
+            $missing=@(foreach($field in @($selectionControls.PathA,$selectionControls.PathB,$selectionControls.PathDestination)){if($field.Text -and -not [IO.Directory]::Exists($field.Text)){$field.Text}})
+            if($missing.Count){$selectionControls.Validation.Text='Há caminhos salvos indisponíveis. Revise os campos antes de comparar.'}
         }
-        $controls.Swap.Add_Click({
-            $first=$controls.PathA.Text;$controls.PathA.Text=$controls.PathB.Text;$controls.PathB.Text=$first;$controls.Validation.Text=''
+        $selectionControls.Swap.Add_Click({
+            $first=$selectionControls.PathA.Text;$selectionControls.PathA.Text=$selectionControls.PathB.Text;$selectionControls.PathB.Text=$first;$selectionControls.Validation.Text=''
         })
     }else{
-        $window.Title='Central BC - Exportar '+$ExportFormat
-        $controls.Heading.Text='Exportar resultado'
-        $controls.Intro.Text=$ExportFormat+' pode conter dados internos. Confirme o destino autorizado; a exportação é voluntária e não sobrescreve arquivos.'+$(if($ExportSummary){[Environment]::NewLine+[Environment]::NewLine+$ExportSummary})
-        $controls.Sources.Visibility='Collapsed'
-        $controls.ScanSetup.Visibility='Collapsed'
-        $controls.DestinationLabel.Content='Pasta do _resultado'
-        $controls.Accept.Content='Exportar '+$ExportFormat
-        if($PreviousSelection -and $PreviousSelection.Directory){$controls.PathDestination.Text=$PreviousSelection.Directory}
+        $selectionWindow.Title='Central BC - Exportar '+$ExportFormat
+        $selectionControls.Heading.Text='Exportar resultado'
+        $selectionControls.Intro.Text=$ExportFormat+' pode conter dados internos. Confirme o destino autorizado; a exportação é voluntária e não sobrescreve arquivos.'+$(if($ExportSummary){[Environment]::NewLine+[Environment]::NewLine+$ExportSummary})
+        $selectionControls.Sources.Visibility='Collapsed'
+        $selectionControls.ScanSetup.Visibility='Collapsed'
+        $selectionControls.DestinationLabel.Content='Pasta do _resultado'
+        $selectionControls.Accept.Content='Exportar '+$ExportFormat
+        if($PreviousSelection -and $PreviousSelection.Directory){$selectionControls.PathDestination.Text=$PreviousSelection.Directory}
     }
     function Update-BcDiskSpace {
-        $controls.DiskSpace.Text=''
-        if($Mode -ceq 'Compare' -and $controls.Ram.IsChecked){return}
+        $selectionControls.DiskSpace.Text=''
+        if($Mode -ceq 'Compare' -and $selectionControls.Ram.IsChecked){return}
         try{
-            $folder=Resolve-BcSelectedFolder $controls.PathDestination.Text 'Destino'
+            $folder=Resolve-BcSelectedFolder $selectionControls.PathDestination.Text 'Destino'
             $free=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($folder)).AvailableFreeSpace
             $message=('Espaço livre observado: {0:N1} MiB.' -f ($free/1MB))
             if($Mode -ceq 'Compare'){
-                $quota=ConvertTo-BcEvidenceLimitBytes $controls.Quota.Text $false
+                $quota=ConvertTo-BcEvidenceLimitBytes $selectionControls.Quota.Text $false
                 if($free -lt $quota){$message+=' Atenção: espaço livre inferior ao limite de evidências.'}
             }
-            $controls.DiskSpace.Text=$message
+            $selectionControls.DiskSpace.Text=$message
         }catch{}
     }
     foreach($name in @('PathA','PathB','PathDestination')){
-        $controls[$name].AllowDrop=$true
-        $controls[$name].Add_PreviewDragOver({
+        $selectionControls[$name].AllowDrop=$true
+        $selectionControls[$name].Add_PreviewDragOver({
             param($sender,$e)
             $e.Effects=[Windows.DragDropEffects]::None
             if($e.Data.GetDataPresent([Windows.DataFormats]::FileDrop)){$e.Effects=[Windows.DragDropEffects]::Copy}
             $e.Handled=$true
         })
-        $controls[$name].Add_PreviewDrop({
+        $selectionControls[$name].Add_PreviewDrop({
             param($sender,$e)
-            try{$sender.Text=Get-BcDroppedFolder $e.Data;$controls.Validation.Text=''}
-            catch{$controls.Validation.Text=$_.Exception.Message}
+            try{$sender.Text=Get-BcDroppedFolder $e.Data;$selectionControls.Validation.Text=''}
+            catch{$selectionControls.Validation.Text=$_.Exception.Message}
             $e.Handled=$true
         })
     }
-    $controls.PathDestination.Add_TextChanged({Update-BcDiskSpace})
-    $controls.Quota.Add_TextChanged({Update-BcDiskSpace})
-    $controls.Disk.Add_Checked({Update-BcDiskSpace})
+    $selectionControls.PathDestination.Add_TextChanged({Update-BcDiskSpace})
+    $selectionControls.Quota.Add_TextChanged({Update-BcDiskSpace})
+    $selectionControls.Disk.Add_Checked({Update-BcDiskSpace})
     Update-BcDiskSpace
     foreach($name in @('BrowseA','BrowseB','BrowseDestination')){
-        $controls[$name].Add_Click({
+        $selectionControls[$name].Add_Click({
             param($sender,$eventArgs)
             try{
-                $field=$controls[[string]$sender.Tag]
+                $field=$selectionControls[[string]$sender.Tag]
                 $title=switch([string]$sender.Tag){'PathA'{'Selecione o repositório A'} 'PathB'{'Selecione o repositório B'} default{'Selecione o diretório de destino'}}
-                $chosen=Select-BcNativeFolder -Title $title -Current $field.Text -Owner $window
-                if($chosen){$field.Text=$chosen;$controls.Validation.Text=''}
-            }catch{$controls.Validation.Text=$_.Exception.Message}
+                $chosen=Select-BcNativeFolder -Title $title -Current $field.Text -Owner $selectionWindow
+                if($chosen){$field.Text=$chosen;$selectionControls.Validation.Text=''}
+            }catch{$selectionControls.Validation.Text=$_.Exception.Message}
         })
     }
-    $controls.Accept.Add_Click({
-        $state.selection=$null
+    $selectionControls.Accept.Add_Click({
+        $selectionState.selection=$null
         $field=$null
         try{
             if($Mode -ceq 'Compare'){
-                $field=$controls.PathA;$a=Resolve-BcSelectedFolder $field.Text 'Repositório A'
-                $field=$controls.PathB;$b=Resolve-BcSelectedFolder $field.Text 'Repositório B'
-                $field=$controls.Quota
-                $quota=ConvertTo-BcEvidenceLimitBytes $controls.Quota.Text ([bool]$controls.Ram.IsChecked)
-                if($controls.Ram.IsChecked){
-                    $state.selection=@{A=$a;B=$b;MaxEvidenceBytes=$quota}
+                $field=$selectionControls.PathA;$a=Resolve-BcSelectedFolder $field.Text 'Repositório A'
+                $field=$selectionControls.PathB;$b=Resolve-BcSelectedFolder $field.Text 'Repositório B'
+                $field=$selectionControls.Quota
+                $quota=ConvertTo-BcEvidenceLimitBytes $selectionControls.Quota.Text ([bool]$selectionControls.Ram.IsChecked)
+                if($selectionControls.Ram.IsChecked){
+                    $selectionState.selection=@{A=$a;B=$b;MaxEvidenceBytes=$quota}
                 }else{
-                    $field=$controls.PathDestination;$dest=Resolve-BcSelectedFolder $field.Text 'Pasta temporária'
+                    $field=$selectionControls.PathDestination;$dest=Resolve-BcSelectedFolder $field.Text 'Pasta temporária'
                     $check=[CentralBC.Comparator.DestinationPolicy]::Observe($a,$b,$dest)
                     if($check.Status -cne 'ObservedDisjoint'){throw ('Pasta temporária recusada: '+$check.Diagnostic)}
-                    $state.selection=@{A=$a;B=$b;WorkspaceDirectory=$dest;MaxEvidenceBytes=$quota}
+                    $selectionState.selection=@{A=$a;B=$b;WorkspaceDirectory=$dest;MaxEvidenceBytes=$quota}
                 }
                 # Preserve an explicitly applied draft even when its effective scope is complete.
                 # The engine already treats explicit All as the default; untouched UI still omits ScanScope.
-                if($null -ne $state.scanDraft){$state.selection['ScanScope']=$state.scanDraft.Clone()}
+                if($null -ne $selectionState.scanDraft){$selectionState.selection['ScanScope']=$selectionState.scanDraft.Clone()}
             }else{
-                $field=$controls.PathDestination;$dest=Resolve-BcSelectedFolder $field.Text 'Pasta do resultado'
+                $field=$selectionControls.PathDestination;$dest=Resolve-BcSelectedFolder $field.Text 'Pasta do resultado'
                 $check=[CentralBC.Comparator.DestinationPolicy]::Observe($RootA,$RootB,$dest)
                 if($check.Status -cne 'ObservedDisjoint'){throw ('Pasta do resultado recusada: '+$check.Diagnostic)}
-                $state.selection=@{Directory=$dest}
+                $selectionState.selection=@{Directory=$dest}
             }
-            $controls.Validation.Text=''
-            if($null -eq $EngineeringInteractionTest){$window.DialogResult=$true}
+            $selectionControls.Validation.Text=''
+            if($null -eq $EngineeringInteractionTest){$selectionWindow.DialogResult=$true}
         }catch{
-            $state.selection=$null;$controls.Validation.Text=$_.Exception.Message
+            $selectionState.selection=$null;$selectionControls.Validation.Text=$_.Exception.Message
             if($null -ne $field){[void]$field.Focus()}
         }
     })
-    $controls.Cancel.Add_Click({
-        $state.selection=$null
-        if($null -eq $EngineeringInteractionTest){$window.Close()}
+    $selectionControls.Cancel.Add_Click({
+        $selectionState.selection=$null
+        if($null -eq $EngineeringInteractionTest){$selectionWindow.Close()}
     })
     if($null -ne $EngineeringInteractionTest){
-        try{& $EngineeringInteractionTest $window $controls $state|Out-Null}
-        finally{$window.Close()}
-        return $state.selection
+        try{& $EngineeringInteractionTest $selectionWindow $selectionControls $selectionState|Out-Null}
+        finally{$selectionWindow.Close()}
+        return $selectionState.selection
     }
-    $window.Add_ContentRendered({if($Mode -ceq 'Compare'){[void]$controls.PathA.Focus()}else{[void]$controls.PathDestination.Focus()}})
-    if($window.ShowDialog() -eq $true){return $state.selection}
+    $selectionWindow.Add_ContentRendered({if($Mode -ceq 'Compare'){[void]$selectionControls.PathA.Focus()}else{[void]$selectionControls.PathDestination.Focus()}})
+    if($selectionWindow.ShowDialog() -eq $true){return $selectionState.selection}
 }
