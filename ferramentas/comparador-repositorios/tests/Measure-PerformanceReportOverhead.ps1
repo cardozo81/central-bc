@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([Parameter(Mandatory)][string]$Runtime,[Parameter(Mandatory)][string]$Fixture,[switch]$CreateFixture,[switch]$WordFixture,[ValidateRange(1,8)][int]$Workers=2)
 $ErrorActionPreference='Stop'
 if($env:BC_BENCHMARK_WORD_FIXTURE -eq '1'){$WordFixture=$true}
@@ -12,7 +12,11 @@ if($CreateFixture){
         if($WordFixture){
             $wordText=if($root -ceq $a){'Prazo de 12 meses'}else{'Prazo de 24 meses'}
             $document=New-WordFixture -Text $wordText
-            for($i=0;$i -lt 4;$i++){[IO.File]::WriteAllBytes((Join-Path $root "Documento$i.docx"),$document)}
+            $legacy=New-LegacyDocFixture -Text $wordText -Note 'Nota' -TableCellWidth 1600
+            for($i=0;$i -lt 4;$i++){
+                [IO.File]::WriteAllBytes((Join-Path $root "Documento$i.docx"),$document)
+                [IO.File]::WriteAllBytes((Join-Path $root "Documento$i.doc"),$legacy)
+            }
         }
         for($i=0;$i -lt 4;$i++){
             $file=[IO.File]::Create((Join-Path $root "$i.zip"))
@@ -29,7 +33,7 @@ if($CreateFixture){
 }
 $null=& (Join-Path $Runtime 'initialize-comparator.ps1')
 . (Join-Path $Runtime 'comparison-session.ps1')
-$expected=if($WordFixture){32}else{28}
+$expected=if($WordFixture){36}else{28}
 $samples=foreach($i in 0..5){
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $session=New-BcComparisonSession -A $a -B $b -MaxWorkers $Workers

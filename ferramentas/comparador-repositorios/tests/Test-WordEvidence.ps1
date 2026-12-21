@@ -57,8 +57,11 @@ function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[stri
     })
 }
 function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Note='',[string]$Header='',
-    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml){
-    if($Picture64){$Text+=[char]1}
+    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml,[int]$TableCellWidth=0,[switch]$MergedCell,[switch]$AnchoredPicture,[int]$InheritedFontHalfPoints=0,[string]$FontFamily='',[int]$FontIndex=0){
+    $inlinePicture=$Picture64 -and -not $AnchoredPicture
+    if($inlinePicture){$Text+=[char]1}
+    $firstCellLength=$Text.Length+1
+    if($TableCellWidth){$Text+=([string][char]7)+'Outra célula'+[char]7+[char]7}
     $storyText=$Text+$Note+$Header+$Comment
     $textOffset=if($storyText.Length -le 400){1000}else{3072}
     $wordSectors=[int][Math]::Max(8,[Math]::Ceiling(($textOffset+2*$storyText.Length)/512.0))
@@ -100,7 +103,7 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
     $secondStream=if($EncryptedOpenXml){'EncryptionInfo'}else{'0Table'}
     Write-CompoundDirectory 1 $firstStream 2 2 -1 $wordStart ($wordSectors*512)
     Write-CompoundDirectory 2 $secondStream 2 3 -1 $tableStart 4096
-    $assetStream=if($Picture64){'Data'}else{([string][char]5)+'SummaryInformation'}
+    $assetStream=if($inlinePicture){'Data'}else{([string][char]5)+'SummaryInformation'}
     Write-CompoundDirectory 3 $assetStream 2 -1 -1 $summaryStart 4096
     $wordOffset=($wordStart+1)*512
     $tableOffset=($tableStart+1)*512
@@ -151,13 +154,27 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
     Write-WordI32 $page $textOffset
     Write-WordI32 ($page+4) ($textOffset+2*$storyText.Length)
     $raw[$page+8]=120
-    $raw[$page+240]=if($Deleted){6}elseif($Picture64){9}else{3}
+    $raw[$page+240]=if($Deleted){6}elseif($inlinePicture){9}elseif($FontFamily){7}else{3}
     Write-WordU16 ($page+241) 0x0835
     $raw[$page+243]=[byte]$Bold
     $raw[$page+511]=1
     if($Deleted){Write-WordU16 ($page+244) 0x0800;$raw[$page+246]=1}
-    if($Picture64){Write-WordU16 ($page+244) 0x6a03;Write-WordI32 ($page+246) 0}
-    if($Table){
+    if($inlinePicture){Write-WordU16 ($page+244) 0x6a03;Write-WordI32 ($page+246) 0}
+    if($FontFamily){
+        Write-WordU16 ($page+244) 0x4a4f;Write-WordU16 ($page+246) $FontIndex
+        $fontTable=$tableOffset+1536
+        Write-WordU16 $fontTable ($FontIndex+1)
+        $entry=$fontTable+4
+        for($font=0;$font -le $FontIndex;$font++){
+            $name=if($font -eq $FontIndex){$FontFamily}else{'Outra fonte'}
+            $fontBytes=[Text.Encoding]::Unicode.GetBytes($name+[char]0)
+            $raw[$entry]=[byte](39+$fontBytes.Length)
+            $fontBytes.CopyTo($raw,$entry+40)
+            $entry+=40+$fontBytes.Length
+        }
+        Write-FibPair 15 1536 ($entry-$fontTable)
+    }
+    if($Table -or $TableCellWidth){
         Write-FibPair 13 224 12
         Write-WordI32 ($tableOffset+224) $textOffset
         Write-WordI32 ($tableOffset+228) ($textOffset+2*$storyText.Length)
@@ -171,6 +188,26 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
         Write-WordU16 ($pap+243) 0x2416
         $raw[$pap+245]=1
         $raw[$pap+511]=1
+        if($TableCellWidth){
+            Write-WordI32 ($pap+4) ($textOffset+2*$firstCellLength)
+            Write-WordI32 ($pap+8) ($textOffset+2*($Text.Length-1))
+            Write-WordI32 ($pap+12) ($textOffset+2*$Text.Length)
+            $raw[$pap+16]=120
+            $raw[$pap+29]=120
+            $raw[$pap+42]=150
+            $raw[$pap+300]=30
+            Write-WordU16 ($pap+303) 0x2416
+            $raw[$pap+305]=1
+            Write-WordU16 ($pap+306) 0x2417
+            $raw[$pap+308]=1
+            Write-WordU16 ($pap+309) 0xd608
+            Write-WordU16 ($pap+311) 48
+            $raw[$pap+313]=2
+            Write-WordU16 ($pap+316) $TableCellWidth
+            Write-WordU16 ($pap+318) ($TableCellWidth+900)
+            if($MergedCell){Write-WordU16 ($pap+320) 64}
+            $raw[$pap+511]=3
+        }
     }
     if($ShapeX){
         Write-FibPair 40 256 34
@@ -181,8 +218,50 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
         Write-WordI32 ($tableOffset+276) ($ShapeX+300)
         Write-WordI32 ($tableOffset+280) 600
     }
+    if($InheritedFontHalfPoints){
+        # Default paragraph style inherits the character UPX from its parent.
+        Write-FibPair 1 1024 68
+        $sheet=$tableOffset+1024
+        Write-WordU16 $sheet 18
+        Write-WordU16 ($sheet+2) 2
+        Write-WordU16 ($sheet+4) 10
+        Write-WordU16 ($sheet+20) 20
+        Write-WordU16 ($sheet+24) 17
+        Write-WordU16 ($sheet+26) 2
+        Write-WordU16 ($sheet+36) 2
+        Write-WordU16 ($sheet+42) 24
+        Write-WordU16 ($sheet+44) 4094
+        Write-WordU16 ($sheet+46) 65521
+        Write-WordU16 ($sheet+48) 2
+        Write-WordU16 ($sheet+58) 2
+        Write-WordU16 ($sheet+62) 4
+        Write-WordU16 ($sheet+64) 0x4a43
+        Write-WordU16 ($sheet+66) $InheritedFontHalfPoints
+    }
+    if($AnchoredPicture){
+        function New-OfficeArtFixtureRecord([int]$Id,[int]$Options,[byte[]]$Payload){
+            $record=[byte[]]::new(8+$Payload.Length)
+            [BitConverter]::GetBytes([uint16]$Options).CopyTo($record,0)
+            [BitConverter]::GetBytes([uint16]$Id).CopyTo($record,2)
+            [BitConverter]::GetBytes([int]$Payload.Length).CopyTo($record,4)
+            $Payload.CopyTo($record,8)
+            return ,$record
+        }
+        $png=[Convert]::FromBase64String($Picture64)
+        $tags=[byte[]]::new(17);$tags[16]=255
+        $blip=New-OfficeArtFixtureRecord 0xf01e 0x6e00 ($tags+$png)
+        $store=New-OfficeArtFixtureRecord 0xf007 0x0062 ([byte[]]::new(36)+$blip)
+        $group=New-OfficeArtFixtureRecord 0xf000 15 (New-OfficeArtFixtureRecord 0xf001 31 $store)
+        $shapeHeader=New-OfficeArtFixtureRecord 0xf00a 2 ([BitConverter]::GetBytes($ShapeId)+[byte[]]::new(4))
+        $binding=New-OfficeArtFixtureRecord 0xf00b 19 ([byte[]]@(4,65,1,0,0,0))
+        $shape=New-OfficeArtFixtureRecord 0xf004 15 ($shapeHeader+$binding)
+        $drawing=New-OfficeArtFixtureRecord 0xf002 15 $shape
+        $officeArt=[byte[]]($group+[byte]0+$drawing)
+        Write-FibPair 50 512 $officeArt.Length
+        $officeArt.CopyTo($raw,$tableOffset+512)
+    }
     $assetOffset=($summaryStart+1)*512
-    if($Picture64){
+    if($inlinePicture){
         $png=[Convert]::FromBase64String($Picture64)
         Write-WordI32 $assetOffset (101+$png.Length)
         Write-WordU16 ($assetOffset+4) 68
@@ -283,6 +362,30 @@ Assert-Word ($docLink.text -eq 0 -and $docLink.structure -eq 1 -and $docLink.row
 $docTable=Compare-BcCapturedWord $docA (New-LegacyDocFixture -Text 'Prazo de 12 meses' -Table) -Format doc
 Assert-Word ($docTable.structure -eq 1 -and $docTable.text -eq 0 -and $docTable.rows[0].b -match 'Em tabela') 'DOC paragraph table flag is structural'
 
+$docCells=New-LegacyDocFixture -Text 'Prazo de 12 meses' -TableCellWidth 1600
+$cellOnly=Compare-BcCapturedWord $docCells (New-LegacyDocFixture -Text 'Prazo de 24 meses' -TableCellWidth 1600) -Format doc
+Assert-Word ($cellOnly.text -eq 1 -and $cellOnly.structure -eq 0 -and
+    $cellOnly.rows[0].location -match 'Tabela 1 / Linha 1 / Coluna 1') 'DOC cell text keeps row and column context'
+$geometryOnly=Compare-BcCapturedWord $docCells (New-LegacyDocFixture -Text 'Prazo de 12 meses' -TableCellWidth 2400 -MergedCell) -Format doc
+Assert-Word ($geometryOnly.text -eq 0 -and $geometryOnly.structure -eq 1 -and
+    $geometryOnly.rows[0].b -match '2400 twips' -and $geometryOnly.rows[0].b -match 'Mesclagem vertical: início') 'DOC cell geometry and vertical merge are structural'
+Write-Host 'PASS DOC table cell identity, width and vertical merge'
+
+$inheritedA=New-LegacyDocFixture -Text 'Prazo de 12 meses' -InheritedFontHalfPoints 22
+$inheritedB=New-LegacyDocFixture -Text 'Prazo de 12 meses' -InheritedFontHalfPoints 28
+$inheritedModel=Compare-BcCapturedWord $inheritedA $inheritedB -Format doc
+Assert-Word ($inheritedModel.text -eq 0 -and $inheritedModel.structure -eq 1 -and
+    $inheritedModel.rows[0].a -match '11 pt' -and $inheritedModel.rows[0].b -match '14 pt') ('DOC inherited character style: '+($inheritedModel.diagnostics -join '; '))
+Write-Host 'PASS DOC inherited character style changes without textual differences'
+
+$namedFont=New-LegacyDocFixture -Text 'Prazo de 12 meses' -FontFamily 'Fonte A'
+$renumberedFont=Compare-BcCapturedWord $namedFont (
+    New-LegacyDocFixture -Text 'Prazo de 12 meses' -FontFamily 'Fonte A' -FontIndex 1) -Format doc
+$changedFont=Compare-BcCapturedWord $namedFont (
+    New-LegacyDocFixture -Text 'Prazo de 12 meses' -FontFamily 'Fonte B') -Format doc
+Assert-Word ($renumberedFont.rows.Count -eq 0 -and $changedFont.structure -eq 1 -and $changedFont.text -eq 0 -and
+    $changedFont.rows[0].b -match 'Fonte B') 'DOC font names resolve independently of internal IDs'
+
 $docShapeA=New-LegacyDocFixture -Text 'Rótulo' -ShapeX 100
 $docShapeMove=Compare-BcCapturedWord $docShapeA (New-LegacyDocFixture -Text 'Rótulo' -ShapeX 220) -Format doc
 Assert-Word ($docShapeMove.structure -eq 1 -and $docShapeMove.text -eq 0 -and $docShapeMove.rows[0].b -match 'X: 220; Y: 200; largura: 300') 'DOC shape movement with unchanged visible text'
@@ -298,6 +401,18 @@ $inlinePicture=Compare-BcCapturedWord $inlineDocA $inlineDocB -Format doc
 Assert-Word ($inlinePicture.structure -eq 1 -and $inlinePicture.text -eq 0 -and $inlinePicture.rows[0].a -match '450' -and
     $inlinePicture.rows[0].previewA -ceq $imageA -and $inlinePicture.rows[0].previewB -ceq $imageB) ('Verified legacy inline image diff: '+($inlinePicture.diagnostics -join '; '))
 Write-Host 'PASS DOC inline image content, dimensions and verified bilateral PNG preview'
+
+$anchoredA=New-LegacyDocFixture -Text 'Imagem' -ShapeX 100 -Picture64 $imageA -AnchoredPicture
+$anchoredB=New-LegacyDocFixture -Text 'Imagem' -ShapeX 100 -ShapeId 2000 -Picture64 $imageB -AnchoredPicture
+$anchoredModel=Compare-BcCapturedWord $anchoredA $anchoredB -Format doc
+Assert-Word ($anchoredModel.text -eq 0 -and $anchoredModel.structure -eq 1 -and
+    $anchoredModel.rows[0].location -match 'Forma 1 / Imagem' -and
+    $anchoredModel.rows[0].previewA -ceq $imageA -and $anchoredModel.rows[0].previewB -ceq $imageB) 'DOC floating image is bound to its shape, independent of internal IDs'
+$anchoredMove=Compare-BcCapturedWord $anchoredA (
+    New-LegacyDocFixture -Text 'Imagem' -ShapeX 220 -Picture64 $imageA -AnchoredPicture) -Format doc
+Assert-Word ($anchoredMove.text -eq 0 -and $anchoredMove.structure -eq 1 -and
+    $anchoredMove.rows[0].location -match 'Posicao e dimensoes' -and $anchoredMove.rows[0].previewB -ceq $imageA) 'DOC shape movement keeps image preview'
+Write-Host 'PASS DOC floating image content, shape movement, verified preview and stable IDs'
 
 function New-WordSemanticFixture([int]$ListId=1,[int]$AbstractId=1,[string]$HeaderPart='header1.xml',[string]$HeaderText='Cabeçalho A',
     [string]$CellText='Prazo de 12 meses',[int]$Span=2,[switch]$ExtraRow){
@@ -315,6 +430,19 @@ function New-WordSemanticFixture([int]$ListId=1,[int]$AbstractId=1,[string]$Head
     $parts['word/'+$HeaderPart]='<w:hdr xmlns:w="'+$word+'"><w:p><w:r><w:t>'+$HeaderText+'</w:t></w:r></w:p></w:hdr>'
     New-WordFixtureZip $parts
 }
+function New-WordAlternateFixture([string]$Choice,[string]$Fallback,[switch]$Unknown){
+    $namespace=if($Unknown){'urn:exemplo:desconhecido'}else{'http://schemas.microsoft.com/office/word/2010/wordprocessingShape'}
+    $text='</w:t></w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:cap="'+$namespace+'"><mc:Choice Requires="cap"><w:r><w:t>'+
+        $Choice+'</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:t>'+$Fallback+'</w:t></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t>'
+    New-WordFixture -Text $text
+}
+$alternate=New-WordAlternateFixture 'Visível' 'Reserva A'
+$ignoredFallback=Compare-BcCapturedWord $alternate (New-WordAlternateFixture 'Visível' 'Reserva B')
+Assert-Word ($ignoredFallback.status -ceq 'Disponível' -and $ignoredFallback.rows.Count -eq 0) 'DOCX ignores fallback when the supported choice is used'
+$usedFallback=Compare-BcCapturedWord (New-WordAlternateFixture 'Ignorado' 'Reserva A' -Unknown) (
+    New-WordAlternateFixture 'Ignorado' 'Reserva B' -Unknown)
+Assert-Word ($usedFallback.text -eq 1 -and $usedFallback.structure -eq 0 -and $usedFallback.rows[0].b -ceq 'Reserva B') 'DOCX uses only the compatible fallback'
+
 $semanticA=New-WordSemanticFixture
 $semanticRename=Compare-BcCapturedWord $semanticA (New-WordSemanticFixture -ListId 15 -AbstractId 22 -HeaderPart 'header9.xml')
 Assert-Word ($semanticRename.rows.Count -eq 0 -and $semanticRename.status -ceq 'Disponível') ('Renumbered lists or moved header parts generated a false change: '+($semanticRename.diagnostics -join '; '))

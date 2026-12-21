@@ -43,6 +43,33 @@ function Get-BcWordStyleChain($Styles,[string]$Id,$Ns,$Warnings) {
 function Format-BcWordProperties($Map) {
     (@($Map.Keys | Sort-Object | ForEach-Object {$_ + ': ' + $Map[$_]}) -join "`n")
 }
+function Select-BcWordMarkupBranch($Document,$Namespaces,$Warnings,[Threading.CancellationToken]$Token) {
+    $supported=@(
+        'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+        'http://schemas.openxmlformats.org/drawingml/2006/main',
+        'http://schemas.openxmlformats.org/drawingml/2006/picture',
+        'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing',
+        'http://schemas.microsoft.com/office/word/2010/wordprocessingShape',
+        'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup'
+    )
+    foreach($alternate in @($Document.SelectNodes('//mc:AlternateContent',$Namespaces))){
+        $Token.ThrowIfCancellationRequested()
+        if($alternate.SelectSingleNode('ancestor::*[last()]') -ne $Document.DocumentElement){continue}
+        $selected=$null
+        foreach($choice in $alternate.SelectNodes('mc:Choice',$Namespaces)){
+            $required=$choice.GetAttribute('Requires').Trim()
+            if(-not $required){continue}
+            $unknown=@($required -split '\s+' | Where-Object { $choice.GetNamespaceOfPrefix($_) -cnotin $supported })
+            if(-not $unknown.Count){$selected=$choice;break}
+        }
+        if($null -eq $selected){$selected=$alternate.SelectSingleNode('mc:Fallback',$Namespaces)}
+        if($null -eq $selected){[void]$Warnings.Add('Conteúdo alternativo sem representação compatível.')}
+        foreach($branch in @($alternate.ChildNodes)){
+            if($branch -ne $selected){[void]$alternate.RemoveChild($branch)}
+        }
+    }
+}
+
 function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$Token,[string]$Side) {
     if([CentralBC.Comparator.LegacyWord]::IsEncryptedOpenXml($Bytes,16MB,$Token)){
         throw 'DOCX criptografado ou protegido por senha de abertura.'
@@ -66,6 +93,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
         $ns.AddNamespace('w',$word);$ns.AddNamespace('r',$rel)
         $ns.AddNamespace('wp','http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing')
         $ns.AddNamespace('a','http://schemas.openxmlformats.org/drawingml/2006/main')
+        $ns.AddNamespace('mc','http://schemas.openxmlformats.org/markup-compatibility/2006')
         $warnings=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $blocks=[Collections.Generic.List[object]]::new()
         $facts=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
@@ -156,6 +184,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
             }catch{[void]$warnings.Add('Metadados administrativos incompletos.')}
         }
 
+        foreach($story in $parts){ Select-BcWordMarkupBranch $story.doc $ns $warnings $Token }
         $partCounts=@{}
         foreach($story in $parts){
             $Token.ThrowIfCancellationRequested()
@@ -344,7 +373,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                 [void]$warnings.Add('O documento contém objetos legados, conteúdo vinculado ou controles com interpretação limitada.')
             }
         }
-        [pscustomobject]@{blocks=$blocks.ToArray();facts=$facts;metadata=$metadata;warnings=@($warnings)}
+        [pscustomobject]@{blocks=$blocks.ToArray();facts=$facts;factPreviews=$null;metadata=$metadata;warnings=@($warnings)}
     } finally {$package.archive.Dispose()}
 }
 
@@ -481,7 +510,13 @@ function Compare-BcWordInventory($A,$B,[Threading.CancellationToken]$Token) {
         foreach($key in $keys){
             $vA=if($mapA -and $mapA.ContainsKey($key)){[string]$mapA[$key]}else{$null}
             $vB=if($mapB -and $mapB.ContainsKey($key)){[string]$mapB[$key]}else{$null}
-            if($vA -cne $vB){$rows.Add((New-BcWordRow $category 'Alterado' $key $vA $vB))}
+            if($vA -cne $vB){
+                if($dimension -eq 'facts'){
+                    $previewA=if($A.factPreviews -and $A.factPreviews.ContainsKey($key)){$A.factPreviews[$key]}
+                    $previewB=if($B.factPreviews -and $B.factPreviews.ContainsKey($key)){$B.factPreviews[$key]}
+                    Add-BcWordStructuralRow $rows 'Alterado' $key $vA $vB $previewA $previewB
+                }else{$rows.Add((New-BcWordRow $category 'Alterado' $key $vA $vB))}
+            }
         }
     }
     $rows.ToArray()
@@ -518,7 +553,9 @@ function Compare-BcCapturedWord {
                         $blockCount++
                         if($blockCount -gt 12000){throw 'Limite de parágrafos do DOC excedido.'}
                         $index++
-                        [pscustomobject]@{location=$label+' / parágrafo '+$index;story=$label;text=$paragraph.Text;format=$paragraph.Format;runs=@($paragraph.Runs);objects=$paragraph.Objects;preview=$paragraph.Preview}
+                        $location=if($paragraph.TableLocation){$label+' / '+$paragraph.TableLocation+' / parágrafo '+$index}
+                            else{$label+' / parágrafo '+$index}
+                        [pscustomobject]@{location=$location;story=$label;text=$paragraph.Text;format=$paragraph.Format;runs=@($paragraph.Runs);objects=$paragraph.Objects;preview=$paragraph.Preview}
                     }
                 })
                 $legacyFacts=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
@@ -526,7 +563,7 @@ function Compare-BcCapturedWord {
                     $last=$key.LastIndexOf(' / ',[StringComparison]::Ordinal)
                     $legacyFacts[$key]=($key.Substring($last+3)+' = '+$legacy.Sections[$key])
                 }
-                $sides[$side]=[pscustomobject]@{blocks=$legacyBlocks;facts=$legacyFacts;metadata=$legacyMetadata;
+                $sides[$side]=[pscustomobject]@{blocks=$legacyBlocks;facts=$legacyFacts;factPreviews=$legacy.ShapePreviews;metadata=$legacyMetadata;
                     warnings=@($legacy.Diagnostics)+@('DOC legado: propriedades e objetos sem interpretação integral; evidência parcial.')}
             }else{$sides[$side]=Read-BcWordSide $bytes $limits $Token $side}
             foreach($warning in $sides[$side].warnings){$diagnostics.Add($side+': '+$warning)}
