@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Threading;
 
@@ -10,6 +11,7 @@ namespace CentralBC.Comparator {
         public string Label {get;internal set;}
         public string Text {get;internal set;}
         public bool Administrative {get;internal set;}
+        public int? ReferenceCharacter {get;internal set;}
         public LegacyWordParagraph[] Paragraphs {get;internal set;}
     }
     public sealed class LegacyWordParagraph {
@@ -128,14 +130,17 @@ namespace CentralBC.Comparator {
                     recordEnd=OfficeArtEnd(source,record,recordEnd);
                 }
                 int type=U16(source,record+2);
-                if(type!=0xf01e && type!=0xf01d && type!=0xf02a)return null;
-                string format=type==0xf01e?"PNG":"JPEG";
+                if(type==0xf01a || type==0xf01b)return ReadMetafile(source,record,recordEnd,type);
+                if(type!=0xf01e && type!=0xf01d && type!=0xf02a && type!=0xf01f && type!=0xf029)return null;
+                string format=type==0xf01e?"PNG":type==0xf01f?"DIB":type==0xf029?"TIFF":"JPEG";
                 for(int tags=17;tags<=33;tags+=16){
                     int content=record+8+tags,contentLength=recordEnd-content;
                     if(contentLength<8 || contentLength>contentBudget)continue;
                     bool signature=type==0xf01e?
                         source[content]==137&&source[content+1]==80&&source[content+2]==78&&source[content+3]==71&&
                         source[content+4]==13&&source[content+5]==10&&source[content+6]==26&&source[content+7]==10:
+                        type==0xf01f?(I32(source,content)==12 || I32(source,content)==40 || I32(source,content)==108 || I32(source,content)==124):
+                        type==0xf029?(I32(source,content)==0x002a4949 || I32(source,content)==0x2a004d4d):
                         source[content]==255&&source[content+1]==216&&source[content+2]==255;
                     if(!signature)continue;
                     var bytes=new byte[contentLength];
@@ -151,6 +156,43 @@ namespace CentralBC.Comparator {
                     return picture;
                 }
                 return null;
+            }
+            private DocumentPicture ReadMetafile(byte[] source,int record,int end,int type){
+                const int headerLength=34;
+                int instance=U16(source,record)>>4;
+                int baseInstance=type==0xf01a?0x3d4:0x216;
+                if(instance!=baseInstance && instance!=baseInstance+1)return null;
+                int header=record+8+(instance==baseInstance?16:32);
+                Require(header<=end-headerLength,"Truncated DOC metafile header.");
+                int length=I32(source,header),stored=I32(source,header+28);
+                int content=header+headerLength;
+                Require(length>0 && length<=contentBudget && stored==end-content,"Invalid DOC metafile size.");
+                byte[] bytes=new byte[length];
+                token.ThrowIfCancellationRequested();
+                if(source[header+32]==254){
+                    Require(stored==length,"Invalid uncompressed DOC metafile size.");
+                    Buffer.BlockCopy(source,content,bytes,0,length);
+                }else if(source[header+32]==0){
+                    // OfficeArt uses zlib framing. DeflateStream on Windows PowerShell expects its payload.
+                    Require(stored>=6 && (source[content]&15)==8 &&
+                        ((source[content]<<8)+source[content+1])%31==0 && (source[content+1]&32)==0,"Invalid DOC metafile compression header.");
+                    using(var stream=new MemoryStream(source,content+2,stored-6,false))
+                    using(var deflate=new DeflateStream(stream,CompressionMode.Decompress)){
+                        int read=0;
+                        while(read<length){
+                            token.ThrowIfCancellationRequested();
+                            int count=deflate.Read(bytes,read,Math.Min(65536,length-read));
+                            Require(count>0,"Truncated DOC metafile.");
+                            read+=count;
+                        }
+                        Require(deflate.ReadByte()==-1,"DOC metafile exceeded declared size.");
+                    }
+                }else return null;
+                Require(type==0xf01a?length>=88 && I32(bytes,0)==1 && I32(bytes,40)==0x464d4520:
+                    length>=18 && (I32(bytes,0)==unchecked((int)0x9ac6cdd7) || U16(bytes,2)==9),"Invalid DOC metafile signature.");
+                contentBudget-=length;
+                string format=type==0xf01a?"EMF":"WMF";
+                return new DocumentPicture{Evidence="Imagem "+format+" SHA-256: "+ZipIntegrity.Sha256(bytes)};
             }
         }
         private static int OfficeArtEnd(byte[] source,int start,int limit){
@@ -379,6 +421,11 @@ namespace CentralBC.Comparator {
                 // of CPs relative to the start of their respective story.
                 if(IsStoryBoundaryTable(boundaries,length,index==2)){
                     int count=boundaries.Length/4-1;
+                    int[] references=null;
+                    if(index==1 || index==5){
+                        try{references=ReadNoteReferences(ReadFibTable(word,table,pairs,index==1?2:46),lengths[0]);}
+                        catch(InvalidDataException){diagnostics.Add("DOC: referencias de nota invalidas.");}
+                    }
                     if(index==2 && I32(boundaries,count*4)>length)count--; // terminal header PLC sentinel
                     for(int part=0;part<count;part++){
                         int first=I32(boundaries,part*4),last=Math.Min(length,I32(boundaries,(part+1)*4));
@@ -391,6 +438,7 @@ namespace CentralBC.Comparator {
                             label=roles[contentIndex%6]+" / secao "+(contentIndex/6+1);
                         }
                         AddStory(stories,label,story.Substring(first,last-first),index==4,start+first,characterSpans,paragraphSpans,pictures,styles,token);
+                        if(references!=null && part<references.Length)stories[stories.Count-1].ReferenceCharacter=references[part];
                     }
                 }else{
                     if(indexes[index]>=0)diagnostics.Add("DOC: regioes agrupadas, sem indice individual de "+labels[index]+".");
@@ -656,6 +704,19 @@ namespace CentralBC.Comparator {
                     right-left,horizontal,vertical);
             }
             return geometry;
+        }
+        private static int[] ReadNoteReferences(byte[] plc,int bodyLength){
+            if(plc.Length==0)return null;
+            Require(plc.Length>=4 && (plc.Length-4)%6==0 && plc.Length<=4+6*12000,"Invalid DOC note reference table.");
+            var references=new int[(plc.Length-4)/6];
+            int previous=-1;
+            for(int i=0;i<references.Length;i++){
+                int cp=I32(plc,i*4);
+                Require(cp>previous && cp<bodyLength,"Invalid DOC note reference character position.");
+                references[i]=cp+1;
+                previous=cp;
+            }
+            return references;
         }
         private static bool IsStoryBoundaryTable(byte[] bytes,int limit,bool header){
             if(bytes.Length<8 || bytes.Length%4!=0 || I32(bytes,0)!=0 || bytes.Length/4>12001)return false;

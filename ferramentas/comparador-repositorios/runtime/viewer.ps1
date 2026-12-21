@@ -2290,10 +2290,8 @@ function Show-BcComparisonViewer {
         $tone=if($Side -ceq 'A'){'Remove'}else{'Add'}
         if($Row.category -eq 'Texto' -and $Row.a -and $Row.b -and $Row.a -cne $Row.b -and
             $Row.a.Length+$Row.b.Length -lt 8000 -and ($Row.a+$Row.b) -notmatch '[\r\n]'){
-            $diff=[CentralBC.Comparator.ExactText]::Compare($Row.a,$Row.b,2,64000)
-            $line=if($Side -ceq 'A'){$diff.Rows|Where-Object Kind -CEQ 'Remove'|Select-Object -First 1}
-                else{$diff.Rows|Where-Object Kind -CEQ 'Add'|Select-Object -First 1}
-            if($line -and $line.ChangedSpans.Count){return Get-BcDisplaySegments $literal $literal.Length $line.ChangedSpans $tone}
+            $spans=[CentralBC.Comparator.WordAlignment]::WordSpans($Row.a,$Row.b,$Side -ceq 'A')
+            if($spans.Count){return Get-BcDisplaySegments $literal $literal.Length $spans $tone}
         }
         [pscustomobject]@{text=$literal;tone=$tone}
     }

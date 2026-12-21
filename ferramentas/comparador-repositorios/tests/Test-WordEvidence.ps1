@@ -57,8 +57,8 @@ function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[stri
     })
 }
 function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Note='',[string]$Header='',
-    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml,[int]$TableCellWidth=0,[switch]$MergedCell,[switch]$AnchoredPicture,[int]$InheritedFontHalfPoints=0,[string]$FontFamily='',[int]$FontIndex=0){
-    $inlinePicture=$Picture64 -and -not $AnchoredPicture
+    [string]$Comment='',[int]$Margin=1134,[bool]$Bold=$false,[string]$Author='Autor A',[switch]$Deleted,[switch]$Table,[int]$ShapeX=0,[int]$ShapeId=1000,[string]$Picture64='',[switch]$EncryptedOpenXml,[int]$TableCellWidth=0,[switch]$MergedCell,[switch]$AnchoredPicture,[int]$InheritedFontHalfPoints=0,[string]$FontFamily='',[int]$FontIndex=0,[int]$WmfMapMode=0){
+    $inlinePicture=($Picture64 -and -not $AnchoredPicture) -or $WmfMapMode
     if($inlinePicture){$Text+=[char]1}
     $firstCellLength=$Text.Length+1
     if($TableCellWidth){$Text+=([string][char]7)+'Outra célula'+[char]7+[char]7}
@@ -126,6 +126,9 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
         Write-WordI32 ($wordOffset+158+8*$Index) $Lcb
     }
     if($Note){
+        Write-FibPair 2 320 10
+        Write-WordI32 ($tableOffset+320) 2
+        Write-WordI32 ($tableOffset+324) $Text.Length
         Write-FibPair 3 64 8
         Write-WordI32 ($tableOffset+64) 0
         Write-WordI32 ($tableOffset+68) $Note.Length
@@ -262,8 +265,22 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
     }
     $assetOffset=($summaryStart+1)*512
     if($inlinePicture){
-        $png=[Convert]::FromBase64String($Picture64)
-        Write-WordI32 $assetOffset (101+$png.Length)
+        $blipPayload=if($WmfMapMode){
+            # METAHEADER followed by META_SETMAPMODE and META_EOF.
+            $metafile=[Collections.Generic.List[byte]]::new()
+            foreach($value in @(1,9,768,16,0,0,4,0,0,4,0,259,$WmfMapMode,3,0,0)){
+                $metafile.AddRange([BitConverter]::GetBytes([uint16]$value))
+            }
+            $metaHeader=[byte[]]::new(50)
+            [BitConverter]::GetBytes([int]$metafile.Count).CopyTo($metaHeader,16)
+            [BitConverter]::GetBytes([int]$metafile.Count).CopyTo($metaHeader,44)
+            $metaHeader[48]=254;$metaHeader[49]=254
+            ,([byte[]]($metaHeader+$metafile.ToArray()))
+        }else{
+            $tags=[byte[]]::new(17);$tags[16]=255
+            ,([byte[]]($tags+[Convert]::FromBase64String($Picture64)))
+        }
+        Write-WordI32 $assetOffset (84+$blipPayload.Length)
         Write-WordU16 ($assetOffset+4) 68
         Write-WordU16 ($assetOffset+6) 100
         Write-WordU16 ($assetOffset+28) 450
@@ -272,11 +289,15 @@ function New-LegacyDocFixture([string]$Text,[bool]$Protected=$false,[string]$Not
         Write-WordU16 ($assetOffset+34) 1000
         Write-WordU16 ($assetOffset+68) 15
         Write-WordU16 ($assetOffset+70) 0xf004
-        Write-WordU16 ($assetOffset+76) 0x6e00
-        Write-WordU16 ($assetOffset+78) 0xf01e
-        Write-WordI32 ($assetOffset+80) (17+$png.Length)
-        $raw[$assetOffset+100]=255
-        $png.CopyTo($raw,$assetOffset+101)
+        if($WmfMapMode){
+            Write-WordU16 ($assetOffset+76) 0x2160
+            Write-WordU16 ($assetOffset+78) 0xf01b
+        }else{
+            Write-WordU16 ($assetOffset+76) 0x6e00
+            Write-WordU16 ($assetOffset+78) 0xf01e
+        }
+        Write-WordI32 ($assetOffset+80) $blipPayload.Length
+        $blipPayload.CopyTo($raw,$assetOffset+84)
     }else{
         $authorBytes=[Text.Encoding]::Unicode.GetBytes($Author+[char]0)
         Write-WordU16 $assetOffset 65534;Write-WordI32 ($assetOffset+24) 1;Write-WordI32 ($assetOffset+44) 48
@@ -330,6 +351,25 @@ Assert-Word ((Compare-BcCapturedWord -A $docA -HasB $false -Format doc).text -eq
 Assert-Word ((Compare-BcCapturedWord $docA ([byte[]]@(1,2,3)) -Format doc).rows.Count -eq 0) 'Corrupt DOC does not create evidence of equality'
 Write-Host 'PASS DOC legacy piece table, encrypted and corrupt DOC rejection, unilateral evidence and nested ZIP'
 
+function New-WordNoteFixture([int]$Id,[string]$Note,[switch]$Broken){
+    $w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+    $r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    $reference=if($Broken){$Id+1}else{$Id}
+    New-WordFixtureZip @{
+        '[Content_Types].xml'='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>'
+        '_rels/.rels'='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="doc" Type="'+$r+'/officeDocument" Target="word/document.xml"/></Relationships>'
+        'word/_rels/document.xml.rels'='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="'+$r+'/footnotes" Target="footnotes.xml"/></Relationships>'
+        'word/document.xml'='<w:document xmlns:w="'+$w+'"><w:body><w:p><w:r><w:t>Texto</w:t><w:footnoteReference w:id="'+$reference+'"/></w:r></w:p></w:body></w:document>'
+        'word/footnotes.xml'='<w:footnotes xmlns:w="'+$w+'"><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:id="'+$Id+'"><w:p><w:r><w:footnoteRef/><w:t>'+$Note+'</w:t></w:r></w:p></w:footnote></w:footnotes>'
+    }
+}
+$noteA=New-WordNoteFixture 1 'Primeira nota'
+$noteDiff=Compare-BcCapturedWord $noteA (New-WordNoteFixture 3 'Segunda nota')
+Assert-Word ($noteDiff.text -eq 1 -and $noteDiff.structure -eq 0 -and $noteDiff.rows[0].location -match 'referência em Corpo 1 / parágrafo 1') 'DOCX notes keep reference context independently of XML IDs'
+Assert-Word ((Compare-BcCapturedWord $noteA (New-WordNoteFixture 3 'Primeira nota')).rows.Count -eq 0) 'Note renumbering is equivalent'
+Assert-Word ((Compare-BcCapturedWord $noteA (New-WordNoteFixture 3 'Primeira nota' -Broken)).status -ceq 'Incompleto') 'Unresolved note reference is diagnosed'
+Write-Host 'PASS DOCX note reference, meaningful content change, identifier normalization and dangling reference'
+
 $drawingBase=New-WordDrawingFixture
 $geometry=Compare-BcCapturedWord $drawingBase (New-WordDrawingFixture -X 92000)
 Assert-Word ($geometry.text -eq 0 -and $geometry.structure -eq 1 -and $geometry.rows[0].previewA -and $geometry.rows[0].previewB) ('Position and verified PNG preview: '+($geometry.diagnostics -join '; '))
@@ -351,6 +391,7 @@ $authorOnly=Compare-BcCapturedWord $docA (New-LegacyDocFixture -Text 'Prazo de 1
 Assert-Word ($authorOnly.metadata -eq 1 -and $authorOnly.structure -eq 0 -and $authorOnly.text -eq 0) 'DOC author is administrative'
 $legacyMixed=Compare-BcCapturedWord $docA (New-LegacyDocFixture -Text 'Prazo de 24 meses' -Bold $true) -Format doc
 Assert-Word (@(Select-BcWordEvidence $legacyMixed 'Texto').Count -eq 1 -and @(Select-BcWordEvidence $legacyMixed 'Estrutura').Count -eq 1) 'DOC mixed changes use shared modes'
+Assert-Word (@($regions.rows|Where-Object {$_.location -match 'referência no caractere 3 do corpo'}).Count -eq 1) 'DOC footnote reference preserves body CP'
 Write-Host 'PASS DOC auxiliary stories, notes, comments, headers, SEPX margins, CHPX formatting, summary metadata and shared modes'
 
 $revisionView=[CentralBC.Comparator.LegacyWord]::Observe((New-LegacyDocFixture -Text 'Rascunho excluído' -Deleted),16MB,[Threading.CancellationToken]::None)
@@ -414,6 +455,13 @@ Assert-Word ($anchoredMove.text -eq 0 -and $anchoredMove.structure -eq 1 -and
     $anchoredMove.rows[0].location -match 'Posicao e dimensoes' -and $anchoredMove.rows[0].previewB -ceq $imageA) 'DOC shape movement keeps image preview'
 Write-Host 'PASS DOC floating image content, shape movement, verified preview and stable IDs'
 
+$wmfA=New-LegacyDocFixture -Text 'Metarquivo' -WmfMapMode 1
+$wmfB=New-LegacyDocFixture -Text 'Metarquivo' -WmfMapMode 8
+$vectorDiff=Compare-BcCapturedWord $wmfA $wmfB -Format doc
+Assert-Word ($vectorDiff.structure -eq 1 -and $vectorDiff.text -eq 0 -and
+    $vectorDiff.rows[0].a -match 'Imagem WMF SHA-256:' -and -not $vectorDiff.rows[0].previewA) 'DOC WMF difference is preserved without a native preview'
+Write-Host 'PASS DOC metafile payload evidence without rendering'
+
 function New-WordSemanticFixture([int]$ListId=1,[int]$AbstractId=1,[string]$HeaderPart='header1.xml',[string]$HeaderText='Cabeçalho A',
     [string]$CellText='Prazo de 12 meses',[int]$Span=2,[switch]$ExtraRow){
     $word='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
@@ -452,6 +500,7 @@ $mergedCell=Compare-BcCapturedWord $semanticA (New-WordSemanticFixture -CellText
 Assert-Word ($mergedCell.text -eq 1 -and $mergedCell.structure -eq 1 -and $mergedCell.rows[0].location -match 'Tabela 1 / Linha 1 / Coluna 1') 'Merged table geometry and literal cell text'
 $rowInsertion=Compare-BcCapturedWord $semanticA (New-WordSemanticFixture -ExtraRow)
 Assert-Word ($rowInsertion.text -eq 1 -and @($rowInsertion.rows|Where-Object { $_.category -eq 'Texto' -and $_.b -eq 'Linha nova' }).Count -eq 1) 'Inserted row preserves alignment of unchanged paragraph'
+Assert-Word ($rowInsertion.structure -eq 0) 'Insertion does not shift the properties of the following merged cell'
 Write-Host 'PASS DOC revisions, fields, hyperlinks and table flags; DOCX list normalization, headers, merged cells and inserted rows'
 
 $moveContext=@('Contexto A','Contexto B')
@@ -464,6 +513,43 @@ foreach($moves in @($moveDocx,$moveDoc)){
     Assert-Word (@($moves.rows|Where-Object {$_.category -ceq 'Texto' -and $_.change -ceq 'Deslocado' -and $_.a -ceq 'Destino único'}).Count -eq 1) 'Unique Word block displacement'
 }
 Write-Host 'PASS unique DOCX and DOC displacement using the shared alignment'
+
+$repeatText='Cláusula padrão para todos os contratos'
+$editedRepeat='Cláusula padrão para todos os aditivos'
+$original='Revisar o prazo mensal do contrato em 12 meses'
+$modified='Revisar o prazo mensal do contrato em 24 meses'
+$anchor1='Referência inicial do documento'
+$anchor2='Encerramento da primeira parte'
+$anchor3='Encerramento da segunda parte'
+$anchor4='Apêndice com informações adicionais'
+foreach($format in @('docx','doc')){
+    function New-WordAlignmentFixture([string[]]$Paragraphs){
+        if($format -ceq 'doc'){
+            return ,(New-LegacyDocFixture -Text ($Paragraphs -join [string][char]13))
+        }
+        return ,(New-WordFixture -Text $Paragraphs[0] -ContextParagraphs @($Paragraphs|Select-Object -Skip 1))
+    }
+    $repeatA=New-WordAlignmentFixture @($anchor1,$repeatText,$anchor2,$repeatText,$anchor3)
+    $repeatB=New-WordAlignmentFixture @($anchor1,$repeatText,$anchor2,$editedRepeat,$anchor3)
+    $aligned=Compare-BcCapturedWord $repeatA $repeatB -Format $format
+    Assert-Word ($aligned.text -eq 1 -and $aligned.rows[0].location -match 'parágrafo 4' -and
+        $aligned.rows[0].change -ceq 'Substituído') ('Repeated occurrence ' + $format)
+    $identical=Compare-BcCapturedWord $repeatA $repeatA -Format $format
+    Assert-Word ($identical.rows.Count -eq 0) ('Identical repetitions ' + $format)
+    $moveA=New-WordAlignmentFixture @($anchor1,$original,$anchor2,$anchor3,$anchor4)
+    $moveB=New-WordAlignmentFixture @($anchor1,$anchor2,$anchor3,$modified,$anchor4)
+    $aligned=Compare-BcCapturedWord $moveA $moveB -Format $format
+    Assert-Word ($aligned.text -eq 1 -and $aligned.rows[0].change -ceq 'Deslocado' -and
+        $aligned.rows[0].a -ceq $original -and $aligned.rows[0].b -ceq $modified) ('Moved and edited ' + $format)
+    $long=@($anchor1)+(@($repeatText)*350)+@($anchor4)
+    $longA=New-WordAlignmentFixture $long
+    $long[175]=$editedRepeat
+    $longB=New-WordAlignmentFixture $long
+    Assert-Word ((Compare-BcCapturedWord $longA $longB -Format $format).text -eq 1) ('Long repeated document ' + $format)
+}
+$wholeWord=[CentralBC.Comparator.WordAlignment]::WordSpans('Prazo trimestral','Prazo semestral',$true)
+Assert-Word ($wholeWord.Count -eq 1 -and $wholeWord[0].Start -eq 6 -and $wholeWord[0].Length -eq 10) 'Inline highlight retains the whole edited word'
+Write-Host 'PASS repeated occurrence, moved-and-edited blocks, long repeated documents and word-level highlights'
 
 # Build both sides before timing to exclude fixture generation from extraction.
 $process=[Diagnostics.Process]::GetCurrentProcess()
