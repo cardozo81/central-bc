@@ -1,0 +1,480 @@
+﻿# WordprocessingML evidence. Reuses the verified OPC package reader used by Excel.
+function Test-BcWordPath([string]$Path) {
+    [IO.Path]::GetExtension($Path) -iin @('.doc','.docx')
+}
+function New-BcWordLimits {
+    @{MaxZipEntries=4096;MaxZipEntryBytes=16MB;MaxZipTotalBytes=64MB;MaxXmlBytes=8MB;MaxXmlCharacters=8MB;ZipBudget=@{entriesA=4096;entriesB=4096;bytesA=96MB;bytesB=96MB}}
+}
+function Get-BcWordPropertyText($Node) {
+    if ($null -eq $Node) { return }
+    foreach ($attribute in @($Node.Attributes | Sort-Object LocalName)) {
+        if ($attribute.LocalName -notmatch '^(rsid|paraId|textId|id$)' -and $attribute.NamespaceURI -ne 'http://www.w3.org/2000/xmlns/') {
+            '{0} = {1}' -f ($Node.LocalName+'.'+$attribute.LocalName),$attribute.Value
+        }
+    }
+    $children=@($Node.ChildNodes | Where-Object {$_ -is [Xml.XmlElement] -and $_.LocalName -notmatch '(Change$|^rStyle$|^pStyle$)'})
+    if ($Node.LocalName -notin @('tblGrid','cols','tabs')) { $children=@($children | Sort-Object LocalName) }
+    if (-not $Node.Attributes.Count -and -not $children.Count) { $Node.LocalName }
+    foreach ($child in $children) {
+        foreach ($property in @(Get-BcWordPropertyText $child)) { $Node.LocalName+'/'+$property }
+    }
+}
+function Add-BcWordProperties($Map,$Node) {
+    foreach($property in @(Get-BcWordPropertyText $Node)){
+        $separator=$property.IndexOf(' = ',[StringComparison]::Ordinal)
+        if($separator -lt 0){$Map[$property]='sim'}
+        else{$Map[$property.Substring(0,$separator)]=$property.Substring($separator+3)}
+    }
+}
+function Get-BcWordStyleChain($Styles,[string]$Id,$Ns,$Warnings) {
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $chain=[Collections.Generic.Stack[object]]::new()
+    while($Id){
+        if(-not $seen.Add($Id) -or $seen.Count -gt 32 -or -not $Styles.ContainsKey($Id)){
+            [void]$Warnings.Add('Estilo herdado indisponível ou cíclico.');break
+        }
+        $style=$Styles[$Id]
+        $chain.Push($style)
+        $base=$style.SelectSingleNode('w:basedOn',$Ns)
+        $Id=if($base){$base.GetAttribute('val',$Ns.LookupNamespace('w'))}else{''}
+    }
+    $chain.ToArray()
+}
+function Format-BcWordProperties($Map) {
+    (@($Map.Keys | Sort-Object | ForEach-Object {$_ + ': ' + $Map[$_]}) -join "`n")
+}
+function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$Token,[string]$Side) {
+    $package=Open-BcComparisonPackage $Bytes $Limits.MaxZipEntries $Limits.MaxZipEntryBytes $Limits.MaxZipTotalBytes $Limits.ZipBudget $Side $Token
+    try {
+        $word='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+        $rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+        $types=Read-BcWorkbookXml $package '[Content_Types].xml' $Limits $Token
+        $rootRels=Get-BcWorkbookRels (Read-BcWorkbookXml $package '_rels/.rels' $Limits $Token) ''
+        $office=@($rootRels.Values | Where-Object type -CEQ ($rel+'/officeDocument'))
+        if($office.Count -ne 1){throw 'O pacote deve conter uma relação única de documento Word.'}
+        $main=Get-BcWorkbookRelatedPart $office[0] 'officeDocument'
+        $mainType=@($types.DocumentElement.ChildNodes | Where-Object {
+            $_ -is [Xml.XmlElement] -and $_.LocalName -ceq 'Override' -and $_.GetAttribute('PartName') -ceq ('/'+$main) -and
+              $_.GetAttribute('ContentType') -ceq 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'})
+        if($mainType.Count -ne 1){throw 'Tipo de documento DOCX não reconhecido ou ambíguo.'}
+        $doc=Read-BcWorkbookXml $package $main $Limits $Token
+        if($doc.DocumentElement.NamespaceURI -cne $word -or $doc.DocumentElement.LocalName -cne 'document'){throw 'WordprocessingML não reconhecido.'}
+        $ns=[Xml.XmlNamespaceManager]::new($doc.NameTable)
+        $ns.AddNamespace('w',$word);$ns.AddNamespace('r',$rel)
+        $ns.AddNamespace('wp','http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing')
+        $ns.AddNamespace('a','http://schemas.openxmlformats.org/drawingml/2006/main')
+        $warnings=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $blocks=[Collections.Generic.List[object]]::new()
+        $facts=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+        $metadata=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+        $styles=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+        $assets=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+        $parts=[Collections.Generic.List[object]]::new()
+        $parts.Add([pscustomobject]@{name=$main;label='Corpo';doc=$doc})
+
+        function Get-BcWordPartRels([string]$Part){
+            $slash=$Part.LastIndexOf('/')
+            $path=if($slash -ge 0){$Part.Substring(0,$slash+1)+'_rels/'+$Part.Substring($slash+1)+'.rels'}else{'_rels/'+$Part+'.rels'}
+            if($package.index.ContainsKey($path)){return ,(Get-BcWorkbookRels (Read-BcWorkbookXml $package $path $Limits $Token) $Part)}
+            return ,([Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal))
+        }
+
+        $rels=Get-BcWordPartRels $main
+        $defaults=$null;$defaultStyle='';$textUnits=0
+        $loadedParts=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        [void]$loadedParts.Add($main)
+        foreach($entry in @($rels.Values | Sort-Object type,target)){
+            $kind=$entry.type.Substring($entry.type.LastIndexOf('/')+1)
+            if($kind -notin @('styles','header','footer','footnotes','endnotes','comments','numbering','settings','theme')){continue}
+            try{
+                $part=Get-BcWorkbookRelatedPart $entry $kind
+                if(-not $loadedParts.Add($part)){continue}
+                if($loadedParts.Count -gt 256){throw 'Limite de partes documentais.'}
+                $partDoc=Read-BcWorkbookXml $package $part $Limits $Token
+            }
+            catch{[void]$warnings.Add(('Parte '+$kind+' indisponível.'));continue}
+            switch($kind){
+                'styles' {
+                    $defaults=$partDoc.SelectSingleNode('/w:styles/w:docDefaults',$ns)
+                    foreach($style in $partDoc.SelectNodes('/w:styles/w:style',$ns)){
+                        $id=$style.GetAttribute('styleId',$word)
+                        if(-not $id -or $styles.ContainsKey($id)){[void]$warnings.Add('Identificador de estilo ausente ou repetido.');continue}
+                        $styles.Add($id,$style)
+                        if($style.GetAttribute('default',$word) -in @('1','true') -and $style.GetAttribute('type',$word) -eq 'paragraph'){$defaultStyle=$id}
+                    }
+                }
+                {$_ -in @('header','footer','footnotes','endnotes')} {
+                    $label=switch($kind){'header'{'Cabeçalho'} 'footer'{'Rodapé'} 'footnotes'{'Notas de rodapé'} 'endnotes'{'Notas finais'}}
+                    # Header/footer attachment is described separately by section.
+                    $parts.Add([pscustomobject]@{name=$part;label=$label;doc=$partDoc})
+                }
+                'comments' {
+                    $metadata['Comentários registrados']=(@($partDoc.SelectNodes('//w:comment',$ns) | ForEach-Object {
+                        $_.GetAttribute('author',$word)+': '+(@($_.SelectNodes('.//w:t',$ns)|ForEach-Object InnerText) -join '')
+                    }) -join "`n")
+                }
+                'numbering' {
+                    # Compare list templates independently of their numeric IDs.
+                    $templates=@(foreach($definition in $partDoc.SelectNodes('//w:abstractNum',$ns)){
+                        (@($definition.SelectNodes('w:lvl',$ns)|ForEach-Object {Get-BcWordPropertyText $_}) -join '; ')
+                    })
+                    $facts['Modelos de listas']=(@($templates|Sort-Object -Unique) -join "`n")
+                }
+                'settings' {
+                    if($partDoc.SelectSingleNode('//w:documentProtection',$ns)){[void]$warnings.Add('Documento com proteção registrada.')}
+                }
+                'theme' {
+                    $themeText=@($partDoc.SelectNodes('//*[local-name()="clrScheme" or local-name()="fontScheme"]') |
+                        ForEach-Object { Get-BcWordPropertyText $_ })
+                    $facts['Paleta e fontes do tema']=$themeText -join "`n"
+                }
+            }
+        }
+        foreach($entry in $rootRels.Values){
+            if($entry.type -notmatch '/(core-properties|extended-properties|custom-properties)$' -or $entry.mode -eq 'External'){continue}
+            try{
+                $metaPath=Resolve-BcWorkbookPart '' $entry.target
+                $meta=Read-BcWorkbookXml $package $metaPath $Limits $Token
+                foreach($property in $meta.DocumentElement.ChildNodes){
+                    if($property -is [Xml.XmlElement]){$metadata[$property.LocalName]=$property.InnerText}
+                }
+            }catch{[void]$warnings.Add('Metadados administrativos incompletos.')}
+        }
+
+        $partCounts=@{}
+        foreach($story in $parts){
+            $Token.ThrowIfCancellationRequested()
+            $partCounts[$story.label]=1+[int]$partCounts[$story.label]
+            $storyLabel=$story.label+' '+$partCounts[$story.label]
+            $storyRels=if($story.name -ceq $main){$rels}else{Get-BcWordPartRels $story.name}
+            $geometryIndex=0;$geometryCounts=@{}
+            foreach($item in $story.doc.SelectNodes('//w:sectPr[not(ancestor::w:sectPrChange)] | //w:tbl | //w:tr | //w:tc',$ns)){
+                $geometryIndex++
+                if($geometryIndex -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
+                $props=switch($item.LocalName){
+                    'tbl' {'w:tblPr | w:tblGrid'}
+                    'tr' {'w:trPr'}
+                    'tc' {'w:tcPr'}
+                    default {'w:*[not(self::w:headerReference or self::w:footerReference or self::w:sectPrChange)]'}
+                }
+                $value=(@($item.SelectNodes($props,$ns)|ForEach-Object {Get-BcWordPropertyText $_}) -join "`n")
+                $kind=$item.LocalName
+                $geometryCounts[$kind]=1+[int]$geometryCounts[$kind]
+                if($value -or $kind -ne 'sectPr'){$facts[$storyLabel+' / '+$kind+' '+$geometryCounts[$kind]]=$value}
+            }
+            $paragraphIndex=0
+            foreach($p in $story.doc.SelectNodes('//w:p[not(ancestor::w:del or ancestor::w:moveFrom)]',$ns)){
+                $Token.ThrowIfCancellationRequested()
+                if($blocks.Count -ge 12000){throw 'Limite de parágrafos do DOCX excedido.'}
+                $paragraphIndex++
+                $position=$storyLabel+' / parágrafo '+$paragraphIndex
+                $pStyle=$p.SelectSingleNode('w:pPr/w:pStyle',$ns)
+                $styleId=if($pStyle){$pStyle.GetAttribute('val',$word)}else{$defaultStyle}
+                $chain=@(Get-BcWordStyleChain $styles $styleId $ns $warnings)
+                $paragraphProps=@{};$baseRun=@{}
+                if($defaults){
+                    Add-BcWordProperties $paragraphProps ($defaults.SelectSingleNode('w:pPrDefault/w:pPr',$ns))
+                    Add-BcWordProperties $baseRun ($defaults.SelectSingleNode('w:rPrDefault/w:rPr',$ns))
+                }
+                foreach($style in $chain){
+                    Add-BcWordProperties $paragraphProps ($style.SelectSingleNode('w:pPr',$ns))
+                    Add-BcWordProperties $baseRun ($style.SelectSingleNode('w:rPr',$ns))
+                }
+                Add-BcWordProperties $paragraphProps ($p.SelectSingleNode('w:pPr',$ns))
+                $text=[Text.StringBuilder]::new()
+                $runs=[Collections.Generic.List[object]]::new()
+                $layout=[Collections.Generic.List[string]]::new()
+                $objectCount=0
+                foreach($node in $p.SelectNodes('.//w:t | .//w:tab | .//w:br | .//w:cr | .//w:drawing | .//w:pict | .//w:hyperlink',$ns)){
+                    $owner=$node.SelectSingleNode('ancestor::w:p[1]',$ns)
+                    if(-not [object]::ReferenceEquals($p,$owner) -or $node.SelectSingleNode('ancestor::w:del | ancestor::w:moveFrom',$ns)){continue}
+                    if($node.LocalName -in @('drawing','pict','hyperlink')){
+                        $objectCount++
+                        $shape=if($node.LocalName -eq 'hyperlink'){'Hyperlink'}else{'Objeto'}
+                        $props=@($node.SelectNodes('.//wp:anchor | .//wp:inline | .//a:xfrm | .//a:solidFill | .//a:ln | .//a:prstGeom | .//a:srcRect',$ns) | ForEach-Object {
+                            # Keep geometry, excluding object identifiers and embedded DrawingML text.
+                            if($_.NamespaceURI -eq $ns.LookupNamespace('a') -and $_.LocalName -ne 'xfrm'){Get-BcWordPropertyText $_}
+                            @($_.SelectNodes('wp:positionH | wp:positionV | wp:extent | wp:effectExtent | a:off | a:ext',$ns) |
+                                ForEach-Object {Get-BcWordPropertyText $_; if($_.InnerText.Trim()){$_.InnerText.Trim()}})
+                        })
+                        $targets=@(foreach($linked in @($node)+@($node.SelectNodes('.//a:blip',$ns))){
+                            $linkId=$linked.GetAttribute('id',$rel)
+                            if(-not $linkId){$linkId=$linked.GetAttribute('embed',$rel)}
+                            if(-not $linkId){$linkId=$linked.GetAttribute('link',$rel)}
+                            if(-not $linkId){continue}
+                            if(-not $storyRels.ContainsKey($linkId)){[void]$warnings.Add('Relacionamento de objeto não resolvido.');continue}
+                            $binding=$storyRels[$linkId]
+                            if($binding.mode -eq 'External'){$binding.target;continue}
+                            try{
+                                $asset=Resolve-BcWorkbookPart $binding.base $binding.target
+                                if($binding.type.EndsWith('/image')){
+                                    if(-not $assets.ContainsKey($asset)){
+                                        if(-not $package.index.ContainsKey($asset)){throw 'Imagem ausente.'}
+                                        $image=Read-BcVerifiedPackageEntry $package.index[$asset] $Limits.MaxZipEntryBytes $Token $false
+                                        $assets.Add($asset,$image.sha256)
+                                    }
+                                    'Imagem SHA-256: '+$assets[$asset]
+                                }else{$asset}
+                            }catch{[void]$warnings.Add('Imagem ou vínculo interno indisponível.')}
+                        })
+                        $anchor=if($node.LocalName -eq 'hyperlink'){$node.GetAttribute('anchor',$word)}else{''}
+                        $layout.Add((@($shape+' '+$objectCount)+$props+$targets+@($anchor) -join '; '))
+                        continue
+                    }
+                    $value=switch($node.LocalName){'tab'{"`t"} 'br'{"`n"} 'cr'{"`n"} default {$node.InnerText}}
+                    if(-not $value.Length){continue}
+                    $run=$node.SelectSingleNode('ancestor::w:r[1]',$ns)
+                    $map=$baseRun.Clone()
+                    if($run){
+                        $rStyle=$run.SelectSingleNode('w:rPr/w:rStyle',$ns)
+                        if($rStyle){
+                            foreach($style in @(Get-BcWordStyleChain $styles ($rStyle.GetAttribute('val',$word)) $ns $warnings)){
+                                Add-BcWordProperties $map ($style.SelectSingleNode('w:rPr',$ns))
+                            }
+                        }
+                        Add-BcWordProperties $map ($run.SelectSingleNode('w:rPr',$ns))
+                    }
+                    $signature=Format-BcWordProperties $map
+                    if($runs.Count -and $runs[$runs.Count-1].format -ceq $signature){$runs[$runs.Count-1].length+=$value.Length}
+                    else{$runs.Add([pscustomobject]@{start=$text.Length;length=$value.Length;format=$signature})}
+                    [void]$text.Append($value)
+                    if($text.Length -gt 65536){throw 'Limite de texto por parágrafo excedido.'}
+                }
+                $textUnits+=$text.Length
+                if($textUnits -gt 2MB){throw 'Limite cumulativo de texto do DOCX excedido.'}
+                $format=Format-BcWordProperties $paragraphProps
+                $blocks.Add([pscustomobject]@{location=$position;story=$storyLabel;text=$text.ToString();format=$format;runs=$runs.ToArray();objects=($layout -join "`n")})
+            }
+            $recorded=@($story.doc.SelectNodes('//w:del | //w:ins | //w:moveFrom | //w:moveTo',$ns))
+            if($recorded.Count){
+                $metadata['Revisões / '+$storyLabel]=(@($recorded | ForEach-Object {
+                    $_.LocalName+' · '+$_.GetAttribute('author',$word)+' · '+(@($_.SelectNodes('.//w:t | .//w:delText',$ns)|ForEach-Object InnerText) -join '')
+                }) -join "`n")
+            }
+            if($story.doc.SelectSingleNode('//w:altChunk | //w:object | //w:subDoc | //w:control | //w:pict | //w:smartTag | //w:dataBinding',$ns)){
+                [void]$warnings.Add('O documento contém objetos legados, conteúdo vinculado ou controles com interpretação limitada.')
+            }
+        }
+        [pscustomobject]@{blocks=$blocks.ToArray();facts=$facts;metadata=$metadata;warnings=@($warnings)}
+    } finally {$package.archive.Dispose()}
+}
+
+function New-BcWordRow([string]$Category,[string]$Change,[string]$Location,[string]$A,[string]$B) {
+    [pscustomobject]@{category=$Category;change=$Change;location=$Location;a=$A;b=$B}
+}
+function Get-BcWordBlockKey($Block) {
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Block.story+[char]0+$Block.text))
+}
+function Add-BcWordBlockPair($Rows,$A,$B,[string]$Change) {
+    $location=if($A -and $B -and $A.location -cne $B.location){$A.location+' ↔ '+$B.location}
+        elseif($A){$A.location}else{$B.location}
+    if($Change -eq 'Deslocado' -or [string]$A.text -cne [string]$B.text){
+        $row=New-BcWordRow 'Texto' $Change $location $A.text $B.text
+        $Rows.Add($row)
+    }
+    if($A -and $B){
+        $runA=if($A.runs.Count -le 1){[string]$A.runs[0].format}else{(@($A.runs|ForEach-Object {"$($_.start)–$($_.start+$_.length): $($_.format)"}) -join "`n")}
+        $runB=if($B.runs.Count -le 1){[string]$B.runs[0].format}else{(@($B.runs|ForEach-Object {"$($_.start)–$($_.start+$_.length): $($_.format)"}) -join "`n")}
+        # Position ranges compare formatting of stable text. When text changes,
+        # use ordered effective styles to avoid flagging a length change as styling.
+        if($A.text -cne $B.text){
+            $runA=(@($A.runs|ForEach-Object format) -join "`n")
+            $runB=(@($B.runs|ForEach-Object format) -join "`n")
+        }
+        $valueA=(@($A.format,$runA,$A.objects) -join "`n").Trim()
+        $valueB=(@($B.format,$runB,$B.objects) -join "`n").Trim()
+        if($valueA -cne $valueB){$Rows.Add((New-BcWordRow 'Estrutura' 'Alterado' $location $valueA $valueB))}
+    }else{
+        $block=if($A){$A}else{$B}
+        if($block.objects){
+            $Rows.Add((New-BcWordRow 'Estrutura' $Change $location $A.objects $B.objects))
+        }
+    }
+}
+function Compare-BcWordInventory($A,$B,[Threading.CancellationToken]$Token) {
+    $rows=[Collections.Generic.List[object]]::new()
+    $keysA=@(foreach($block in $A.blocks){if($null -ne $block){Get-BcWordBlockKey $block}})
+    $keysB=@(foreach($block in $B.blocks){if($null -ne $block){Get-BcWordBlockKey $block}})
+    $textA=if($keysA.Count){($keysA -join "`n")+"`n"}else{''}
+    $textB=if($keysB.Count){($keysB -join "`n")+"`n"}else{''}
+    $diff=if($keysA.Count -and $keysB.Count){
+        [CentralBC.Comparator.ExactText]::Compare($textA,$textB,12001,8000000,$Token)
+    }else{
+        foreach($block in $A.blocks){if($null -ne $block){Add-BcWordBlockPair $rows $block $null 'Removido'}}
+        foreach($block in $B.blocks){if($null -ne $block){Add-BcWordBlockPair $rows $null $block 'Adicionado'}}
+        [pscustomobject]@{Status='Complete';Rows=@()}
+    }
+    if($diff.Status -cne 'Complete'){throw ('Alinhamento Word indisponível: '+$diff.Diagnostic)}
+    $removed=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    $added=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach($row in $diff.Rows){
+        if($row.Kind -eq 'Remove'){
+            $key=$keysA[$row.LineA-1]
+            if($removed.ContainsKey($key)){$removed[$key]=$null}else{$removed.Add($key,$row.LineA)}
+        }elseif($row.Kind -eq 'Add'){
+            $key=$keysB[$row.LineB-1]
+            if($added.ContainsKey($key)){$added[$key]=$null}else{$added.Add($key,$row.LineB)}
+        }
+    }
+    $totalA=[Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+    $totalB=[Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+    foreach($key in $keysA){if($totalA.ContainsKey($key)){$totalA[$key]++}else{$totalA[$key]=1}}
+    foreach($key in $keysB){if($totalB.ContainsKey($key)){$totalB[$key]++}else{$totalB[$key]=1}}
+    $moveA=@{};$moveB=@{}
+    foreach($key in $removed.Keys){
+        if($removed[$key] -and $added.ContainsKey($key) -and $added[$key] -and $totalA[$key] -eq 1 -and $totalB[$key] -eq 1){
+            $moveA[$removed[$key]]=$added[$key];$moveB[$added[$key]]=$true
+        }
+    }
+    $bufferA=[Collections.Generic.List[object]]::new();$bufferB=[Collections.Generic.List[object]]::new()
+    function Flush-BcWordAlignment {
+        $ia=0;$ib=0
+        while($ia -lt $bufferA.Count -or $ib -lt $bufferB.Count){
+            $left=if($ia -lt $bufferA.Count){$bufferA[$ia]}else{$null}
+            $right=if($ib -lt $bufferB.Count){$bufferB[$ib]}else{$null}
+            if($left -and $right -and $left.story -ceq $right.story){
+                Add-BcWordBlockPair $rows $left $right 'Substituído';$ia++;$ib++
+            }elseif($left){Add-BcWordBlockPair $rows $left $null 'Removido';$ia++}
+            else{Add-BcWordBlockPair $rows $null $right 'Adicionado';$ib++}
+        }
+        $bufferA.Clear();$bufferB.Clear()
+    }
+    foreach($row in $diff.Rows){
+        $Token.ThrowIfCancellationRequested()
+        switch($row.Kind){
+            'Equal' {
+                Flush-BcWordAlignment
+                Add-BcWordBlockPair $rows $A.blocks[$row.LineA-1] $B.blocks[$row.LineB-1] 'Alterado'
+            }
+            'Remove' {
+                if($moveA.ContainsKey($row.LineA)){
+                    Add-BcWordBlockPair $rows $A.blocks[$row.LineA-1] $B.blocks[$moveA[$row.LineA]-1] 'Deslocado'
+                }else{$bufferA.Add($A.blocks[$row.LineA-1])}
+            }
+            'Add' {if(-not $moveB.ContainsKey($row.LineB)){$bufferB.Add($B.blocks[$row.LineB-1])}}
+        }
+    }
+    Flush-BcWordAlignment
+    foreach($dimension in @('facts','metadata')){
+        $category=if($dimension -eq 'facts'){'Estrutura'}else{'Metadados'}
+        $mapA=$A.$dimension;$mapB=$B.$dimension
+        $keys=@(@($mapA.Keys)+@($mapB.Keys)|Where-Object {$_}|Sort-Object -CaseSensitive -Unique)
+        foreach($key in $keys){
+            $vA=if($mapA -and $mapA.ContainsKey($key)){[string]$mapA[$key]}else{$null}
+            $vB=if($mapB -and $mapB.ContainsKey($key)){[string]$mapB[$key]}else{$null}
+            if($vA -cne $vB){$rows.Add((New-BcWordRow $category 'Alterado' $key $vA $vB))}
+        }
+    }
+    $rows.ToArray()
+}
+
+function Compare-BcCapturedWord {
+    param([byte[]]$A,[byte[]]$B,[bool]$HasA=$true,[bool]$HasB=$true,[string]$Format='docx',
+        [Threading.CancellationToken]$Token=[Threading.CancellationToken]::None)
+    $limits=New-BcWordLimits
+    $diagnostics=[Collections.Generic.List[string]]::new()
+    $sides=@{}
+    foreach($side in @('A','B')){
+        $exists=if($side -eq 'A'){$HasA}else{$HasB}
+        if(-not $exists){continue}
+        $bytes=if($side -eq 'A'){,$A}else{,$B}
+        if($null -eq $bytes -or $bytes.Length -eq 0 -or $bytes.Length -gt 16MB){$diagnostics.Add($side+': bytes indisponíveis, vazios ou acima de 16 MiB.');continue}
+        try{
+            if($Format -ieq 'doc'){
+                $visible=[CentralBC.Comparator.LegacyWord]::MainText($bytes,16MB,$Token)
+                $i=0
+                $legacyBlocks=@(foreach($line in ($visible.Split([char]10))){
+                    if($i -ge 12000){throw 'Limite de parágrafos do DOC excedido.'}
+                    $i++
+                    [pscustomobject]@{location='Corpo 1 / parágrafo '+$i;story='Corpo 1';text=$line;format='';runs=@();objects=''}
+                })
+                $sides[$side]=[pscustomobject]@{blocks=$legacyBlocks;facts=@{};metadata=@{};warnings=@('DOC legado: somente texto do corpo principal; formatação, revisões e demais regiões não verificadas.')}
+            }else{$sides[$side]=Read-BcWordSide $bytes $limits $Token $side}
+            foreach($warning in $sides[$side].warnings){$diagnostics.Add($side+': '+$warning)}
+        }catch{$Token.ThrowIfCancellationRequested();$diagnostics.Add($side+': '+$_.Exception.Message)}
+    }
+    $status=if($diagnostics.Count){'Incompleto'}elseif(-not $HasA -or -not $HasB){'Unilateral'}else{'Disponível'}
+    $rows=@()
+    if(((-not $HasA) -or $sides.ContainsKey('A')) -and ((-not $HasB) -or $sides.ContainsKey('B'))){
+        try{$rows=@(Compare-BcWordInventory $sides.A $sides.B $Token)}
+        catch{$Token.ThrowIfCancellationRequested();$diagnostics.Add($_.Exception.Message);$status='Incompleto'}
+    }
+    [pscustomobject]@{status=$status;diagnostics=$diagnostics.ToArray();rows=$rows;
+        text=@($rows|Where-Object category -CEQ 'Texto').Count;
+        structure=@($rows|Where-Object category -CEQ 'Estrutura').Count;
+        metadata=@($rows|Where-Object category -CEQ 'Metadados').Count}
+}
+
+function Select-BcWordEvidence($Evidence,[string]$Mode='Todas',[string]$Query='') {
+    foreach($row in $Evidence.rows){
+        if($Mode -ne 'Todas' -and $row.category -cne $Mode){continue}
+        if($Query -and (@($row.location,$row.a,$row.b) -join "`n").IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
+        $row
+    }
+}
+
+function Get-BcWordMemberSources($Package,[string[]]$Parents=@()) {
+    foreach($entry in $Package.entries){
+        if($null -eq $entry){continue}
+        $chain=@($Parents)+@([string]$entry.path)
+        if((Test-BcWordPath $entry.path) -and $entry.condition -cin @('Different','Equal','OnlyA','OnlyB')){
+            [pscustomobject]@{label=$chain -join ' > ';chain=$chain;condition=$entry.condition}
+        }
+        if($entry.nestedPackage -and $chain.Count -lt 8){Get-BcWordMemberSources $entry.nestedPackage $chain}
+    }
+}
+
+function Get-BcWordSources($Detail) {
+    $sources=@{}
+    $file=$Detail.file
+    $exclusive=$Detail.exclusiveFile
+    if($file -and $file.BinaryStatus -cin @('Equal','Different') -and [IO.Path]::GetExtension($file.RelativePath) -in @('.doc','.docx','.zip')){
+        foreach($side in @('A','B')){
+            $entries=@($Detail.identity.$side)
+            if($entries.Count -eq 1 -and $entries[0].Kind -ceq 'File'){
+                $sources[$side]=[pscustomobject]@{path=$entries[0].RelativePath;size=$file.('Size'+$side);sha256=$file.('Sha256'+$side)}
+            }
+        }
+    }elseif($exclusive -and $exclusive.side -cin @('A','B')){
+        $sources[$exclusive.side]=[pscustomobject]@{path=$exclusive.path;size=$exclusive.size;sha256=$exclusive.sha256}
+    }
+    if(-not $sources.Count){return}
+    $root=if($file){$file.RelativePath}else{$exclusive.path}
+    if(Test-BcWordPath $root){
+        [pscustomobject]@{label=$root;chain=@();sources=$sources;condition=$(if($file){$file.BinaryStatus}elseif($exclusive.side -eq 'A'){'OnlyA'}else{'OnlyB'})}
+    }
+    foreach($member in @(Get-BcWordMemberSources $Detail.package)){
+        [pscustomobject]@{label=$member.label;chain=$member.chain;sources=$sources;condition=$member.condition}
+    }
+}
+
+function Read-BcWordMemberChain([byte[]]$Bytes,[string[]]$Chain,[string]$Side,$Limits,[Threading.CancellationToken]$Token) {
+    $budget=@{entriesA=$Limits.MaxZipEntries;entriesB=$Limits.MaxZipEntries;bytesA=$Limits.MaxZipTotalBytes;bytesB=$Limits.MaxZipTotalBytes}
+    foreach($member in $Chain){
+        $container=Open-BcComparisonPackage $Bytes $Limits.MaxZipEntries $Limits.MaxZipEntryBytes $Limits.MaxZipTotalBytes $budget $Side $Token
+        try{
+            if(-not $container.index.ContainsKey($member)){throw 'Membro registrado não encontrado no pacote verificado.'}
+            $Bytes=(Read-BcVerifiedPackageEntry $container.index[$member] $Limits.MaxZipEntryBytes $Token).bytes
+        }finally{$container.archive.Dispose()}
+    }
+    return ,$Bytes
+}
+
+function Get-BcWordSourceEvidence($Session,$Source,[Threading.CancellationToken]$Token=[Threading.CancellationToken]::None) {
+    $bytes=@{};$errors=[Collections.Generic.List[string]]::new()
+    $hasA=$Source.condition -cne 'OnlyB';$hasB=$Source.condition -cne 'OnlyA'
+    $limit=16MB
+    if($Session.initial.parameters.maxCaptureBytes){$limit=[int][Math]::Min($limit,$Session.initial.parameters.maxCaptureBytes)}
+    $limits=New-BcWordLimits
+    foreach($side in @('A','B')){
+        if(($side -eq 'A' -and -not $hasA) -or ($side -eq 'B' -and -not $hasB)){continue}
+        if(-not $Source.sources.ContainsKey($side)){continue}
+        try{
+            $outer=Get-BcVerifiedLocalSourceBytes $Session $Source.sources[$side] $side $limit
+            $bytes[$side]=Read-BcWordMemberChain $outer $Source.chain $side $limits $Token
+        }catch{$Token.ThrowIfCancellationRequested();$errors.Add($side+': '+$_.Exception.Message)}
+    }
+    $result=Compare-BcCapturedWord -A $bytes.A -B $bytes.B -HasA $hasA -HasB $hasB -Format ([IO.Path]::GetExtension($Source.label).TrimStart('.')) -Token $Token
+    $result.diagnostics+=@($errors.ToArray())
+    $result
+}

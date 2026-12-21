@@ -5,6 +5,7 @@
 . (Join-Path $PSScriptRoot 'xml-structure.ps1')
 . (Join-Path $PSScriptRoot 'history-evidence.ps1')
 . (Join-Path $PSScriptRoot 'workbook-evidence.ps1')
+. (Join-Path $PSScriptRoot 'word-evidence.ps1')
 . (Join-Path $PSScriptRoot 'scan-investigation.ps1')
 
 function Open-BcComparisonPackage {

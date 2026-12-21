@@ -347,3 +347,10 @@ A unidade da lista é o arquivo. Um arquivo completo e divergente ou exclusivo p
 Os totais da sessão e do recorte aparecem separadamente. O filtro humano usa os IDs revisados em memória e o índice existente. A seleção de linhas para paginação e exportação aplica os mesmos predicados antes do recorte. Exportações filtradas usam um snapshot da seleção humana. O filtro **Somente EOL comprovado — arquivo externo** inclui tanto a prioridade ideal padrão quanto a prioridade recomendada da política de desconsideração, quando a análise comprova EOL exclusivo. O filtro exato de prioridade recomendada mantém sua semântica. A prioridade ideal de alguns ZIPs pode ter outras causas e não entra nesse filtro.
 
 O diff bilateral usa a mesma grade virtualizada para manter as linhas alinhadas. Sem quebra visual, barras independentes deslocam somente o texto de cada lado da página. A sincronização opcional usa a fração do percurso disponível. A rolagem vertical e os dados capturados permanecem compartilhados, e nenhum diff é recalculado ao rolar.
+
+
+### Evidência documental Word
+
+A aba Documento Word consulta a fonte local somente ao ser aberta. A leitura revalida a identidade da raiz, o caminho relativo, o tamanho e o SHA-256 capturados. Membros em ZIPs aninhados são resolvidos pelo caminho interno registrado e pelo leitor de ZIP verificado. A consulta preserva a condição binária, a prioridade de revisão e o registro canônico. O cache temporário pertence ao registro selecionado.
+
+DOCX usa o leitor OPC compartilhado, com limites de entrada, XML, expansão, quantidade de partes e texto. Relações externas são exibidas como valores literais quando pertinentes e não são acessadas. DOC legado reaproveita a leitura CFB e interpreta a tabela de trechos do corpo principal para formatos Word 97–2007 reconhecidos, com cobertura parcial explícita. A exportação TXT do documento usa a mesma política de destinos protegidos da sessão.

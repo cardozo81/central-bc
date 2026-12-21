@@ -50,6 +50,8 @@ namespace CentralBC.Comparator {
             string ext=Path.GetExtension(name);
             return String.Equals(ext,".xls",StringComparison.OrdinalIgnoreCase) ||
                    String.Equals(ext,".xlsx",StringComparison.OrdinalIgnoreCase) ||
+                   String.Equals(ext,".docx",StringComparison.OrdinalIgnoreCase) ||
+                   String.Equals(ext,".doc",StringComparison.OrdinalIgnoreCase) ||
                    String.Equals(ext,".pdf",StringComparison.OrdinalIgnoreCase);
         }
         public static bool IsZipCandidate(string name) {

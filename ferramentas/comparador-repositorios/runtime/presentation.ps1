@@ -714,21 +714,26 @@ function Get-BcViewerImageSections($View){
         }
     }
 }
-function Get-BcVerifiedLocalImageBytes($Session,$Source,[string]$Side){
+function Get-BcVerifiedLocalSourceBytes($Session,$Source,[string]$Side,[int]$MaxBytes=16MB){
     Assert-BcReadablePresentationSession $Session
-    if($Side -cnotin @('A','B') -or $null -eq $Source -or $Source.sha256 -cnotmatch '^[a-f0-9]{64}$' -or
-       -not ([CentralBC.Comparator.ContentPolicy]::IsBinaryImageCandidate([string]$Source.path) -or [CentralBC.Comparator.ContentPolicy]::IsSvgCandidate([string]$Source.path))){throw 'Referência de imagem não verificada.'}
-    if($null -eq $Source.size -or [long]$Source.size -lt 1 -or [long]$Source.size -gt 16777216L){throw 'Imagem fora do limite de 16 MiB da prévia local.'}
+    if($Side -cnotin @('A','B') -or $null -eq $Source -or $Source.sha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Referência local não verificada.'}
+    if($null -eq $Source.size -or [long]$Source.size -lt 1 -or [long]$Source.size -gt $MaxBytes){throw 'Arquivo fora do limite de captura da prévia local.'}
     $relative=[string]$Source.path
-    if([IO.Path]::IsPathRooted($relative) -or $relative.Contains(':') -or @($relative -split '[\\/]' | Where-Object {$_ -in @('','.','..')}).Count){throw 'Caminho relativo de imagem inválido.'}
-    # Absolute physical path exists only in this preview read. Do not modify
-    # the inventory, identity, labels, canonical JSON or export paths.
+    if([IO.Path]::IsPathRooted($relative) -or $relative.Contains(':') -or @($relative -split '[\\/]' | Where-Object {$_ -in @('','.','..')}).Count){throw 'Caminho relativo inválido.'}
     $root=[CentralBC.Comparator.ReadOnlyFiles]::LocalPath([string]$Session.initial.('root'+$Side))
     $identity=[string]$Session.initial.('rootIdentity'+$Side)
     $full=[CentralBC.Comparator.ReadOnlyFiles]::LocalPath((Resolve-BcCopyAbsolutePath $root $relative))
-    $read=[CentralBC.Comparator.ReadOnlyFiles]::Read($full,16777216,$true,$root,$identity,[Threading.CancellationToken]::None)
-    if($read.Status -cne 'Observed' -or $read.CaptureStatus -cne 'Captured' -or $read.Size -ne $Source.size -or $read.Sha256 -cne $Source.sha256){throw 'Imagem indisponível ou alterada desde a comparação; prévia recusada.'}
+    $read=[CentralBC.Comparator.ReadOnlyFiles]::Read($full,$MaxBytes,$true,$root,$identity,[Threading.CancellationToken]::None)
+    if($read.Status -cne 'Observed' -or $read.CaptureStatus -cne 'Captured' -or $read.Size -ne $Source.size -or $read.Sha256 -cne $Source.sha256){
+        throw 'Arquivo indisponível ou alterado desde a comparação; prévia recusada.'
+    }
     return ,$read.Bytes
+}
+function Get-BcVerifiedLocalImageBytes($Session,$Source,[string]$Side){
+    if(-not ([CentralBC.Comparator.ContentPolicy]::IsBinaryImageCandidate([string]$Source.path) -or [CentralBC.Comparator.ContentPolicy]::IsSvgCandidate([string]$Source.path))){
+        throw 'Referência de imagem não verificada.'
+    }
+    return ,(Get-BcVerifiedLocalSourceBytes $Session $Source $Side)
 }
 # Selective authenticated evidence; missing index is distinct from read failure.
 function Get-BcPresentationEvidenceSegment {

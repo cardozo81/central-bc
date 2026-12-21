@@ -223,25 +223,25 @@ namespace CentralBC.Comparator {
                 int n=U16(dir,p+64);Need(n>=2&&n<=64&&(n&1)==0&&U16(dir,p+n-2)==0,"Invalid CFB directory name.");
                 return new UnicodeEncoding(false,false,true).GetString(dir,p,n-2);
             }
-            public byte[] Workbook(){
+            public byte[] ReadStream(params string[] names){
                 byte[] dir=Chain(U32(b,48),limit,false);
                 Need(dir.Length>=128&&dir.Length%128==0&&dir[66]==5,"Invalid CFB root directory.");
                 if(U16(b,26)==4)Need(U32(b,40)==(uint)(dir.Length/sector),"CFB directory sector count mismatch.");
                 var pending=new Stack<uint>();var seen=new HashSet<uint>();pending.Push(U32(dir,76));
-                int workbook=-1;
+                int streamEntry=-1;
                 while(pending.Count>0){
                     token.ThrowIfCancellationRequested();uint id=pending.Pop();if(id==Free)continue;
                     Need(id>0&&id<(uint)(dir.Length/128)&&seen.Add(id),"Invalid root directory tree.");
                     int p=(int)id*128;int type=dir[p+66];Need(type==1||type==2,"Invalid directory child type.");
                     pending.Push(U32(dir,p+68));pending.Push(U32(dir,p+72));
                     string name=Name(dir,p);
-                    if(type==2&&(String.Equals(name,"Workbook",StringComparison.OrdinalIgnoreCase)||String.Equals(name,"Book",StringComparison.OrdinalIgnoreCase))){
-                        Need(workbook<0,"Ambiguous workbook stream.");workbook=p;
+                    if(type==2&&Array.Exists(names,n=>String.Equals(name,n,StringComparison.OrdinalIgnoreCase))){
+                        Need(streamEntry<0,"Ambiguous CFB stream.");streamEntry=p;
                     }
                 }
-                Need(workbook>=0,"CFB workbook stream missing (possibly encrypted or unsupported).");
-                ulong size=U64(dir,workbook+120);Need(size>0&&size<=(ulong)limit,"Workbook stream exceeds byte budget.");
-                int n=(int)size;uint start=U32(dir,workbook+116);
+                Need(streamEntry>=0,"Expected CFB stream missing (possibly encrypted or unsupported).");
+                ulong size=U64(dir,streamEntry+120);Need(size>0&&size<=(ulong)limit,"CFB stream exceeds byte budget.");
+                int n=(int)size;uint start=U32(dir,streamEntry+116);
                 if(n>=4096)return Chain(start,n,true);
                 ulong rootSize=U64(dir,120);Need(rootSize>0&&rootSize<=(ulong)limit,"Invalid mini stream size.");
                 byte[] mini=Chain(U32(dir,116),(int)rootSize,true);
@@ -506,10 +506,14 @@ namespace CentralBC.Comparator {
                 return fields.ToArray();
             }
         }
+        internal static byte[] ReadCompoundStream(byte[] bytes,int maxBytes,CancellationToken token,string name){
+            Need(bytes!=null&&bytes.Length<=maxBytes,"CFB capture or budget unavailable.");
+            return new Compound(bytes,maxBytes,token).ReadStream(name);
+        }
         public static LegacyWorkbookObservation Observe(byte[] bytes,int maxBytes,int maxFields,CancellationToken token){
             Need(bytes!=null&&bytes.Length<=maxBytes&&maxFields>0,"XLS capture or budget unavailable.");
             token.ThrowIfCancellationRequested();
-            byte[] stream=new Compound(bytes,maxBytes,token).Workbook();
+            byte[] stream=new Compound(bytes,maxBytes,token).ReadStream("Workbook","Book");
             return new LegacyWorkbookObservation{Fields=new Reader(stream,maxFields,token).Read(),StreamHash=ZipIntegrity.Sha256(stream)};
         }
     }

@@ -1091,6 +1091,38 @@ try{
         if($excelSession -and $excelSession.store){$excelSession.store.Dispose()}
         if($excelFixture.root -and (Test-Path -LiteralPath $excelFixture.root)){Remove-Item -LiteralPath $excelFixture.root -Recurse -Force}
     }
+    . (Join-Path $PSScriptRoot 'Test-WordEvidence.ps1') -FixturesOnly
+    $wordA=Join-Path $root 'WordA';$wordB=Join-Path $root 'WordB';$wordDestination=Join-Path $root 'WordExport'
+    foreach($dir in @($wordA,$wordB,$wordDestination)){[void][IO.Directory]::CreateDirectory($dir)}
+    [IO.File]::WriteAllBytes((Join-Path $wordA 'proposta.docx'),(New-WordFixture))
+    [IO.File]::WriteAllBytes((Join-Path $wordB 'proposta.docx'),(New-WordFixture -Text 'Prazo de 24 meses' -Color 'AA0011'))
+    $wordSession=New-BcComparisonSession -A $wordA -B $wordB
+    try{
+        Show-BcComparisonViewer $wordSession -EngineeringExportSelection { @{Directory=$wordDestination} } -EngineeringInteractionTest {
+            param($viewWindow,$viewControls)
+            $viewControls.Files.SelectedIndex=0
+            Assert-True ($viewControls.WordTab.Visibility -eq 'Visible' -and $null -eq $viewControls.WordRows.ItemsSource) 'Word tab available with lazy evidence'
+            $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
+            Assert-True ($viewControls.WordRows.Items.Count -eq 2) ('Both Word dimensions: '+$viewControls.WordInfo.Text)
+            Assert-True (($viewControls.WordRows.Items[0].displayB.text -join '') -ceq 'Prazo de 24 meses') 'Inline projection preserves visible source text'
+            Save-BcViewerRender $viewWindow 'word-claro' 1440 900 1
+            $viewControls.ThemeToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Save-BcViewerRender $viewWindow 'word-escuro' 1440 900 1
+            # Changing the source after capture must not disturb already loaded views.
+            [IO.File]::WriteAllText((Join-Path $wordB 'proposta.docx'),'alterado após carregar evidência')
+            $viewControls.WordMode.SelectedValue='Texto'
+            Assert-True ($viewControls.WordRows.Items.Count -eq 1 -and $viewControls.WordRows.Items[0].category -eq 'Texto') 'Word Text view uses captured evidence'
+            $viewControls.WordMode.SelectedValue='Estrutura'
+            Assert-True ($viewControls.WordRows.Items.Count -eq 1 -and $viewControls.WordRows.Items[0].category -eq 'Estrutura') 'Word Structure view uses captured evidence'
+            $viewControls.WordExport.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            $viewControls.WordExportAll.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            $files=@(Get-ChildItem -LiteralPath $wordDestination -Filter 'documento-word-*.txt')
+            Assert-True ($files.Count -eq 2) ('Word current/full export: '+$viewControls.Status.Text)
+            $views=@($files|ForEach-Object {[IO.File]::ReadAllText($_.FullName)})
+            Assert-True (@($views|Where-Object {$_ -match 'Modo: Somente estrutura' -and $_ -notmatch '\[Texto\]'}).Count -eq 1 -and
+                @($views|Where-Object {$_ -match 'Modo: Todas as alterações' -and $_ -match '\[Texto\]'}).Count -eq 1) 'Word reports distinguish current and full scope'
+        }
+    }finally{if($wordSession.store){$wordSession.store.Dispose()}}
     Write-Host 'PASS WPF localized labels, filter keys, selection, mode, search, navigation and context; no visual homologation'
 }finally{
     if($session -and $session.store){$session.store.Dispose()}

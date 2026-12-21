@@ -3,7 +3,7 @@ name: Validar Comparador de Repositorios
 # A successful standard run does not certify skipped capacity jobs.
 on:
   push:
-    branches: [main, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes, feat/comparador-varredura-personalizada, feat/comparador-ui-ux-design-system, feat/comparador-homologacao-r06, docs/comparador-manual-usuario, docs/revisao-manual-v0.0.1]
+    branches: [main, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes, feat/comparador-varredura-personalizada, feat/comparador-ui-ux-design-system, feat/comparador-homologacao-r06, docs/comparador-manual-usuario, docs/revisao-manual-v0.0.1, feat/comparador-documentos-word]
   workflow_dispatch:
     inputs:
       reference_benchmark:
@@ -47,7 +47,7 @@ jobs:
           & $hostExe -NoProfile -STA -File ".\ferramentas\comparador-repositorios\tests\${{ matrix.fixture }}.ps1"
           if ($LASTEXITCODE -ne 0) { throw 'Scan scope fixture failed' }
   precision:
-    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1')
+    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1' || github.ref_name == 'feat/comparador-documentos-word')
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -106,7 +106,7 @@ jobs:
         timeout-minutes: 8
         run: |
           $hostExe = (Get-Process -Id $PID).Path
-          if ($env:GITHUB_REF_NAME -in @('feat/comparador-ui-ux-design-system','feat/comparador-homologacao-r06') -and $PSVersionTable.PSEdition -eq 'Core') {
+          if ($env:GITHUB_REF_NAME -in @('feat/comparador-ui-ux-design-system','feat/comparador-homologacao-r06','feat/comparador-documentos-word') -and $PSVersionTable.PSEdition -eq 'Core') {
             $env:BC_VIEWER_CAPTURE_DIRECTORY = Join-Path $env:RUNNER_TEMP 'viewer-dpi'
           }
           foreach ($test in 'Test-ViewerXaml','Test-ViewerDesignSystem','Test-ViewerInteraction') {
@@ -122,30 +122,33 @@ jobs:
             }
             if ($LASTEXITCODE -ne 0) { throw "$test failed" }
           }
-      - name: Compare elapsed time with the pre-instrumentation build
-        if: github.ref_name == 'feat/comparador-ui-ux-design-system' && matrix.shell == 'pwsh'
+      - name: Compare scan elapsed time against baseline
+        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-documentos-word') && matrix.shell == 'pwsh'
         timeout-minutes: 4
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'bc-report-benchmark'
           New-Item -ItemType Directory $root | Out-Null
           $archive = Join-Path $root 'baseline.zip'
-          git archive --format=zip --output=$archive 8d5e580
+          $wordBranch = $env:GITHUB_REF_NAME -eq 'feat/comparador-documentos-word'
+          $baselineSha = if ($wordBranch) { '8e9dd697127f54136c138d2b0801ff11161b79a7' } else { '8d5e580' }
+          $fixtureArgs = if ($wordBranch) { @('-WordFixture') } else { @() }
+          git archive --format=zip --output=$archive $baselineSha
           if ($LASTEXITCODE -ne 0) { throw 'Cannot archive benchmark baseline' }
           $baseline = Join-Path $root 'baseline'
           Expand-Archive -LiteralPath $archive -DestinationPath $baseline
           $fixture = Join-Path $root 'fixture'
           $tests = Resolve-Path ferramentas/comparador-repositorios/tests/Measure-PerformanceReportOverhead.ps1
           $currentRuntime = Resolve-Path ferramentas/comparador-repositorios/runtime
-          $before = pwsh -NoProfile -File $tests -Runtime (Join-Path $baseline 'ferramentas/comparador-repositorios/runtime') -Fixture $fixture -CreateFixture
+          $before = pwsh -NoProfile -File $tests -Runtime (Join-Path $baseline 'ferramentas/comparador-repositorios/runtime') -Fixture $fixture -CreateFixture @fixtureArgs
           if ($LASTEXITCODE -ne 0) { throw 'Baseline benchmark failed' }
-          $after = pwsh -NoProfile -File $tests -Runtime $currentRuntime -Fixture $fixture
+          $after = pwsh -NoProfile -File $tests -Runtime $currentRuntime -Fixture $fixture @fixtureArgs
           if ($LASTEXITCODE -ne 0) { throw 'Instrumented benchmark failed' }
           $result = [ordered]@{baseline=($before | ConvertFrom-Json);current=($after | ConvertFrom-Json)}
           $summary = $result | ConvertTo-Json -Depth 5 -Compress
           Write-Host "::notice title=Performance benchmark::$summary"
           $summary | Set-Content -Encoding utf8 (Join-Path (Join-Path $env:RUNNER_TEMP 'viewer-dpi') 'benchmark.json')
       - name: Preserve synthetic WPF renders
-        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06') && matrix.shell == 'pwsh'
+        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'feat/comparador-documentos-word') && matrix.shell == 'pwsh'
         uses: actions/upload-artifact@v4
         with:
           name: viewer-dpi
@@ -170,6 +173,8 @@ jobs:
         run: .\ferramentas\comparador-repositorios\tests\Test-Resources.ps1
       - name: Explicit document and CSV formats
         run: .\ferramentas\comparador-repositorios\tests\Test-Formats.ps1
+      - name: Word documentary evidence
+        run: .\ferramentas\comparador-repositorios\tests\Test-WordEvidence.ps1
       - name: Classic ZIP and shared Definition evidence
         run: .\ferramentas\comparador-repositorios\tests\Test-Packages.ps1
       - name: Native history literal evidence equivalence

@@ -1,12 +1,18 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Runtime,[Parameter(Mandatory)][string]$Fixture,[switch]$CreateFixture,[ValidateRange(1,8)][int]$Workers=2)
+param([Parameter(Mandatory)][string]$Runtime,[Parameter(Mandatory)][string]$Fixture,[switch]$CreateFixture,[switch]$WordFixture,[ValidateRange(1,8)][int]$Workers=2)
 $ErrorActionPreference='Stop'
 $a=Join-Path $Fixture 'A'
 $b=Join-Path $Fixture 'B'
 if($CreateFixture){
+    if($WordFixture){. (Join-Path $PSScriptRoot 'Test-WordEvidence.ps1') -FixturesOnly}
     foreach($root in @($a,$b)){
         [void][IO.Directory]::CreateDirectory($root)
         for($i=0;$i -lt 24;$i++){[IO.File]::WriteAllText((Join-Path $root "$i.txt"),"line ${i} ${root}")}
+        if($WordFixture){
+            $wordText=if($root -ceq $a){'Prazo de 12 meses'}else{'Prazo de 24 meses'}
+            $document=New-WordFixture -Text $wordText
+            for($i=0;$i -lt 4;$i++){[IO.File]::WriteAllBytes((Join-Path $root "Documento$i.docx"),$document)}
+        }
         for($i=0;$i -lt 4;$i++){
             $file=[IO.File]::Create((Join-Path $root "$i.zip"))
             $zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
@@ -22,17 +28,18 @@ if($CreateFixture){
 }
 $null=& (Join-Path $Runtime 'initialize-comparator.ps1')
 . (Join-Path $Runtime 'comparison-session.ps1')
+$expected=if($WordFixture){32}else{28}
 $samples=foreach($i in 0..5){
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $session=New-BcComparisonSession -A $a -B $b -MaxWorkers $Workers
     $elapsed=$clock.Elapsed.TotalMilliseconds
     try{
-        if($session.status -cne 'ObservedStable' -or $session.observedCount -ne 28){throw "Unexpected benchmark input or result: $($session.status) / $($session.observedCount)"}
+        if($session.status -cne 'ObservedStable' -or $session.observedCount -ne $expected){throw "Unexpected benchmark input or result: $($session.status) / $($session.observedCount)"}
         if($session.final.sourceVolume){
             $zip=$session.final.timings.workerStageTotalsMs
-            if($session.final.sourceVolume.A.files -ne 28 -or $session.final.sourceVolume.B.files -ne 28 -or $zip.zipMembersA -ne 16 -or $zip.zipMembersB -ne 16){throw 'Unexpected per-side benchmark counters'}
+            if($session.final.sourceVolume.A.files -ne $expected -or $session.final.sourceVolume.B.files -ne $expected -or $zip.zipMembersA -ne 16 -or $zip.zipMembersB -ne 16){throw 'Unexpected per-side benchmark counters'}
         }
         if($i -gt 0){[Math]::Round($elapsed,2)}
     }finally{if($session.store){$session.store.Dispose()}}
 }
-[ordered]@{workers=$Workers;filesPerSide=28;medianMs=@($samples|Sort-Object)[2];samplesMs=@($samples)}|ConvertTo-Json -Compress
+[ordered]@{workers=$Workers;filesPerSide=$expected;medianMs=@($samples|Sort-Object)[2];samplesMs=@($samples)}|ConvertTo-Json -Compress
