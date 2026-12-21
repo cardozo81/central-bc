@@ -54,12 +54,13 @@ function New-WordNumberedResidualFixture([switch]$Restart,[switch]$SecondLevel,[
     $body+='<w:p><w:pPr><w:numPr><w:ilvl w:val="'+$level+'"/><w:numId w:val="'+$last+'"/></w:numPr></w:pPr><w:r><w:t>Segundo</w:t></w:r></w:p>'
     New-WordResidualFixture -Body $body -Numbering $defs
 }
-function New-WordStyledTableResidualFixture([string]$Fill='F0F0F0',[string]$Direct='', [string]$StyleId='Regional',[string]$NestedText='Interna',[switch]$Insert,[switch]$Split){
+function New-WordStyledTableResidualFixture([string]$Fill='F0F0F0',[string]$Direct='', [string]$StyleId='Regional',[string]$NestedText='Interna',[switch]$Insert,[switch]$Split,[switch]$SkipFirstCellRule){
     $styles='<w:style w:type="table" w:styleId="'+$StyleId+'"><w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:fill="'+$Fill+'"/></w:tcPr></w:tblStylePr><w:tblStylePr w:type="band1Horz"><w:rPr><w:i/></w:rPr></w:tblStylePr></w:style>'
     $body='<w:tbl><w:tblPr><w:tblStyle w:val="'+$StyleId+'"/><w:tblLook w:firstRow="1" w:noVBand="1"/></w:tblPr><w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="1000"/><w:gridCol w:w="1800"/></w:tblGrid>'
     $directShading=if($Direct){'<w:shd w:val="clear" w:fill="'+$Direct+'"/>'}
     $merge=if(-not $Split){'<w:gridSpan w:val="2"/>'}
-    $body+='<w:tr><w:tc><w:tcPr>'+$directShading+$merge+'</w:tcPr><w:p><w:r><w:t>Identificador</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Estado</w:t></w:r></w:p></w:tc></w:tr>'
+    $firstCell=if($SkipFirstCellRule){'<w:cnfStyle w:firstRow="0"/>'}
+    $body+='<w:tr><w:tc><w:tcPr>'+$directShading+$merge+$firstCell+'</w:tcPr><w:p><w:r><w:t>Identificador</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Estado</w:t></w:r></w:p></w:tc></w:tr>'
     if($Insert){$body+='<w:tr><w:trPr><w:gridBefore w:val="2"/></w:trPr><w:tc><w:p><w:r><w:t>Linha extra</w:t></w:r></w:p></w:tc></w:tr>'}
     $body+='<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr><w:tc><w:p><w:r><w:t>Externa</w:t></w:r></w:p><w:tbl><w:tblGrid><w:gridCol w:w="800"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>'+$NestedText+'</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/></w:tc></w:tr></w:tbl>'
     New-WordResidualFixture -Body $body -Styles $styles
@@ -108,6 +109,8 @@ Assert-Word ($conditional.rows[0].b -match 'FFCCAA') 'R06 cor efetiva'
 Assert-WordResidual (Compare-BcCapturedWord $docx (New-WordStyledTableResidualFixture -StyleId 'Renomeado')) 0 0 'R07 mesmo estilo com ID diferente'
 Assert-WordResidual (Compare-BcCapturedWord (New-WordStyledTableResidualFixture -Direct '00BB22') (
     New-WordStyledTableResidualFixture -Fill 'AA4433' -Direct '00BB22')) 0 1 'R07 propriedade direta vence a condicional somente na célula correspondente'
+Assert-WordResidual (Compare-BcCapturedWord (New-WordStyledTableResidualFixture -SkipFirstCellRule) (
+    New-WordStyledTableResidualFixture -Fill 'AA4433' -SkipFirstCellRule)) 0 1 'R06: a célula pode desabilitar uma condição herdada da linha'
 $irregular=Compare-BcCapturedWord $docx (New-WordStyledTableResidualFixture -Insert)
 Assert-Word ($irregular.text -eq 1 -and @($irregular.rows|Where-Object category -CEQ 'Texto')[0].b -ceq 'Linha extra') 'R08 inserção em tabela irregular'
 $nested=Compare-BcCapturedWord $docx (New-WordStyledTableResidualFixture -NestedText 'Interna alterada')

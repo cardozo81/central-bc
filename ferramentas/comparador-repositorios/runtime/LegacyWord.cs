@@ -325,6 +325,7 @@ namespace CentralBC.Comparator {
                 foreach(int id in group.Children){
                     token.ThrowIfCancellationRequested();
                     var shape=shapes[id];
+                    Require(output.Count<24000,"DOC group evidence budget exceeded.");
                     string label=location+" / Elemento "+(++order);
                     if(!shape.Anchor.HasValue){Incomplete=true;continue;}
                     var source=shape.GroupCoordinates??new WordRectangle(0,0,1,1);
@@ -957,17 +958,20 @@ namespace CentralBC.Comparator {
                 token.ThrowIfCancellationRequested();
                 Require(I32(plc,i*4)>=0 && I32(plc,i*4)<=I32(plc,(i+1)*4),"Invalid DOC shape anchor order.");
             }
+            var seen=new HashSet<int>();
             for(int i=0;i<count;i++){
                 token.ThrowIfCancellationRequested();
                 int record=records+i*recordSize;
+                int shapeId=I32(plc,record);
+                Require(shapeId<=0 || seen.Add(shapeId),"Duplicate shape anchor in DOC region.");
                 int x=I32(plc,record+4),y=I32(plc,record+8);
                 long width=(long)I32(plc,record+12)-x,height=(long)I32(plc,record+16)-y;
                 int flags=U16(plc,record+20);
                 // Compare observed bounds and positioning flags independently of internal shape IDs.
                 string location=area+" / Forma "+(i+1);
                 string key=location+" / Posicao e dimensoes";
-                if(pictures!=null)pictures.GroupEvidence(I32(plc,record),new WordRectangle(x,y,width,height),location,output,previews);
-                var picture=pictures==null?null:pictures.Find(I32(plc,record));
+                if(pictures!=null)pictures.GroupEvidence(shapeId,new WordRectangle(x,y,width,height),location,output,previews);
+                var picture=pictures==null?null:pictures.Find(shapeId);
                 if(picture!=null){
                     string imageKey=location+" / Imagem";
                     output[imageKey]=picture.Evidence;

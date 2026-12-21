@@ -257,7 +257,7 @@ function Get-BcWordNumbering($Document,$Ns,$Warnings) {
     return ,$instances
 }
 
-function Get-BcWordTableConditions($Look,$Word,[int]$Row,[int]$LastRow,[int]$Column,[int]$EndColumn,[int]$LastColumn,[int]$RowBand,[int]$ColBand) {
+function Get-BcWordTableConditions($Look,$Word,[int]$Row,[int]$LastRow,[int]$Column,[int]$EndColumn,[int]$LastColumn,[int]$RowBand,[int]$ColBand,$RowFlags,$CellFlags) {
     $mask=0
     if($Look){[void][int]::TryParse($Look.GetAttribute('val',$Word),[Globalization.NumberStyles]::HexNumber,[Globalization.CultureInfo]::InvariantCulture,[ref]$mask)}
     $enabled=@{}
@@ -266,25 +266,44 @@ function Get-BcWordTableConditions($Look,$Word,[int]$Row,[int]$LastRow,[int]$Col
         $value=if($Look){$Look.GetAttribute($key,$Word)}
         $enabled[$key]=if($value){$value -in @('1','true','on')}else{($mask -band $bits[$key]) -ne 0}
     }
-    $firstRow=$Row -eq 1 -and $enabled.firstRow
-    $lastRowMatch=$Row -eq $LastRow -and $enabled.lastRow
-    $firstCol=$Column -eq 1 -and $enabled.firstColumn
-    $lastCol=$LastColumn -gt 0 -and $EndColumn -eq $LastColumn -and $enabled.lastColumn
-    'wholeTable'
-    if(-not ($enabled.noVBand -or $firstCol -or $lastCol)){
+    $regions=@('firstRow','lastRow','firstCol','lastCol','band1Vert','band2Vert','band1Horz','band2Horz','nwCell','neCell','swCell','seCell')
+    $names=@('firstRow','lastRow','firstColumn','lastColumn','oddVBand','evenVBand','oddHBand','evenHBand',
+        'firstRowFirstColumn','firstRowLastColumn','lastRowFirstColumn','lastRowLastColumn')
+    $active=@{
+        firstRow=($Row -eq 1 -and $enabled.firstRow)
+        lastRow=($Row -eq $LastRow -and $enabled.lastRow)
+        firstCol=($Column -eq 1 -and $enabled.firstColumn)
+        lastCol=($LastColumn -gt 0 -and $EndColumn -eq $LastColumn -and $enabled.lastColumn)
+    }
+    if(-not ($enabled.noVBand -or $active.firstCol -or $active.lastCol)){
         $index=[Math]::Max(0,$Column-1-[int]$enabled.firstColumn)
-        if([Math]::Floor($index/$ColBand)%2){'band2Vert'}else{'band1Vert'}
+        if([Math]::Floor($index/$ColBand)%2){$active.band2Vert=$true}else{$active.band1Vert=$true}
     }
-    if(-not ($enabled.noHBand -or $firstRow -or $lastRowMatch)){
+    if(-not ($enabled.noHBand -or $active.firstRow -or $active.lastRow)){
         $index=[Math]::Max(0,$Row-1-[int]$enabled.firstRow)
-        if([Math]::Floor($index/$RowBand)%2){'band2Horz'}else{'band1Horz'}
+        if([Math]::Floor($index/$RowBand)%2){$active.band2Horz=$true}else{$active.band1Horz=$true}
     }
-    if($firstCol){'firstCol'};if($lastCol){'lastCol'}
-    if($firstRow){'firstRow'};if($lastRowMatch){'lastRow'}
-    if($firstRow -and $firstCol){'nwCell'}
-    if($firstRow -and $lastCol){'neCell'}
-    if($lastRowMatch -and $firstCol){'swCell'}
-    if($lastRowMatch -and $lastCol){'seCell'}
+    $overridden=@{}
+    foreach($flags in @($RowFlags,$CellFlags)){
+        if(-not $flags){continue}
+        $vector=$flags.GetAttribute('val',$Word)
+        $validVector=$vector -match '^[01]{12}$'
+        for($i=0;$i -lt $regions.Count;$i++){
+            if($validVector){$active[$regions[$i]]=$vector[$i] -eq '1';$overridden[$regions[$i]]=$true}
+            if($flags.HasAttribute($names[$i],$Word)){
+                $active[$regions[$i]]=$flags.GetAttribute($names[$i],$Word) -in @('1','true','on')
+                $overridden[$regions[$i]]=$true
+            }
+        }
+    }
+    if(-not $overridden.ContainsKey('nwCell')){$active.nwCell=$active.firstRow -and $active.firstCol}
+    if(-not $overridden.ContainsKey('neCell')){$active.neCell=$active.firstRow -and $active.lastCol}
+    if(-not $overridden.ContainsKey('swCell')){$active.swCell=$active.lastRow -and $active.firstCol}
+    if(-not $overridden.ContainsKey('seCell')){$active.seCell=$active.lastRow -and $active.lastCol}
+    'wholeTable'
+    foreach($region in @(4,5,6,7,2,3,0,1,8,9,10,11)){
+        if($active[$regions[$region]]){$regions[$region]}
+    }
 }
 
 function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$Token,[string]$Side) {
@@ -463,6 +482,7 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                     if(++$geometryIndex -gt 20000){throw 'Limite de estrutura do DOCX excedido.'}
                     $rowIndex++
                     $rowKey=$tableKey+' / Linha '+$rowIndex
+                    $rowFlags=$row.SelectSingleNode('w:trPr/w:cnfStyle',$ns)
                     $skip=$row.SelectSingleNode('w:trPr/w:gridBefore',$ns)
                     $column=1
                     if($skip){
@@ -481,7 +501,8 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                         $layers=[Collections.Generic.List[Xml.XmlNode]]::new()
                         foreach($style in $tableChain){$layers.Add($style)}
                         if($tableChain.Count){
-                            foreach($condition in (Get-BcWordTableConditions $look $word $rowIndex $tableRows.Count $column ($column+$span-1) $lastColumn $rowBand $colBand)){
+                            $cellFlags=$cell.SelectSingleNode('w:tcPr/w:cnfStyle',$ns)
+                            foreach($condition in (Get-BcWordTableConditions $look $word $rowIndex $tableRows.Count $column ($column+$span-1) $lastColumn $rowBand $colBand $rowFlags $cellFlags)){
                                 foreach($style in $tableChain){
                                     $rule=$style.SelectSingleNode("w:tblStylePr[@w:type='$condition']",$ns)
                                     if($rule){$layers.Add($rule)}
