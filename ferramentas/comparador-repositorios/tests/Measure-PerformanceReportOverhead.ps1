@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Runtime,[Parameter(Mandatory)][string]$Fixture,[switch]$CreateFixture,[switch]$WordFixture,[ValidateRange(1,8)][int]$Workers=2)
 $ErrorActionPreference='Stop'
+if($env:BC_BENCHMARK_WORD_FIXTURE -eq '1'){$WordFixture=$true}
 $a=Join-Path $Fixture 'A'
 $b=Join-Path $Fixture 'B'
 if($CreateFixture){

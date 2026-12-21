@@ -2257,7 +2257,7 @@ function Show-BcComparisonViewer {
     function Set-BcWordRows {
         $model=$wordViewer.evidence
         if($null -eq $model){return}
-        $wordViewer.all=@(Select-BcWordEvidence $model $controls.WordMode.SelectedValue $controls.WordQuery.Text)
+        $wordViewer.all=@(Select-BcWordEvidence $model $controls.WordMode.SelectedItem.Key $controls.WordQuery.Text)
         $wordViewer.position=0
         Show-BcWordPage
     }
@@ -2355,7 +2355,7 @@ function Show-BcComparisonViewer {
         }
     })
     $controls.WordSource.Add_SelectionChanged({try{Update-BcWordViewer}catch{$controls.WordInfo.Text=$_.Exception.Message}})
-    $controls.WordMode.Add_SelectionChanged({if(-not $wordViewer.busy){Set-BcWordRows}})
+    $controls.WordMode.Add_SelectionChanged({if(-not $wordViewer.busy -and $controls.WordMode.SelectedItem){Set-BcWordRows}})
     $controls.WordQuery.Add_TextChanged({if(-not $wordViewer.busy){Set-BcWordRows}})
     $controls.WordPrevious.Add_Click({if($wordViewer.position -gt 0){$wordViewer.position--;Show-BcWordPage}})
     $controls.WordNext.Add_Click({if($wordViewer.position+1 -lt $wordViewer.all.Count){$wordViewer.position++;Show-BcWordPage}})

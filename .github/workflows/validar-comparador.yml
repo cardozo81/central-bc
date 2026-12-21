@@ -131,7 +131,7 @@ jobs:
           $archive = Join-Path $root 'baseline.zip'
           $wordBranch = $env:GITHUB_REF_NAME -eq 'feat/comparador-documentos-word'
           $baselineSha = if ($wordBranch) { '8e9dd697127f54136c138d2b0801ff11161b79a7' } else { '8d5e580' }
-          $fixtureArgs = if ($wordBranch) { @('-WordFixture') } else { @() }
+          if ($wordBranch) { $env:BC_BENCHMARK_WORD_FIXTURE = '1' }
           git archive --format=zip --output=$archive $baselineSha
           if ($LASTEXITCODE -ne 0) { throw 'Cannot archive benchmark baseline' }
           $baseline = Join-Path $root 'baseline'
@@ -139,13 +139,13 @@ jobs:
           $fixture = Join-Path $root 'fixture'
           $tests = Resolve-Path ferramentas/comparador-repositorios/tests/Measure-PerformanceReportOverhead.ps1
           $currentRuntime = Resolve-Path ferramentas/comparador-repositorios/runtime
-          $before = pwsh -NoProfile -File $tests -Runtime (Join-Path $baseline 'ferramentas/comparador-repositorios/runtime') -Fixture $fixture -CreateFixture @fixtureArgs 2>&1
+          $before = pwsh -NoProfile -File $tests -Runtime (Join-Path $baseline 'ferramentas/comparador-repositorios/runtime') -Fixture $fixture -CreateFixture 2>&1
           if ($LASTEXITCODE -ne 0) {
             $reason = ($before -join ' ') -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
             Write-Host "::error title=Scan baseline benchmark::$reason"
             throw 'Baseline benchmark failed'
           }
-          $after = pwsh -NoProfile -File $tests -Runtime $currentRuntime -Fixture $fixture @fixtureArgs 2>&1
+          $after = pwsh -NoProfile -File $tests -Runtime $currentRuntime -Fixture $fixture 2>&1
           if ($LASTEXITCODE -ne 0) {
             $reason = ($after -join ' ') -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
             Write-Host "::error title=Current scan benchmark::$reason"

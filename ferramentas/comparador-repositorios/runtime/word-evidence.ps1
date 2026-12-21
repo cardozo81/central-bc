@@ -270,7 +270,32 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
     } finally {$package.archive.Dispose()}
 }
 
+function ConvertTo-BcWordPropertyLabel([string]$Value) {
+    $names=@{
+        pgMar='Margens';left='esquerda';right='direita';top='superior';bottom='inferior'
+        pgSz='Página';orient='orientação';cols='Colunas';jc='Alinhamento';spacing='Espaçamento'
+        rFonts='Fontes';color='Cor';sz='Tamanho da fonte';b='Negrito';i='Itálico'
+        pBdr='Borda do parágrafo';tblBorders='Borda da tabela';tcBorders='Borda da célula'
+        shd='Sombreamento';tblW='Largura da tabela';tcW='Largura da célula';extent='Dimensões'
+        positionH='Posição horizontal';positionV='Posição vertical';posOffset='Deslocamento'
+    }
+    $lines=foreach($line in ($Value -split "`n")){
+        if($line -match '^(pgMar|pgSz)\.([A-Za-z]+) = (-?\d+)$'){
+            $property=$Matches[1];$key=$Matches[2];$twips=$Matches[3]
+            $label=if($names.ContainsKey($key)){$names[$key]}else{$key}
+            '{0} · {1}: {2:0.##} cm ({3} twips)' -f $names[$property],$label,([double]$twips*2.54/1440),$twips
+            continue
+        }
+        $tokens=$line -split '(?=[/\.])|(?<=[/\.])'
+        if($line -match '^(pPr|rPr|pgSz|tblPr|tcPr|trPr|tblGrid)[/.]'){
+            for($i=0;$i -lt $tokens.Count;$i++){if($names.ContainsKey($tokens[$i])){$tokens[$i]=$names[$tokens[$i]]}}
+        }
+        $tokens -join ''
+    }
+    $lines -join "`n"
+}
 function New-BcWordRow([string]$Category,[string]$Change,[string]$Location,[string]$A,[string]$B) {
+    if($Category -ceq 'Estrutura'){$A=ConvertTo-BcWordPropertyLabel $A;$B=ConvertTo-BcWordPropertyLabel $B}
     [pscustomobject]@{category=$Category;change=$Change;location=$Location;a=$A;b=$B}
 }
 function Add-BcWordStructuralRow($Rows,[string]$Change,[string]$Location,[string]$A,[string]$B,$PreviewA,$PreviewB) {
