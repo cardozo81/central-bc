@@ -143,6 +143,17 @@ Assert-True ($l.ChangedSpans.Count -eq 2 -and $l.ChangedSpans[0].Start -eq 1 -an
 Assert-True ($r.ChangedSpans.Count -eq 1 -and $r.ChangedSpans[0].Start -eq 1 -and $r.ChangedSpans[0].Length -eq 2 -and $l.AlignedLine -eq 1 -and $r.AlignedLine -eq 1) 'B spans and line alignment'
 $d=[CentralBC.Comparator.ExactText]::Compare("a`nb","x`ny",100,1000)
 Assert-True ($d.Status -ceq 'Complete' -and $d.InlineStatus -ceq 'UnalignedBlocks') 'No speculative multi-line alignment'
+$blockA=('timeout = 3000;'+"`n"+'status = "Ativo";'+"`n"+'keep = 1;'+"`n")
+$blockB=('timeout = 5000;'+"`n"+'status = "Inativo";'+"`n"+'keep = 1;'+"`n")
+$block=[CentralBC.Comparator.ExactText]::Compare($blockA,$blockB,100,10000)
+$aligned=@($block.Rows|Where-Object {$_.Kind -in @('Remove','Add') -and $_.InlineStatus -ceq 'Complete'})
+Assert-True ($block.Status -ceq 'Complete' -and $aligned.Count -eq 4) 'Contextual block aligns two meaningful changed lines'
+foreach($row in $aligned){if($row.Kind -ceq 'Remove'){$mate=@($aligned|Where-Object {$_.Kind -ceq 'Add' -and $_.LineB -eq $row.AlignedLine -and $_.AlignedLine -eq $row.LineA})}else{$mate=@($aligned|Where-Object {$_.Kind -ceq 'Remove' -and $_.LineA -eq $row.AlignedLine -and $_.AlignedLine -eq $row.LineB})};Assert-True ($mate.Count -eq 1) 'Contextual block pairing is reciprocal'}
+Assert-True (@($aligned|Where-Object {$_.ChangedSpans.Length -gt 0}).Count -eq 4) 'Contextual changed lines preserve precise intraline spans'
+$ambiguous=[CentralBC.Comparator.ExactText]::Compare(('timeout = 3000;'+"`n"+'timeout = 4000;'+"`n"),('timeout = 5000;'+"`n"+'timeout = 6000;'+"`n"),100,10000)
+Assert-True (@($ambiguous.Rows|Where-Object {$_.InlineStatus -ceq 'Complete'}).Count -eq 0) 'Ambiguous repeated tokens do not create speculative pairing'
+$mixed=[CentralBC.Comparator.ExactText]::Compare(('timeout = 3000;'+"`n"+'obsoleteFlag = true;'+"`n"+'status = "Ativo";'+"`n"),('timeout = 5000;'+"`n"+'status = "Inativo";'+"`n"+'newFlag = true;'+"`n"),100,10000)
+Assert-True (@($mixed.Rows|Where-Object {$_.InlineStatus -ceq 'Complete'}).Count -ge 4) 'Mixed block aligns changes and preserves independent unmatched rows'
 $d=[CentralBC.Comparator.ExactText]::Compare(('a'*5000),('b'*5000),100,1000)
 Assert-True ($d.Status -ceq 'Complete' -and $d.InlineStatus -ceq 'Inconclusive') 'Inline limit independent from literal line script'
 

@@ -500,9 +500,9 @@ function Show-BcComparisonViewer {
         </Grid>
         <DataGrid Name="Split" GridLinesVisibility="All" VerticalGridLinesBrush="{DynamicResource BcDivider}" FontFamily="Consolas" Tag="Scroll" SelectionMode="Extended" ClipboardCopyMode="None" SelectionUnit="CellOrRowHeader" CanUserReorderColumns="False" AutomationProperties.Name="Comparação lado a lado A e B">
         <DataGrid.RowStyle><Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}"><Style.Triggers><DataTrigger Binding="{Binding kind}" Value="Remove"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding kind}" Value="Add"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger></Style.Triggers></Style></DataGrid.RowStyle>
-        <DataGrid.Columns><DataGridTextColumn Header="A" Binding="{Binding lineA}" Width="40"/><DataGridTemplateColumn Header="REPOSITÓRIO A" HeaderStyle="{StaticResource BcSideHeaderA}" Width="SizeToCells" MinWidth="140"><DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Style.Triggers><DataTrigger Binding="{Binding toneA}" Value="Remove"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle><DataGridTemplateColumn.CellTemplate><DataTemplate><Grid><DockPanel><TextBlock DockPanel.Dock="Left" Text="−" Margin="0,0,4,0" FontWeight="Bold" AutomationProperties.Name="Remoção"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding toneA}" Value="Remove"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><Grid ClipToBounds="True"><ItemsControl ItemsSource="{Binding segmentsA}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}">
+        <DataGrid.Columns><DataGridTextColumn Header="A" Binding="{Binding lineA}" Width="40"/><DataGridTemplateColumn Header="REPOSITÓRIO A" HeaderStyle="{StaticResource BcSideHeaderA}" Width="SizeToCells" MinWidth="140"><DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Style.Triggers><DataTrigger Binding="{Binding toneA}" Value="Changed"><Setter Property="Foreground" Value="{DynamicResource BcAttentionText}"/><Setter Property="ToolTip" Value="Linha alterada; segmentos divergentes destacados"/></DataTrigger><DataTrigger Binding="{Binding toneA}" Value="Remove"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle><DataGridTemplateColumn.CellTemplate><DataTemplate><Grid><DockPanel><TextBlock DockPanel.Dock="Left" Text="±" Margin="0,0,4,0" FontWeight="Bold" ToolTip="Linha alterada" AutomationProperties.Name="Linha alterada"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding toneA}" Value="Remove"><Setter Property="Visibility" Value="Visible"/></DataTrigger><DataTrigger Binding="{Binding toneA}" Value="Changed"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><Grid ClipToBounds="True"><ItemsControl ItemsSource="{Binding segmentsA}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}">
             <ItemsControl.RenderTransform><TranslateTransform X="{Binding Tag,Source={StaticResource SplitOffsetA}}"/></ItemsControl.RenderTransform>
-          </ItemsControl></Grid></DockPanel><TextBlock Text="—" AutomationProperties.Name="Sem linha correspondente neste lado" ToolTip="Sem linha correspondente neste lado" Foreground="{DynamicResource BcSecondary}"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding lineA}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></Grid></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="EOL A" Binding="{Binding endingA}" Width="55"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Style.Triggers><DataTrigger Binding="{Binding eolOnly}" Value="True"><Setter Property="Background" Value="{DynamicResource BcAttention}"/><Setter Property="ToolTip" Value="Somente a quebra de linha mudou"/><Setter Property="Foreground" Value="{DynamicResource BcAttentionText}"/></DataTrigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="B" Binding="{Binding lineB}" Width="40"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="BorderBrush" Value="{DynamicResource BcDivider}"/><Setter Property="BorderThickness" Value="3,0,0,0"/></Style></DataGridTextColumn.CellStyle><DataGridTextColumn.HeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}"><Setter Property="BorderThickness" Value="3,0,0,1"/></Style></DataGridTextColumn.HeaderStyle></DataGridTextColumn><DataGridTemplateColumn Header="REPOSITÓRIO B" HeaderStyle="{StaticResource BcSideHeaderB}" Width="SizeToCells" MinWidth="140"><DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Style.Triggers><DataTrigger Binding="{Binding toneB}" Value="Add"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle><DataGridTemplateColumn.CellTemplate><DataTemplate><Grid><DockPanel><TextBlock DockPanel.Dock="Left" Text="+" Margin="0,0,4,0" FontWeight="Bold" AutomationProperties.Name="Adição"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding toneB}" Value="Add"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><Grid ClipToBounds="True"><ItemsControl ItemsSource="{Binding segmentsB}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}">
+          </ItemsControl></Grid></DockPanel><TextBlock Text="—" AutomationProperties.Name="Sem linha correspondente neste lado" ToolTip="Sem linha correspondente neste lado" Foreground="{DynamicResource BcSecondary}"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding lineA}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></Grid></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="EOL A" Binding="{Binding endingA}" Width="55"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Style.Triggers><DataTrigger Binding="{Binding eolOnly}" Value="True"><Setter Property="Background" Value="{DynamicResource BcAttention}"/><Setter Property="ToolTip" Value="Somente a quebra de linha mudou"/><Setter Property="Foreground" Value="{DynamicResource BcAttentionText}"/></DataTrigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn><DataGridTextColumn Header="B" Binding="{Binding lineB}" Width="40"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Setter Property="BorderBrush" Value="{DynamicResource BcDivider}"/><Setter Property="BorderThickness" Value="3,0,0,0"/></Style></DataGridTextColumn.CellStyle><DataGridTextColumn.HeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}"><Setter Property="BorderThickness" Value="3,0,0,1"/></Style></DataGridTextColumn.HeaderStyle></DataGridTextColumn><DataGridTemplateColumn Header="REPOSITÓRIO B" HeaderStyle="{StaticResource BcSideHeaderB}" Width="SizeToCells" MinWidth="140"><DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Style.Triggers><DataTrigger Binding="{Binding toneB}" Value="Changed"><Setter Property="Foreground" Value="{DynamicResource BcAttentionText}"/><Setter Property="ToolTip" Value="Linha alterada; segmentos divergentes destacados"/></DataTrigger><DataTrigger Binding="{Binding toneB}" Value="Add"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle><DataGridTemplateColumn.CellTemplate><DataTemplate><Grid><DockPanel><TextBlock DockPanel.Dock="Left" Text="±" Margin="0,0,4,0" FontWeight="Bold" ToolTip="Linha alterada" AutomationProperties.Name="Linha alterada"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding toneB}" Value="Add"><Setter Property="Visibility" Value="Visible"/></DataTrigger><DataTrigger Binding="{Binding toneB}" Value="Changed"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><Grid ClipToBounds="True"><ItemsControl ItemsSource="{Binding segmentsB}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}">
             <ItemsControl.RenderTransform><TranslateTransform X="{Binding Tag,Source={StaticResource SplitOffsetB}}"/></ItemsControl.RenderTransform>
           </ItemsControl></Grid></DockPanel><TextBlock Text="—" AutomationProperties.Name="Sem linha correspondente neste lado" ToolTip="Sem linha correspondente neste lado" Foreground="{DynamicResource BcSecondary}"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding lineB}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></Grid></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="EOL B" Binding="{Binding endingB}" Width="55"><DataGridTextColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource BcEvidenceCell}"><Style.Triggers><DataTrigger Binding="{Binding eolOnly}" Value="True"><Setter Property="Background" Value="{DynamicResource BcAttention}"/><Setter Property="ToolTip" Value="Somente a quebra de linha mudou"/><Setter Property="Foreground" Value="{DynamicResource BcAttentionText}"/></DataTrigger></Style.Triggers></Style></DataGridTextColumn.CellStyle></DataGridTextColumn></DataGrid.Columns>
        </DataGrid>
@@ -573,6 +573,9 @@ function Show-BcComparisonViewer {
         if($null -eq $controls[$name]){throw "Missing viewer control: $name"}
     }
     $controls.FilePathMenu=$window.FindResource('FilePathMenu')
+    $memberPathMenu=[Windows.Controls.ContextMenu]::new()
+    foreach($label in @('Copiar caminho lógico do membro','Copiar ZIP físico A','Copiar ZIP físico B','Copiar caminhos ZIP físicos A e B')){$item=[Windows.Controls.MenuItem]::new();$item.Header=$label;[void]$memberPathMenu.Items.Add($item)}
+    $controls.Members.ContextMenu=$memberPathMenu
     $fullHeaders=@{'Corr.'='Correspondências';'ZIP'='Condição do conteúdo ZIP';'Incompleto'='Cobertura de análise incompleta';'EOL'='Terminador de linha';'EOL A'='Terminador de linha do repositório A';'EOL B'='Terminador de linha do repositório B'}
     $headerType=[Windows.Controls.Primitives.DataGridColumnHeader]
     foreach($grid in @($controls.Files,$controls.Split,$controls.Unified,$controls.WorkbookRows,$controls.Members,$controls.UuidRows,$controls.ConfirmedMatches)){
@@ -604,6 +607,29 @@ function Show-BcComparisonViewer {
         }
     })
     $sideMetadata=$window.FindName('SideMetadata')
+    foreach($metadataSide in @('A','B')){
+        $field=$window.FindName('SideMetadata'+$metadataSide)
+        $menu=[Windows.Controls.ContextMenu]::new()
+        foreach($label in @('Copiar caminho completo','Copiar diretório','Copiar caminho relativo','Copiar nome do arquivo')){
+            $item=[Windows.Controls.MenuItem]::new();$item.Header=$label;[void]$menu.Items.Add($item)
+        }
+        $both=[Windows.Controls.MenuItem]::new();$both.Header='Copiar caminhos completos A e B';[void]$menu.Items.Add($both)
+        $menu.Add_Opened({
+            param($sender,$e)
+            $target=$sender.PlacementTarget;$side=[string]$target.Tag.side
+            $full=[string]$target.Tag.full;$relative=[string]$target.Tag.relative
+            $values=@($full,$(if($full){[IO.Path]::GetDirectoryName($full)}else{$null}),$relative,$(if($relative){[IO.Path]::GetFileName($relative)}else{$null}),[string]$target.Tag.both)
+            for($n=0;$n -lt $sender.Items.Count;$n++){$sender.Items[$n].Tag=$values[$n];$sender.Items[$n].IsEnabled=-not [string]::IsNullOrWhiteSpace([string]$values[$n])}
+        })
+        foreach($item in $menu.Items){$item.Add_Click({param($sender,$e)
+            if(-not $sender.IsEnabled){return}
+            try{Write-BcViewerClipboard ([string]$sender.Tag);$controls.Status.Text='Informação copiada para a área de transferência.'}catch{$controls.Status.Text='Falha ao copiar informação: '+$_.Exception.Message}
+        })}
+        $field.ContextMenu=$menu
+        $field.Add_PreviewMouseRightButtonDown({param($sender,$e)
+            $sender.Tag=[pscustomobject]@{side=$sender.Name.Substring('SideMetadata'.Length);full=$sender.Tag.full;relative=$sender.Tag.relative;both=$sender.Tag.both}
+        })
+    }
     $window.FindName('ToggleSideMetadata').Add_Click({
         $controls.EvidenceTabs.SelectedItem=$controls.DiffTab
         $sideMetadata.IsExpanded=-not $sideMetadata.IsExpanded
@@ -618,8 +644,11 @@ function Show-BcComparisonViewer {
             $entry=@($Detail.identity.$side | Where-Object {$_})
             $physical=if($entry.Count -eq 1){$entry[0]}
             $exclusive=$Detail.exclusiveFile.side -ceq $side
+            $relative=if($physical){[string]$physical.RelativePath}elseif($exclusive){[string]$Detail.exclusiveFile.path}else{$null}
+            $full=$null
+            if($relative){try{$full=Resolve-BcCopyAbsolutePath ([string]$Session.initial.('root'+$side)) $relative}catch{$full=$null}}
             $values[$side]=[ordered]@{
-                'Caminho'=$physical.RelativePath
+                'Caminho completo'=$full
                 'Tamanho'=$(if($exclusive){$Detail.exclusiveFile.size}else{$Detail.file.('Size'+$side)})
                 'Modificado em'=$physical.LastWriteUtc
                 'SHA-256'=$(if($exclusive){$Detail.exclusiveFile.sha256}else{$Detail.file.('Sha256'+$side)})
@@ -630,6 +659,13 @@ function Show-BcComparisonViewer {
         foreach($side in @('A','B')){
             $field=$window.FindName('SideMetadata'+$side)
             $field.Document.Blocks.Clear()
+            $relative=[string]$values[$side]['Caminho completo']
+            $entry=@($Detail.identity.$side | Where-Object {$_})
+            $relativePath=if($entry.Count -eq 1){[string]$entry[0].RelativePath}elseif($Detail.exclusiveFile.side -ceq $side){[string]$Detail.exclusiveFile.path}else{$null}
+            $fullPath=[string]$values[$side]['Caminho completo']
+            $bothPaths=if($values.A['Caminho completo'] -and $values.B['Caminho completo']){'A: '+$values.A['Caminho completo']+[Environment]::NewLine+'B: '+$values.B['Caminho completo']}else{$null}
+            $field.Tag=[pscustomobject]@{side=$side;full=$fullPath;relative=$relativePath;both=$bothPaths}
+            $field.ToolTip=if($fullPath){$fullPath}elseif($relativePath){'Caminho relativo observado: '+$relativePath}else{'Caminho indisponível para este lado.'}
             if($null -eq $Detail){continue}
             $other=if($side -ceq 'A'){'B'}else{'A'}
             if($Detail.identity.Condition -ceq ('Only'+$other)){
@@ -640,6 +676,7 @@ function Show-BcComparisonViewer {
                 $value=$values[$side][$key]
                 $known=$null -ne $value -and [string]$value -ne ''
                 $display=if(-not $known){'indisponível'}elseif($key -ceq 'Tamanho'){Format-BcViewerSize $value -Exact}elseif($key -ceq 'Modificado em'){Format-BcViewerUtc $value}else{[string]$value}
+                if($key -ceq 'Caminho completo' -and $known -and $display.Length -gt 105){$display=$display.Substring(0,42)+'…'+$display.Substring($display.Length-60)}
                 $run=[Windows.Documents.Run]::new($key+': '+$display)
                 $opposite=$values[$other][$key]
                 if($known -and $null -ne $opposite -and [string]$opposite -ne '' -and $value -cne $opposite){
@@ -1531,6 +1568,28 @@ function Show-BcComparisonViewer {
             foreach($item in $sender.Items){if($item -is [Windows.Controls.MenuItem]){$item.IsEnabled=-not [string]::IsNullOrEmpty([string]$item.Tag)}}
         }catch{$controls.Status.Text='Não foi possível preparar a cópia do caminho: '+$_.Exception.Message}
     })
+    $memberPathMenu.Add_Opened({param($sender,$e)
+        foreach($item in $sender.Items){$item.Tag=$null;$item.IsEnabled=$false}
+        $target=$sender.PlacementTarget
+        $entry=if($target -is [Windows.Controls.DataGridRow]){$target.DataContext}else{$null}
+        if($null -eq $entry){$entry=$controls.Members.SelectedItem}
+        if($null -eq $entry){return}
+        $logical=[string]$entry.path
+        if($state.memberParent -and -not $logical.StartsWith([string]$state.memberParent+' > ',[StringComparison]::Ordinal)){$logical=[string]$state.memberParent+' > '+$logical}
+        $sender.Items[0].Tag=$logical;$sender.Items[0].IsEnabled=-not [string]::IsNullOrWhiteSpace($logical)
+        try{$physical=Get-BcFilePathCopyOptions $Session $controls.Files.SelectedItem;$sender.Items[1].Tag=$physical.A;$sender.Items[2].Tag=$physical.B;$sender.Items[3].Tag=$physical.Both;for($n=1;$n -lt 4;$n++){$sender.Items[$n].IsEnabled=-not [string]::IsNullOrWhiteSpace([string]$sender.Items[$n].Tag)}}catch{}
+    })
+    foreach($item in $memberPathMenu.Items){$item.Add_Click({param($sender,$e)
+        try{
+            $target=$memberPathMenu.PlacementTarget
+            $entry=if($target -is [Windows.Controls.DataGridRow]){$target.DataContext}else{$controls.Members.SelectedItem}
+            if($null -eq $entry){throw 'Selecione um membro ZIP.'}
+            $action=[string]$sender.Header
+            if($action -ceq 'Copiar caminho lógico do membro'){$value=[string]$entry.path;if($state.memberParent -and -not $value.StartsWith([string]$state.memberParent+' > ',[StringComparison]::Ordinal)){$value=[string]$state.memberParent+' > '+$value}}
+            else{$paths=Get-BcFilePathCopyOptions $Session $controls.Files.SelectedItem;$value=if($action -ceq 'Copiar ZIP físico A'){$paths.A}elseif($action -ceq 'Copiar ZIP físico B'){$paths.B}else{$paths.Both}}
+            Write-BcViewerClipboard ([string]$value);$controls.Status.Text='Localização copiada para a área de transferência.'
+        }catch{$controls.Status.Text='Falha ao copiar localização: '+$_.Exception.Message}
+    })}
     foreach($item in $controls.FilePathMenu.Items){
         if($item -isnot [Windows.Controls.MenuItem]){continue}
         $item.Add_Click({
@@ -2275,6 +2334,12 @@ function Show-BcComparisonViewer {
             $controls.MemberPreviousItem.IsEnabled=$controls.Members.SelectedIndex -gt 0
             $controls.MemberNextItem.IsEnabled=$controls.Members.SelectedIndex+1 -lt $controls.Members.Items.Count
             $entry=$controls.Members.SelectedItem
+            if($null -ne $entry){
+                $logical=[string]$entry.path
+                if($state.memberParent -and -not $logical.StartsWith([string]$state.memberParent+' > ',[StringComparison]::Ordinal)){$logical=[string]$state.memberParent+' > '+$logical}
+                $memberPathMenu.Items[0].Tag=$logical;$memberPathMenu.Items[0].IsEnabled=-not [string]::IsNullOrWhiteSpace($logical)
+                try{$physical=Get-BcFilePathCopyOptions $Session $controls.Files.SelectedItem;$memberPathMenu.Items[1].Tag=$physical.A;$memberPathMenu.Items[2].Tag=$physical.B;$memberPathMenu.Items[3].Tag=$physical.Both;for($n=1;$n -lt 4;$n++){$memberPathMenu.Items[$n].IsEnabled=-not [string]::IsNullOrWhiteSpace([string]$memberPathMenu.Items[$n].Tag)}}catch{}
+            }
             Reset-BcMemberSelection
             if($null -ne $entry){
                 $controls.MemberContext.Text=$controls.Selected.Text+' > '+$entry.path+' | '+$entry.conditionLabel

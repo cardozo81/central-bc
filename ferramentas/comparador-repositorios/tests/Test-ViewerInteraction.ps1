@@ -356,6 +356,22 @@ try{
         Assert-True ($window.FindName('SessionDetailsPopup').PlacementTarget -eq $window.FindName('ToggleSessionDetails')) 'Session details follow the header trigger'
         $window.FindName('CopySessionDetails').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         Assert-True ($capturedCopies[0] -ceq $controls.Roots.Text -and $clipboardProbe.attempts -eq 2) 'Session details copy selectable captured information'
+        $fullA=Resolve-BcCopyAbsolutePath ([string]$session.initial.rootA) 'sample.skye'
+        $fullB=Resolve-BcCopyAbsolutePath ([string]$session.initial.rootB) 'sample.skye'
+        Assert-True ($textA.Contains('Caminho completo:') -and $metadataA.ToolTip -ceq $fullA -and $metadataB.ToolTip -ceq $fullB) 'Metadata shows complete observed paths and integral tooltips'
+        $metadataMenu=$metadataA.ContextMenu
+        Assert-True ($metadataMenu.Items.Count -eq 5 -and $metadataMenu.Items[0].Header -ceq 'Copiar caminho completo') 'Metadata contextual copy offers physical path operations'
+        $metadataMenu.PlacementTarget=$metadataA
+        $metadataMenu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent))
+        Assert-True ($metadataMenu.Items[0].IsEnabled -and $metadataMenu.Items[0].Tag -ceq $fullA -and $metadataMenu.Items[4].Tag.Contains('A: '+$fullA) -and $metadataMenu.Items[4].Tag.Contains('B: '+$fullB)) 'Metadata menu resolves clicked side and both complete paths'
+        $copyCount=$capturedCopies.Count
+        $metadataMenu.Items[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+        Assert-True ($capturedCopies.Count -eq $copyCount+1 -and $capturedCopies[$copyCount] -ceq $fullA) 'Metadata contextual copy preserves complete path literal'
+        Assert-True ($metadataMenu.Items[1].Tag -ceq (Split-Path -Parent $fullA) -and $metadataMenu.Items[2].Tag -ceq 'sample.skye' -and $metadataMenu.Items[3].Tag -ceq 'sample.skye') 'Metadata menu exposes directory, relative path and filename'
+        $copyCount=$capturedCopies.Count
+        $metadataMenu.Items[4].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+        Assert-True ($capturedCopies.Count -eq $copyCount+1 -and $capturedCopies[$copyCount] -ceq ('A: '+$fullA+[Environment]::NewLine+'B: '+$fullB)) 'Metadata copies both sides with explicit labels'
+        $capturedCopies.RemoveRange(1,2)
         Assert-True ($controls.ExportPanel.Visibility -eq 'Collapsed' -and $controls.AdvancedPanel.Visibility -eq 'Collapsed') 'Opening session details leaves both optional panels closed'
         $window.FindName('SessionDetails').IsExpanded=$false
         if($env:BC_VIEWER_CAPTURE_DIRECTORY){
@@ -672,6 +688,16 @@ try{
             $controls.Files.SelectedItem=@($controls.Files.Items | Where-Object Path -ceq 'packaging.zip')[0]
 
             Assert-True ($controls.Members.Items.Count -eq 100 -and $viewerState.memberTotal -eq 102 -and $controls.MemberNext.IsEnabled) 'ZIP members bounded first page'
+            $memberRow=$controls.Members.Items[0]
+            $controls.Files.SelectedItem=@($controls.Files.Items|Where-Object {$_.Path -ceq 'packaging.zip'})[0]
+            $controls.Members.SelectedItem=$memberRow
+            $memberContainer=[Windows.Controls.DataGridRow]::new();$memberContainer.DataContext=$memberRow
+            Assert-True ($null -ne $controls.Members.ContextMenu) 'ZIP member exposes contextual location actions'
+            $memberMenu=$controls.Members.ContextMenu;$memberMenu.PlacementTarget=$memberContainer
+            $memberMenu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent))
+            $zipPhysicalA=Resolve-BcCopyAbsolutePath ([string]$zipSession.initial.rootA) 'packaging.zip'
+            $zipOptions=Get-BcFilePathCopyOptions $zipSession $controls.Files.SelectedItem
+            Assert-True ($zipOptions.A -ceq $zipPhysicalA -and [string]$memberRow.path -ceq 'Definition_Uuid.xml') 'ZIP member and physical archive locations remain distinct'
             $controls.MemberQuery.Text='pending-no-match'
             $controls.MemberNext.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.Members.Items.Count -eq 2 -and $viewerState.memberOffset -eq 100 -and -not $viewerState.memberQuery) 'ZIP next page preserves applied filter'
