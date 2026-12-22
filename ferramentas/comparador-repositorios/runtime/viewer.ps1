@@ -389,6 +389,8 @@ function Show-BcComparisonViewer {
    <Style.Triggers><DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType={x:Type DataGrid}}}" Value="Wrap"><Setter Property="ItemsPanel" Value="{StaticResource DiffWrappedPanel}"/><Setter Property="MaxWidth" Value="{Binding ActualWidth,RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}}"/></DataTrigger></Style.Triggers>
   </Style>
   <DataTemplate x:Key="DiffSegmentTemplate"><TextBlock Text="{Binding text}" FontFamily="Consolas"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType={x:Type DataGrid}}}" Value="Wrap"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="MaxWidth" Value="{Binding ActualWidth,RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}}"/></DataTrigger><DataTrigger Binding="{Binding tone}" Value="Remove"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding tone}" Value="Add"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger><DataTrigger Binding="{Binding filterHit}" Value="True"><Setter Property="TextDecorations" Value="Underline"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="Background" Value="{DynamicResource BcMatch}"/><Setter Property="Foreground" Value="{DynamicResource BcMatchText}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></DataTemplate>
+  <DataTemplate x:Key="WordCellA"><ItemsControl ItemsSource="{Binding displayA}" ItemsPanel="{StaticResource DiffWrappedPanel}" ItemTemplate="{StaticResource DiffSegmentTemplate}" Foreground="{DynamicResource BcText}"/></DataTemplate>
+  <DataTemplate x:Key="WordCellB"><ItemsControl ItemsSource="{Binding displayB}" ItemsPanel="{StaticResource DiffWrappedPanel}" ItemTemplate="{StaticResource DiffSegmentTemplate}" Foreground="{DynamicResource BcText}"/></DataTemplate>
   <DataTemplate x:Key="WorkbookFormulaSegmentTemplate"><TextBlock Text="{Binding text}" FontFamily="Consolas" TextWrapping="Wrap" MaxWidth="{Binding ActualWidth,RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}}"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding tone}" Value="Remove"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding tone}" Value="Add"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></DataTemplate>
  </Window.Resources>
  <DockPanel>
@@ -489,7 +491,9 @@ function Show-BcComparisonViewer {
         <ContentPresenter x:Name="SideMetadataBody" Visibility="Collapsed" TextElement.Foreground="{DynamicResource BcText}"/>
         <ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True"><Setter TargetName="SideMetadataBody" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Expander.Template><Grid Margin="0,2,0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Border Grid.Column="0" Margin="2,0" CornerRadius="5" BorderThickness="1" BorderBrush="{DynamicResource BcGridLine}"><DockPanel><TextBlock DockPanel.Dock="Top" Text="REPOSITÓRIO A" Padding="7,3" FontWeight="SemiBold" Background="{DynamicResource BcSideA}" Foreground="{DynamicResource BcSideAText}"/><RichTextBox Name="SideMetadataA" IsReadOnly="True" MaxHeight="91" VerticalScrollBarVisibility="Auto" Padding="4" BorderThickness="0" Background="{DynamicResource BcSurface}" Foreground="{DynamicResource BcText}" AutomationProperties.Name="Metadados do repositório A"/></DockPanel></Border><Border Grid.Column="1" Margin="2,0" CornerRadius="5" BorderThickness="1" BorderBrush="{DynamicResource BcGridLine}"><DockPanel><TextBlock DockPanel.Dock="Top" Text="REPOSITÓRIO B" Padding="7,3" FontWeight="SemiBold" Background="{DynamicResource BcSideB}" Foreground="{DynamicResource BcSideBText}"/><RichTextBox Name="SideMetadataB" IsReadOnly="True" MaxHeight="91" VerticalScrollBarVisibility="Auto" Padding="4" BorderThickness="0" Background="{DynamicResource BcSurface}" Foreground="{DynamicResource BcText}" AutomationProperties.Name="Metadados do repositório B"/></DockPanel></Border></Grid></Expander>
+       <ToggleButton Name="WordDiffToggle" DockPanel.Dock="Top" HorizontalAlignment="Left" Content="Texto dos documentos Word" Visibility="Collapsed"/>
        <Grid>
+       <Grid Name="DiffNativeContent">
        <TextBlock Name="NoDiff" AutomationProperties.Name="Estado da evidência textual" Visibility="Collapsed" TextWrapping="Wrap" Margin="20" Foreground="{DynamicResource BcSecondary}" FontSize="14" Panel.ZIndex="2"/>
        <DockPanel Visibility="{Binding Visibility,ElementName=Split}">
         <Grid DockPanel.Dock="Bottom" Name="SplitScrollPanel" Visibility="Collapsed" Margin="3,2">
@@ -511,7 +515,26 @@ function Show-BcComparisonViewer {
        <DataGrid Name="Unified" FontFamily="Consolas" Tag="Scroll" Visibility="Collapsed" SelectionMode="Extended" ClipboardCopyMode="None" AutomationProperties.Name="Comparação unificada">
         <DataGrid.RowStyle><Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}"><Style.Triggers><DataTrigger Binding="{Binding kind}" Value="Remove"><Setter Property="Background" Value="{DynamicResource BcRemove}"/><Setter Property="Foreground" Value="{DynamicResource BcRemoveText}"/></DataTrigger><DataTrigger Binding="{Binding kind}" Value="Add"><Setter Property="Background" Value="{DynamicResource BcAdd}"/><Setter Property="Foreground" Value="{DynamicResource BcAddText}"/></DataTrigger></Style.Triggers></Style></DataGrid.RowStyle>
         <DataGrid.Columns><DataGridTextColumn Header="A" Binding="{Binding lineA}" Width="40"/><DataGridTextColumn Header="B" Binding="{Binding lineB}" Width="40"/><DataGridTextColumn Header="Tipo" Binding="{Binding kindLabel}" Width="85"/><DataGridTemplateColumn Header="Texto" Width="SizeToCells" MinWidth="140"><DataGridTemplateColumn.CellTemplate><DataTemplate><ItemsControl ItemsSource="{Binding segments}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="EOL" Binding="{Binding ending}" Width="50"/></DataGrid.Columns>
-       </DataGrid></Grid></DockPanel></TabItem>
+       </DataGrid></Grid>
+       <DockPanel Name="WordDiffPanel" Visibility="Collapsed">
+        <StackPanel DockPanel.Dock="Top" Margin="4">
+         <WrapPanel>
+          <ComboBox Name="WordDiffSource" DisplayMemberPath="label" MinWidth="210" AutomationProperties.Name="Documento do diff Word"/>
+          <TextBox Name="WordDiffQuery" MinWidth="150" AutomationProperties.Name="Pesquisar no texto Word"/>
+          <Button Name="WordDiffPrevious" Content="← Anterior" AutomationProperties.Name="Alteração textual Word anterior"/>
+          <Button Name="WordDiffNext" Content="Próxima →" AutomationProperties.Name="Próxima alteração textual Word"/>
+         </WrapPanel>
+         <TextBlock Name="WordDiffInfo" TextWrapping="Wrap" Margin="4" Foreground="{DynamicResource BcSecondary}" AutomationProperties.Name="Cobertura do diff Word"/>
+        </StackPanel>
+        <DataGrid Name="WordDiffRows" Tag="Wrap" SelectionMode="Extended" ClipboardCopyMode="ExcludeHeader" AutomationProperties.Name="Texto Word lado a lado">
+         <DataGrid.Columns>
+          <DataGridTextColumn Header="Alteração" Binding="{Binding change}" Width="100"/>
+          <DataGridTextColumn Header="Localização" Binding="{Binding location}" Width="160"/>
+          <DataGridTemplateColumn Header="REPOSITÓRIO A" HeaderStyle="{StaticResource BcSideHeaderA}" Width="*" MinWidth="120" ClipboardContentBinding="{Binding a}" CellTemplate="{StaticResource WordCellA}"/>
+          <DataGridTemplateColumn Header="REPOSITÓRIO B" HeaderStyle="{StaticResource BcSideHeaderB}" Width="*" MinWidth="120" ClipboardContentBinding="{Binding b}" CellTemplate="{StaticResource WordCellB}"/>
+         </DataGrid.Columns>
+        </DataGrid>
+       </DockPanel></Grid></DockPanel></TabItem>
      <TabItem Name="WordTab" Header="Documento Word" Visibility="Collapsed"><DockPanel>
        <StackPanel DockPanel.Dock="Top">
         <WrapPanel>
@@ -524,7 +547,7 @@ function Show-BcComparisonViewer {
          <Button Name="WordExport" Content="Exportar modo"/>
          <Button Name="WordExportAll" Content="Exportar integral"/>
         </WrapPanel>
-        <TextBlock Name="WordInfo" TextWrapping="Wrap" Margin="4" AutomationProperties.Name="Cobertura e contagens Word"/>
+        <TextBlock Name="WordInfo" Foreground="{DynamicResource BcSecondary}" TextWrapping="Wrap" Margin="4" AutomationProperties.Name="Cobertura e contagens Word"/>
        </StackPanel>
        <Grid Name="WordPreviewPanel" DockPanel.Dock="Bottom" Visibility="Collapsed" MaxHeight="160">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -536,8 +559,8 @@ function Show-BcComparisonViewer {
          <DataGridTextColumn Header="Categoria" Binding="{Binding category}" Width="95"/>
          <DataGridTextColumn Header="Alteração" Binding="{Binding change}" Width="100"/>
          <DataGridTextColumn Header="Localização" Binding="{Binding location}" Width="160"/>
-         <DataGridTemplateColumn Header="REPOSITÓRIO A" Width="*" MinWidth="120"><DataGridTemplateColumn.CellTemplate><DataTemplate><ItemsControl ItemsSource="{Binding displayA}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-         <DataGridTemplateColumn Header="REPOSITÓRIO B" Width="*" MinWidth="120"><DataGridTemplateColumn.CellTemplate><DataTemplate><ItemsControl ItemsSource="{Binding displayB}" Style="{StaticResource DiffSegmentsStyle}" ItemTemplate="{StaticResource DiffSegmentTemplate}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+         <DataGridTemplateColumn Header="REPOSITÓRIO A" HeaderStyle="{StaticResource BcSideHeaderA}" Width="*" MinWidth="120" ClipboardContentBinding="{Binding a}" CellTemplate="{StaticResource WordCellA}"/>
+         <DataGridTemplateColumn Header="REPOSITÓRIO B" HeaderStyle="{StaticResource BcSideHeaderB}" Width="*" MinWidth="120" ClipboardContentBinding="{Binding b}" CellTemplate="{StaticResource WordCellB}"/>
         </DataGrid.Columns>
        </DataGrid>
      </DockPanel></TabItem>
@@ -603,7 +626,7 @@ function Show-BcComparisonViewer {
         $controls[$name]=$window.FindName($name)
         if($null -eq $controls[$name]){throw "Missing viewer control: $name"}
     }
-    foreach($wordControl in @('WordTab','WordSource','WordMode','WordQuery','WordPrevious','WordNext','WordCopy','WordExport','WordExportAll','WordInfo','WordRows','WordPreviewPanel','WordImageA','WordImageB')){
+    foreach($wordControl in @('WordTab','WordSource','WordMode','WordQuery','WordPrevious','WordNext','WordCopy','WordExport','WordExportAll','WordInfo','WordRows','WordPreviewPanel','WordImageA','WordImageB','DiffNativeContent','WordDiffToggle','WordDiffPanel','WordDiffSource','WordDiffQuery','WordDiffPrevious','WordDiffNext','WordDiffInfo','WordDiffRows')){
         $controls[$wordControl]=$window.FindName($wordControl)
         if($null -eq $controls[$wordControl]){throw "Missing Word viewer control: $wordControl"}
     }
@@ -989,7 +1012,7 @@ function Show-BcComparisonViewer {
     }
     function Set-BcEvidenceFont([double]$Size){
         $state.evidenceFont=[Math]::Max(10,[Math]::Min(24,$Size))
-        foreach($control in @($controls.Split,$controls.Unified,$controls.WorkbookRows,$controls.Members,$controls.MemberEvidence,$controls.UuidRows,$controls.ConfirmedMatches,$controls.Overview,$controls.Structure,$controls.Raw)){$control.FontSize=$state.evidenceFont}
+        foreach($control in @($controls.Split,$controls.Unified,$controls.WordRows,$controls.WordDiffRows,$controls.WorkbookRows,$controls.Members,$controls.MemberEvidence,$controls.UuidRows,$controls.ConfirmedMatches,$controls.Overview,$controls.Structure,$controls.Raw)){$control.FontSize=$state.evidenceFont}
         Update-BcSplitExtents
         $controls.ZoomReset.Content=('{0:0}%' -f (100*$state.evidenceFont/13))
     }
@@ -1043,7 +1066,10 @@ function Show-BcComparisonViewer {
         $controls.MarkReviewed.IsEnabled=$null -ne $section -and $section.reviewable -and (-not $section.lazyKey -or $null -ne $section.rows -or ($state.pagedDiffReady -and (Test-BcViewerPagedDiff $section)))
         $controls.MarkReviewed.Content=if($null -ne $section -and $state.reviewed.Contains((Get-BcReviewKey $section))){'Desmarcar revisão'}else{'Marcar como revisada'}
         $controls.ReviewNotice.Visibility=if($null -ne $state.package -or $count -gt 0){'Visible'}else{'Collapsed'}
-        $message=if($null -ne $state.package){'Membros ZIP não iguais/pendentes capturados (inclui contêineres aninhados): '+$state.memberPendingCount+' | Sem diff textual consultável: '+$state.memberWithoutText+' (consulte ZIP e demais abas). '}else{''}
+        $message=if($null -ne $state.package){
+            $notice=if($controls.WordDiffSource.Items.Count){'Documentos Word disponíveis no Diff e em Documento Word.'}else{'Consulte Conteúdo ZIP e as demais abas.'}
+            'Membros ZIP não iguais/pendentes capturados (inclui contêineres aninhados): '+$state.memberPendingCount+' | Sem diff de texto simples: '+$state.memberWithoutText+'. '+$notice+' '
+        }else{''}
         $message+='Revisadas manualmente: '+$marked+'/'+$state.reviewableCount+'.'
         if($state.reviewableCount -gt $marked){$message+=' Restam '+($state.reviewableCount-$marked)+' seções com diferenças textuais para revisar.'}
         $controls.ReviewInfo.Text=$message+' Marcas locais não equivalem a aceite.'
@@ -2256,33 +2282,53 @@ function Show-BcComparisonViewer {
         [pscustomobject]@{Key='Estrutura';Label='Somente estrutura e formatação'}
     )
     $controls.WordMode.SelectedIndex=0
+    function Test-BcWordDiffActive {
+        $controls.EvidenceTabs.SelectedItem -eq $controls.DiffTab -and $controls.WordDiffPanel.Visibility -eq 'Visible'
+    }
+    function Update-BcWordDiffPanel {
+        $visible=$controls.WordDiffSource.Items.Count -gt 0 -and $controls.WordDiffToggle.IsChecked
+        $controls.WordDiffPanel.Visibility=if($visible){'Visible'}else{'Collapsed'}
+        $controls.DiffNativeContent.Visibility=if($visible){'Collapsed'}else{'Visible'}
+        $controls.DiffToolbar.Visibility=if($controls.EvidenceTabs.SelectedItem -eq $controls.DiffTab -and -not $visible){'Visible'}else{'Collapsed'}
+    }
     function Set-BcWordRows {
         $model=$wordViewer.evidence
         if($null -eq $model){return}
         $projectionClock=[Diagnostics.Stopwatch]::StartNew()
-        $wordViewer.all=@(Select-BcWordEvidence $model $controls.WordMode.SelectedItem.Key $controls.WordQuery.Text)
+        if(Test-BcWordDiffActive){$wordViewer.all=@(Select-BcWordEvidence $model 'Texto' $controls.WordDiffQuery.Text)}
+        else{$wordViewer.all=@(Select-BcWordEvidence $model $controls.WordMode.SelectedItem.Key $controls.WordQuery.Text)}
         $wordViewer.filterMs+=$projectionClock.Elapsed.TotalMilliseconds
         $wordViewer.position=0
         Show-BcWordPage
     }
     function Show-BcWordPage {
         $model=$wordViewer.evidence
+        $onDiff=Test-BcWordDiffActive
+        $grid=if($onDiff){$controls.WordDiffRows}else{$controls.WordRows}
+        $info=if($onDiff){$controls.WordDiffInfo}else{$controls.WordInfo}
         $size=100
         $first=[int]([Math]::Floor($wordViewer.position/$size)*$size)
-        $controls.WordRows.ItemsSource=@(for($i=$first;$i -lt [Math]::Min($first+$size,$wordViewer.all.Count);$i++){
+        $grid.ItemsSource=@(for($i=$first;$i -lt [Math]::Min($first+$size,$wordViewer.all.Count);$i++){
             $row=$wordViewer.all[$i]
-            $row | Select-Object *,@{Name='displayA';Expression={Get-BcWordDisplay $_ A}},@{Name='displayB';Expression={Get-BcWordDisplay $_ B}}
+            [pscustomobject]@{category=$row.category;change=$row.change;location=$row.location;a=$row.a;b=$row.b;
+                previewA=$row.previewA;previewB=$row.previewB;displayA=@(Get-BcWordDisplay $row A);displayB=@(Get-BcWordDisplay $row B)}
         })
-        if($controls.WordRows.Items.Count){
-            $controls.WordRows.SelectedIndex=$wordViewer.position-$first
-            $controls.WordRows.ScrollIntoView($controls.WordRows.SelectedItem)
+        if($grid.Items.Count){
+            $grid.SelectedIndex=$wordViewer.position-$first
+            $grid.ScrollIntoView($grid.SelectedItem)
         }
         $coverage=if($model.status -eq 'Incompleto'){'Evidência incompleta. A ausência de resultados não confirma igualdade.'}
             elseif($wordViewer.all.Count -eq 0){'Nenhuma divergência observada neste recorte.'}else{$model.status}
-        $controls.WordInfo.Text=('{0} | Texto: {1} · Estrutura: {2} · Metadados: {3} | Recorte: {4}/{5}. {6}' -f
+        $info.Text=('{0} | Texto: {1} · Estrutura: {2} · Metadados: {3} | Recorte: {4}/{5}. {6}' -f
             $coverage,$model.text,$model.structure,$model.metadata,$(if($wordViewer.all.Count){$wordViewer.position+1}else{0}),$wordViewer.all.Count,($model.diagnostics -join '; '))
-        $controls.WordPrevious.IsEnabled=$wordViewer.position -gt 0
-        $controls.WordNext.IsEnabled=$wordViewer.position+1 -lt $wordViewer.all.Count
+        if($onDiff){
+            $info.Text='Trechos de texto alterados. Consulte Documento Word para estrutura e metadados. '+$info.Text
+            $controls.WordDiffPrevious.IsEnabled=$wordViewer.position -gt 0
+            $controls.WordDiffNext.IsEnabled=$wordViewer.position+1 -lt $wordViewer.all.Count
+        }else{
+            $controls.WordPrevious.IsEnabled=$wordViewer.position -gt 0
+            $controls.WordNext.IsEnabled=$wordViewer.position+1 -lt $wordViewer.all.Count
+        }
     }
     function Get-BcWordDisplay($Row,[string]$Side) {
         $literal=[string]$Row.$Side
@@ -2296,8 +2342,10 @@ function Show-BcComparisonViewer {
         [pscustomobject]@{text=$literal;tone=$tone}
     }
     function Update-BcWordViewer {
-        if($wordViewer.busy -or $diagnosticOnly -or $controls.EvidenceTabs.SelectedItem -ne $controls.WordTab){return}
-        $source=$controls.WordSource.SelectedItem
+        if($wordViewer.busy -or $state.loadingRecord -or $diagnosticOnly){return}
+        $onDiff=Test-BcWordDiffActive
+        if(-not $onDiff -and $controls.EvidenceTabs.SelectedItem -ne $controls.WordTab){return}
+        $source=if($onDiff){$controls.WordDiffSource.SelectedItem}else{$controls.WordSource.SelectedItem}
         if($null -eq $source){return}
         $wordViewer.busy=$true
         try{
@@ -2359,9 +2407,20 @@ function Show-BcComparisonViewer {
             }
         }
     })
-    $controls.WordSource.Add_SelectionChanged({try{Update-BcWordViewer}catch{$controls.WordInfo.Text=$_.Exception.Message}})
+    function Sync-BcWordSource($From,$To){
+        if($wordViewer.busy -or $state.loadingRecord -or $From.SelectedIndex -lt 0){return}
+        $wordViewer.busy=$true
+        try{$To.SelectedIndex=$From.SelectedIndex}finally{$wordViewer.busy=$false}
+        Update-BcWordViewer
+    }
+    $controls.WordSource.Add_SelectionChanged({try{Sync-BcWordSource $controls.WordSource $controls.WordDiffSource}catch{$controls.WordInfo.Text=$_.Exception.Message}})
+    $controls.WordDiffSource.Add_SelectionChanged({try{Sync-BcWordSource $controls.WordDiffSource $controls.WordSource}catch{$controls.WordDiffInfo.Text=$_.Exception.Message}})
     $controls.WordMode.Add_SelectionChanged({if(-not $wordViewer.busy -and $controls.WordMode.SelectedItem){Set-BcWordRows}})
     $controls.WordQuery.Add_TextChanged({if(-not $wordViewer.busy){Set-BcWordRows}})
+    $controls.WordDiffQuery.Add_TextChanged({if(-not $wordViewer.busy -and (Test-BcWordDiffActive)){Set-BcWordRows}})
+    $controls.WordDiffToggle.Add_Click({try{Update-BcWordDiffPanel;Update-BcWordViewer}catch{$controls.WordDiffInfo.Text=$_.Exception.Message}})
+    $controls.WordDiffPrevious.Add_Click({if($wordViewer.position -gt 0){$wordViewer.position--;Show-BcWordPage}})
+    $controls.WordDiffNext.Add_Click({if($wordViewer.position+1 -lt $wordViewer.all.Count){$wordViewer.position++;Show-BcWordPage}})
     $controls.WordPrevious.Add_Click({if($wordViewer.position -gt 0){$wordViewer.position--;Show-BcWordPage}})
     $controls.WordNext.Add_Click({if($wordViewer.position+1 -lt $wordViewer.all.Count){$wordViewer.position++;Show-BcWordPage}})
     $controls.WordCopy.Add_Click({
@@ -2378,7 +2437,7 @@ function Show-BcComparisonViewer {
         if($e.OriginalSource -ne $controls.EvidenceTabs){return}
         if($controls.EvidenceTabs.SelectedItem -is [Windows.Controls.TabItem]){$controls.EvidenceTabs.SelectedItem.BringIntoView()}
         $controls.EvidenceFontPanel.Visibility=if($controls.EvidenceTabs.SelectedItem -eq $controls.ImageTab){'Collapsed'}else{'Visible'}
-        $controls.DiffToolbar.Visibility=if($controls.EvidenceTabs.SelectedItem -eq $controls.DiffTab){'Visible'}else{'Collapsed'}
+        Update-BcWordDiffPanel
         try{Update-BcDeferredEvidence;Update-BcWordViewer}catch{$controls.Status.Text=$_.Exception.Message}
     })
     $controls.Files.Add_SelectionChanged({
@@ -2393,6 +2452,8 @@ function Show-BcComparisonViewer {
             try{
                 $wordViewer.evidence=$null;$wordViewer.cache.Clear();$wordViewer.all=@()
                 $controls.WordRows.ItemsSource=$null;$controls.WordSource.ItemsSource=$null;$controls.WordTab.Visibility='Collapsed'
+                $controls.WordDiffRows.ItemsSource=$null;$controls.WordDiffSource.ItemsSource=$null;$controls.WordDiffQuery.Clear()
+                $controls.WordDiffInfo.Text='';$controls.WordDiffToggle.IsChecked=$false;$controls.WordDiffToggle.Visibility='Collapsed'
             }finally{$wordViewer.busy=$false}
             $state.matchesOffset=0;$controls.ConfirmedMatches.ItemsSource=$null;$controls.ConfirmedMatchesTab.Visibility='Collapsed';$controls.ConfirmedMatchesNotice.Text=''
             $state.selectedView=$null;$state.loadedDiffSection=$null;$state.rawLoaded=$false;$state.rawPageIndex=0;$state.rawPageCount=0;$controls.RawSource.ItemsSource=$null;$controls.RawInfo.Text='';$controls.RawPage.Text='';$controls.RawPrev.IsEnabled=$false;$controls.RawNext.IsEnabled=$false;$controls.RawGo.IsEnabled=$false;$state.structureLoaded=$false;$state.uuidLoaded=$false
@@ -2424,6 +2485,7 @@ function Show-BcComparisonViewer {
                     $documents=@(Get-BcWordSources $view.detail)
                     if($documents.Count){
                         $controls.WordTab.Visibility='Visible';$controls.WordSource.ItemsSource=$documents;$controls.WordSource.SelectedIndex=0
+                        $controls.WordDiffSource.ItemsSource=$documents;$controls.WordDiffSource.SelectedIndex=0
                     }
                 }
                 $controls.Overview.Text=$view.overview.summary
@@ -2454,6 +2516,11 @@ function Show-BcComparisonViewer {
                     $candidate=$view.diffSections[$i]
                     if((Test-BcSectionHasPositiveInvestigation $candidate $state.package $Session.initial.scanScope.effective) -and ($candidate.rowCount -gt 0 -or $candidate.rows.Count -gt 0)){$firstWithRows=$i;break}
                 }
+                if($controls.WordDiffSource.Items.Count){
+                    $controls.WordDiffToggle.IsChecked=$firstWithRows -lt 0
+                    $controls.WordDiffToggle.Visibility=if($firstWithRows -ge 0){'Visible'}else{'Collapsed'}
+                    Update-BcWordDiffPanel
+                }
                 if($firstWithRows -ge 0){
                     $controls.Sections.SelectedIndex=$firstWithRows
                     if($view.detail.file.TextPolicy -ceq 'DetectedSvgContent' -and $controls.ImageTab.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.ImageTab}
@@ -2472,6 +2539,7 @@ function Show-BcComparisonViewer {
                 $window.Dispatcher.Invoke([Action]{},[Windows.Threading.DispatcherPriority]::Render)
             }
             Update-BcViewerDiff;Update-BcReviewNotice
+            Update-BcWordDiffPanel
             $phase='SupplementaryTab';Update-BcDeferredEvidence
             if($null -ne $row){$controls.Status.Text='Evidência do arquivo selecionado carregada.'}
             if($null -ne $state.selectedView){

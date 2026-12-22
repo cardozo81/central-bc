@@ -37,6 +37,28 @@ function Save-BcViewerRender($Window,[string]$Name,[int]$Width,[int]$Height,[dou
     $stream=[IO.File]::Create($destination)
     try{$encoder.Save($stream)}finally{$stream.Dispose()}
 }
+function Get-BcRenderedWordText($Element){
+    if($Element -is [Windows.Controls.TextBlock] -and $Element.ActualWidth -gt 0 -and $Element.ActualHeight -gt 0){$Element.Text;return}
+    if($null -eq $Element){return}
+    for($i=0;$i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($Element);$i++){
+        Get-BcRenderedWordText ([Windows.Media.VisualTreeHelper]::GetChild($Element,$i))
+    }
+}
+function Assert-BcWordComparedText($Window,$Grid,[string]$A,[string]$B){
+    $Window.Content.Measure([Windows.Size]::new(1440,900))
+    $Window.Content.Arrange([Windows.Rect]::new(0,0,1440,900))
+    $Window.Content.UpdateLayout()
+    $row=$Grid.Items[0]
+    foreach($side in 'A','B'){
+        $column=@($Grid.Columns|Where-Object Header -ceq ('REPOSITÓRIO '+$side))[0]
+        $Grid.ScrollIntoView($row,$column)
+        $Window.Dispatcher.Invoke([Action]{},[Windows.Threading.DispatcherPriority]::Render)
+        $Grid.UpdateLayout()
+        $actual=(Get-BcRenderedWordText ($column.GetCellContent($row))) -join ''
+        $expected=if($side -ceq 'A'){$A}else{$B}
+        Assert-True ($actual -ceq $expected) ('Word WPF '+$side+' literal renderizado: '+$actual)
+    }
+}
 # Drive the actual owned ShowDialog from the directory selection button.
 function Invoke-BcScopeModalFixture($ParentWindow,$ConfigureButton,[string]$Action){
     $modalFixture=[pscustomobject]@{Seen=$false;Error=$null}
@@ -1102,6 +1124,12 @@ try{
     [IO.File]::WriteAllBytes((Join-Path $wordB 'tabela.docx'),(New-WordStyledTableResidualFixture -Fill 'FFCCAA' -NestedText 'Revisão interna'))
     [IO.File]::WriteAllBytes((Join-Path $wordA 'grupo.doc'),(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1))
     [IO.File]::WriteAllBytes((Join-Path $wordB 'grupo.doc'),(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1 -GroupRotation 90))
+    [IO.File]::WriteAllBytes((Join-Path $wordA 'nota.doc'),(New-LegacyDocFixture -Text 'Contrato' -Note 'Referência A'))
+    [IO.File]::WriteAllBytes((Join-Path $wordB 'nota.doc'),(New-LegacyDocFixture -Text 'Contrato' -Note 'Referência B'))
+    [IO.File]::WriteAllBytes((Join-Path $wordA 'membros.zip'),(New-WordFixtureZip @{'interno.zip'=(New-WordFixtureZip @{'alteracao.docx'=(New-WordFixture -Text 'Antes')})}))
+    [IO.File]::WriteAllBytes((Join-Path $wordB 'membros.zip'),(New-WordFixtureZip @{'interno.zip'=(New-WordFixtureZip @{'alteracao.docx'=(New-WordFixture -Text 'Depois')})}))
+    [IO.File]::WriteAllBytes((Join-Path $wordA 'misto.zip'),(New-WordFixtureZip @{'alteracao.docx'=(New-WordFixture -Text 'Antes');'leia.txt'='Linha original'}))
+    [IO.File]::WriteAllBytes((Join-Path $wordB 'misto.zip'),(New-WordFixtureZip @{'alteracao.docx'=(New-WordFixture -Text 'Depois');'leia.txt'='Linha editada'}))
     $wordSession=New-BcComparisonSession -A $wordA -B $wordB
     try{
         Show-BcComparisonViewer $wordSession -EngineeringExportSelection { @{Directory=$wordDestination} } -EngineeringInteractionTest {
@@ -1111,6 +1139,7 @@ try{
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
             Assert-True ($viewControls.WordRows.Items.Count -eq 2) ('Both Word dimensions: '+$viewControls.WordInfo.Text)
             Assert-True (($viewControls.WordRows.Items[0].displayB.text -join '') -ceq 'Prazo de 24 meses') 'Inline projection preserves visible source text'
+            Assert-BcWordComparedText $viewWindow $viewControls.WordRows 'Prazo de 12 meses' 'Prazo de 24 meses'
             Save-BcViewerRender $viewWindow 'word-claro' 1440 900 1
             $viewControls.ThemeToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Save-BcViewerRender $viewWindow 'word-escuro' 1440 900 1
@@ -1142,6 +1171,27 @@ try{
             $viewControls.WordExportAll.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             $reports=@(Get-ChildItem -LiteralPath $wordDestination -Filter 'documento-word-*.txt'|ForEach-Object {[IO.File]::ReadAllText($_.FullName)}|Where-Object {$_ -match 'termo[.]doc'})
             Assert-True ($reports.Count -eq 2 -and @($reports|Where-Object {$_ -match 'Prazo de 24 meses'}).Count -eq 1) 'DOC full and filtered exports'
+            $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'nota.doc')[0]
+            Assert-True ($null -eq $viewControls.WordDiffRows.ItemsSource) 'Word text diff still defers document extraction'
+            $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
+            Assert-True ($viewControls.WordDiffPanel.Visibility -eq 'Visible' -and $viewControls.DiffNativeContent.Visibility -eq 'Collapsed' -and $viewControls.WordDiffRows.Items.Count -eq 1) 'Diff shows the DOC note'
+            Assert-BcWordComparedText $viewWindow $viewControls.WordDiffRows 'Referência A' 'Referência B'
+            $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
+            $viewControls.WordMode.SelectedValue='Texto'
+            Assert-BcWordComparedText $viewWindow $viewControls.WordRows 'Referência A' 'Referência B'
+            $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'membros.zip')[0]
+            $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
+            Assert-True ($viewControls.WordDiffSource.SelectedItem.label -match 'alteracao[.]docx' -and $viewControls.WordDiffRows.Items[0].displayA -is [array]) 'Nested Word member has a segment collection even for one word'
+            Assert-BcWordComparedText $viewWindow $viewControls.WordDiffRows 'Antes' 'Depois'
+            $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'misto.zip')[0]
+            $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
+            Assert-True ($viewControls.WordDiffToggle.Visibility -eq 'Visible' -and $viewControls.DiffNativeContent.Visibility -eq 'Visible' -and $viewControls.Sections.SelectedItem.memberPath -ceq 'leia.txt') 'Mixed ZIP opens its plain-text section by default'
+            $viewControls.WordDiffToggle.IsChecked=$true
+            $viewControls.WordDiffToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-BcWordComparedText $viewWindow $viewControls.WordDiffRows 'Antes' 'Depois'
+            $viewControls.WordDiffToggle.IsChecked=$false
+            $viewControls.WordDiffToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($viewControls.DiffNativeContent.Visibility -eq 'Visible' -and $viewControls.Sections.SelectedItem.memberPath -ceq 'leia.txt') 'Returning to plain-text diff preserves the selected section'
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'tabela.docx')[0]
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
             $viewControls.WordMode.SelectedValue='Texto'
