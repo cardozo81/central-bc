@@ -1181,7 +1181,8 @@ try{
             Assert-BcWordComparedText $viewWindow $viewControls.WordRows 'Referência A' 'Referência B'
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'membros.zip')[0]
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
-            Assert-True ($viewControls.WordDiffSource.SelectedItem.label -match 'alteracao[.]docx' -and $viewControls.WordDiffRows.Items[0].displayA -is [array]) 'Nested Word member has a segment collection even for one word'
+            Assert-True ($viewControls.WordDiffSource.SelectedItem.label -match 'alteracao[.]docx') ('Membro Word aninhado: '+$viewControls.WordDiffSource.SelectedItem.label)
+            Assert-True ($viewControls.WordDiffRows.Items.Count -eq 1) ('Diff do membro Word: '+$viewControls.WordDiffInfo.Text)
             Assert-BcWordComparedText $viewWindow $viewControls.WordDiffRows 'Antes' 'Depois'
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'misto.zip')[0]
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
