@@ -47,4 +47,4 @@ $samples=foreach($i in 0..5){
         if($i -gt 0){[Math]::Round($elapsed,2)}
     }finally{if($session.store){$session.store.Dispose()}}
 }
-[ordered]@{workers=$Workers;filesPerSide=$expected;medianMs=@($samples|Sort-Object)[2];samplesMs=@($samples)}|ConvertTo-Json -Compress
+[ordered]@{workers=$Workers;filesPerSide=$expected;medianMs=@($samples|Sort-Object)[2];samplesMs=@($samples);peakWorkingSetBytes=([Diagnostics.Process]::GetCurrentProcess().PeakWorkingSet64)}|ConvertTo-Json -Compress

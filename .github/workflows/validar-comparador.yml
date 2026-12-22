@@ -154,7 +154,9 @@ jobs:
           $result = [ordered]@{baseline=($before | ConvertFrom-Json);current=($after | ConvertFrom-Json)}
           $summary = $result | ConvertTo-Json -Depth 5 -Compress
           Write-Host "::notice title=Performance benchmark::$summary"
-          $summary | Set-Content -Encoding utf8 (Join-Path (Join-Path $env:RUNNER_TEMP 'viewer-dpi') 'benchmark.json')
+          $benchmarkOutput = Join-Path $env:RUNNER_TEMP 'viewer-dpi'
+          New-Item -ItemType Directory $benchmarkOutput -Force | Out-Null
+          $summary | Set-Content -Encoding utf8 (Join-Path $benchmarkOutput 'benchmark.json')
       - name: Word repository load against certified baseline
         if: github.ref_name == 'feat/comparador-documentos-word' && matrix.shell == 'pwsh'
         timeout-minutes: 20
