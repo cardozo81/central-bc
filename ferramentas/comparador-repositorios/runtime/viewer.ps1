@@ -2720,6 +2720,7 @@ function Show-BcIncompleteDiagnostics {
     $dc.Totals.Text=('{0} arquivos com análise física incompleta | {1} ocorrências consolidadas (arquivo × causa)' -f $summary.UniqueFiles,$summary.Occurrences)
     $investigationNotices=@($Session.supplementaryDiagnostics|Where-Object {$_.kind -ceq 'InvestigationCoverageIncomplete'})
     if($investigationNotices.Count){$dc.Totals.Text+=' | '+$investigationNotices.Count+' investigações incompletas (filtre Somente análises incompletas ou exporte o log técnico).'} 
+    if($summary.InventoryOccurrences){$dc.Totals.Text+=' | '+$summary.InventoryOccurrences+' ocorrências de inventário'}
     if($Session.status -ceq 'ObservedStable'){$dialog.Title='Central BC - Execução e log técnico'}
     if($Session.final.timings){
         $t=$Session.final.timings
@@ -2727,7 +2728,7 @@ function Show-BcIncompleteDiagnostics {
     }
     $dc.Causes.Add_SelectionChanged({
         $group=$dc.Causes.SelectedItem
-        $dc.Paths.ItemsSource=@(if($group){$group.Rows|Select-Object Path,ContentKind,@{Name='ObservedLabel';Expression={if($null -eq $_.Observed){'—'}else{$(if($_.LowerBound){'≥ '})+[string]$_.Observed}}}})
+        $dc.Paths.ItemsSource=@(if($group){$group.Rows|Select-Object Path,ContentKind,Inventory,@{Name='ObservedLabel';Expression={if($null -eq $_.Observed){'—'}else{$(if($_.LowerBound){'≥ '})+[string]$_.Observed}}}})
         $dc.Affected.Text=if($group){'Arquivos afetados: '+$group.Files+' | '+$group.Label}else{'Selecione uma causa'}
         $dc.Locate.IsEnabled=$false;$dc.CauseDetail.Text=''
     })
@@ -2735,6 +2736,11 @@ function Show-BcIncompleteDiagnostics {
         $selected=$dc.Paths.SelectedItem
         $dc.Locate.IsEnabled=($null -ne $selected);$dc.CauseDetail.Text=''
         if($null -eq $selected){return}
+        if($selected.Inventory){
+            $dc.Locate.IsEnabled=$false
+            $dc.CauseDetail.Text=('Inventário incompleto | lado {0} | {1}' -f $selected.Inventory.side,$selected.Inventory.diagnostic)
+            return
+        }
         $issue=@($Session.allIncompleteDiagnostics|Where-Object {[string]::Equals($_.path,$selected.Path,[StringComparison]::Ordinal)}|Select-Object -First 1)[0]
         if($null -eq $issue){return}
         $cause=$dc.Causes.SelectedItem.Cause

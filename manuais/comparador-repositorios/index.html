@@ -319,6 +319,24 @@
 
 <h2 id="limites">Diagnóstico de incompletudes e limitações</h2>
 <p>Abra <strong>Execuções</strong> em sessão estável ou <strong>Diagnóstico</strong> em sessão parcial. Em uma sessão estável, <strong>Execução e log técnico</strong> é o título da janela auxiliar. Ela mostra total e tempos de inventário, pareamento, comparação e armazenamento, SHA-256 final e inventário final quando registrados. O painel <strong>Diagnóstico de incompletudes</strong> distingue arquivos únicos, ocorrências arquivo × causa e avisos de investigação. O mesmo arquivo pode aparecer em mais de uma causa.</p>
+<h3 id="ocorrencias-leitura">Ocorrências de leitura e inventário</h3>
+<p>Um impedimento local permite continuar com os demais itens que possam ser lidos com segurança. Um inventário com lacunas de acesso estáveis pode manter as evidências observadas para diagnóstico parcial. Quando a revalidação identifica mudança na origem ou não sustenta a estabilidade das evidências, a tentativa fica inconclusiva. Os diagnósticos parciais não substituem a sessão válida. Em arquivos binariamente iguais, a integridade observada dos bytes e a validade estrutural são dimensões distintas.</p>
+<p>Use <strong>Diagnóstico</strong> ou <strong>Execuções</strong> para filtrar por causa e consultar o lado, o caminho e o motor. O critério de revisão vigente permanece na listagem. Quando a condição binária fica inconclusiva, a prioridade fica indeterminada. O <strong>log técnico</strong> inclui as raízes, ocorrências do inventário, critérios, os hashes já obtidos e a cadeia de membros ZIP quando disponíveis. O log usa a evidência da sessão já coletada.</p>
+<table>
+<thead><tr><th>Tipo de ocorrência</th><th>Definição</th><th>Como é identificada</th><th>Impacto</th><th>Possível solução</th></tr></thead>
+<tbody>
+<tr><td>Bloqueio de leitura</td><td>O compartilhamento impede a abertura do arquivo.</td><td>Código de bloqueio ou compartilhamento informado pelo Windows.</td><td>Comparação inconclusiva no lado afetado.</td><td>Fechar o programa que bloqueia o item ou solicitar sua liberação.</td></tr>
+<tr><td>Acesso negado</td><td>A origem recusou o acesso.</td><td>Código ou exceção de acesso negado.</td><td>Leitura impossibilitada ou inventário incompleto.</td><td>Conferir permissões com o responsável.</td></tr>
+<tr><td>Membro ZIP criptografado</td><td>O conteúdo protegido do membro está indisponível.</td><td>Indicação de criptografia em cabeçalhos ZIP reconhecidos e consistentes.</td><td>Incompletude do membro. Outros membros verificáveis continuam em análise.</td><td>Solicitar uma cópia autorizada e legível ao responsável.</td></tr>
+<tr><td>Integridade ZIP não comprovada</td><td>A validação do pacote ou do membro falhou.</td><td>Inconsistência do diretório, do comprimento lido ou do CRC, conforme a evidência.</td><td>O membro fica inconclusivo ou a análise interna fica indisponível quando o diretório não é confiável.</td><td>Inspecionar o diagnóstico e recuperar uma cópia íntegra quando houver corrupção comprovada.</td></tr>
+<tr><td>Compressão sem suporte</td><td>O método do membro não é interpretado pelo leitor.</td><td>Método indicado pelo diretório ZIP reconhecido.</td><td>Conteúdo do membro indisponível.</td><td>Consultar os formatos suportados ou solicitar ao responsável uma exportação compatível.</td></tr>
+<tr><td>Origem indisponível ou alterada</td><td>A leitura ou a revalidação não confirmou a identidade observada.</td><td>Indisponibilidade no sistema de arquivos ou divergência de metadados e hashes.</td><td>Resultado local inconclusivo ou tentativa inconclusiva se a origem não puder ser revalidada.</td><td>Estabilizar as origens e executar nova comparação.</td></tr>
+<tr><td>Inventário incompleto</td><td>Parte da origem não pôde ser enumerada ou inspecionada.</td><td>Erro na etapa de inventário, com lado e caminho relativo quando observáveis.</td><td>Itens desconhecidos não entram nas contagens de arquivos observados. Ausência no lado incompleto não comprova exclusividade.</td><td>Conferir disponibilidade e permissões da pasta.</td></tr>
+<tr><td>SHA-256 indisponível</td><td>O cálculo não foi concluído.</td><td>Erro da operação de hash.</td><td>Integridade binária não comprovada.</td><td>Consultar o log técnico e encaminhar a ocorrência para investigação.</td></tr>
+<tr><td>Falha sem causa específica</td><td>O leitor não dispõe de evidência suficiente para classificar o impedimento.</td><td>Diagnóstico da etapa sem confirmação de uma causa conhecida.</td><td>Cobertura incompleta no item afetado.</td><td>Consultar a evidência no log técnico.</td></tr>
+</tbody>
+</table>
+
 <div class="table-wrap"><table>
   <caption>Leitura da janela de diagnóstico</caption>
   <thead><tr><th scope="col">Região ou ação</th><th scope="col">Como interpretar</th></tr></thead>

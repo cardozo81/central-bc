@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $runtime=Join-Path $PSScriptRoot '../runtime'
 . (Join-Path $runtime 'compiler-options.ps1')
 $compilerOptions=Get-BcRuntimeCompilerOptions
@@ -598,6 +598,30 @@ try{
     [IO.File]::WriteAllBytes($path,$bytes)
     $r=Compare-Fixture 'crc.zip'
     Assert-True ($r.status -ceq 'Inconclusive' -and $r.packageCondition -ceq 'NotEstablished') 'Reject corrupted CRC'
+    . (Join-Path $runtime 'pair-observation.ps1')
+    foreach($case in @(
+        @{name='member-crc';local=14;directory=16;cause='ZipIntegrity'}
+        @{name='member-protected';local=6;directory=8;cause='ZipProtected'}
+        @{name='member-compression';local=8;directory=10;cause='ZipUnsupported'}
+    )){
+        $name=$case.name+'.zip'
+        New-FixtureZip (Join-Path $a $name) @((Entry 'sub/member.txt' 'same'),(Entry 'valid.txt' 'left'))
+        $path=Join-Path $b $name
+        New-FixtureZip $path @((Entry 'sub/member.txt' 'same'),(Entry 'valid.txt' 'right'))
+        $bytes=[IO.File]::ReadAllBytes($path)
+        $central=[int]([BitConverter]::ToUInt32($bytes,$bytes.Length-6))
+        $bytes[$case.local]=$bytes[$case.local] -bxor 1
+        $bytes[$central+$case.directory]=$bytes[$central+$case.directory] -bxor 1
+        [IO.File]::WriteAllBytes($path,$bytes)
+        $evidence=Compare-Fixture $name
+        $failed=@($evidence.entries|Where-Object path -ceq 'sub/member.txt')[0]
+        $valid=@($evidence.entries|Where-Object path -ceq 'valid.txt')[0]
+        $occurrence=@(Get-BcIncompleteMemberDiagnostics $evidence $name)
+        Assert-True ($evidence.status -ceq 'Partial' -and $evidence.memberCoverage -ceq 'Partial' -and
+            $failed.condition -ceq 'Inconclusive' -and $failed.sha256A -and -not $failed.sha256B -and
+            $valid.condition -ceq 'Different' -and $valid.diff.rows.Count -gt 0 -and
+            $occurrence.Count -eq 1 -and $occurrence[0].cause -ceq $case.cause -and $occurrence[0].side -ceq 'B') ('Member failure isolated: '+$name)
+    }
     New-FixtureZip (Join-Path $a 'dtd.zip') @((Entry 'Definition_X.xml' '<Product name="A" modelType="api"/>'))
     New-FixtureZip (Join-Path $b 'dtd.zip') @((Entry 'Definition_X.xml' '<!DOCTYPE Product [<!ENTITY x "x">]><Product name="A" modelType="api">&x;</Product>'))
     $r=Compare-Fixture 'dtd.zip'

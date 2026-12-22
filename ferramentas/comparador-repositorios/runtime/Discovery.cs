@@ -48,13 +48,13 @@ namespace CentralBC.Comparator {
                             if(!String.Equals(ReadOnlyFiles.LocalPath(child),child,StringComparison.Ordinal))
                                 throw new IOException("Non-canonical entry path.");
                             FileAttributes attrs=File.GetAttributes(child);
-                            if((attrs&FileAttributes.ReparsePoint)!=0) throw new IOException("Reparse point rejected: "+child);
+                            if((attrs&FileAttributes.ReparsePoint)!=0) throw new IOException("Reparse point rejected.");
                             InventoryEntry entry=ReadOnlyFiles.Inspect(child,rel,attrs);
                             entries.Add(entry);
                             if(entry.Kind=="Directory") { expectedFolders.Add(child,entry); pending.Push(child); }
                         } catch(Exception ex) {
                             if(!ReadOnlyFiles.Expected(ex)) throw;
-                            errors.Add(new InventoryDiagnostic{RelativePath=rel,Message=ex.Message});
+                            errors.Add(new InventoryDiagnostic{RelativePath=rel,Message=ReadOnlyFiles.DescribeFailure(ex,"InventoryEntry")});
                         }
                     }
                     if(!ConsistencyComparison.SameMetadata(folderBefore,folderLease.Metadata(relative,true)))
@@ -62,7 +62,7 @@ namespace CentralBC.Comparator {
                     }
                 } catch(Exception ex) {
                     if(!ReadOnlyFiles.Expected(ex)) throw;
-                    errors.Add(new InventoryDiagnostic{RelativePath=relative,Message=ex.Message});
+                    errors.Add(new InventoryDiagnostic{RelativePath=relative,Message=ReadOnlyFiles.DescribeFailure(ex,"InventoryDirectory")});
                 }
             }
             entries.Sort(delegate(InventoryEntry a,InventoryEntry b){return StringComparer.Ordinal.Compare(a.RelativePath,b.RelativePath);});

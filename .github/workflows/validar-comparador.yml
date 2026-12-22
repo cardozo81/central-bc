@@ -3,7 +3,7 @@ name: Validar Comparador de Repositorios
 # A successful standard run does not certify skipped capacity jobs.
 on:
   push:
-    branches: [main, feat/distribuicao-portatil-v0.0.1, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes, feat/comparador-varredura-personalizada, feat/comparador-ui-ux-design-system, feat/comparador-homologacao-r06, docs/comparador-manual-usuario, docs/revisao-manual-v0.0.1, feat/comparador-documentos-word]
+    branches: [main, feat/comparador-resiliencia-arquivos, feat/distribuicao-portatil-v0.0.1, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes, feat/comparador-varredura-personalizada, feat/comparador-ui-ux-design-system, feat/comparador-homologacao-r06, docs/comparador-manual-usuario, docs/revisao-manual-v0.0.1, feat/comparador-documentos-word]
   workflow_dispatch:
     inputs:
       reference_benchmark:
@@ -123,14 +123,14 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$test failed" }
           }
       - name: Compare scan elapsed time against baseline
-        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-documentos-word') && matrix.shell == 'pwsh'
+        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'feat/comparador-resiliencia-arquivos') && matrix.shell == 'pwsh'
         timeout-minutes: 6
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'bc-report-benchmark'
           New-Item -ItemType Directory $root | Out-Null
           $archive = Join-Path $root 'baseline.zip'
           $wordBranch = $env:GITHUB_REF_NAME -eq 'feat/comparador-documentos-word'
-          $baselineSha = if ($wordBranch) { '8e9dd697127f54136c138d2b0801ff11161b79a7' } else { '8d5e580' }
+          $baselineSha = if ($wordBranch) { '8e9dd697127f54136c138d2b0801ff11161b79a7' } elseif ($env:GITHUB_REF_NAME -eq 'feat/comparador-resiliencia-arquivos') { '7b7b0745cb6f0438b5ef314fc4cdd33089195ed1' } else { '8d5e580' }
           if ($wordBranch) { $env:BC_BENCHMARK_WORD_FIXTURE = '1' }
           git archive --format=zip --output=$archive $baselineSha
           if ($LASTEXITCODE -ne 0) { throw 'Cannot archive benchmark baseline' }
@@ -154,7 +154,9 @@ jobs:
           $result = [ordered]@{baseline=($before | ConvertFrom-Json);current=($after | ConvertFrom-Json)}
           $summary = $result | ConvertTo-Json -Depth 5 -Compress
           Write-Host "::notice title=Performance benchmark::$summary"
-          $summary | Set-Content -Encoding utf8 (Join-Path (Join-Path $env:RUNNER_TEMP 'viewer-dpi') 'benchmark.json')
+          $benchmarkOutput = Join-Path $env:RUNNER_TEMP 'viewer-dpi'
+          New-Item -ItemType Directory $benchmarkOutput -Force | Out-Null
+          $summary | Set-Content -Encoding utf8 (Join-Path $benchmarkOutput 'benchmark.json')
       - name: Word repository load against certified baseline
         if: github.ref_name == 'feat/comparador-documentos-word' && matrix.shell == 'pwsh'
         timeout-minutes: 20

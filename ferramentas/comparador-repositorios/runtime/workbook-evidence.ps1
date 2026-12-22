@@ -613,6 +613,27 @@ function Compare-BcCapturedWorkbook {
     $zipA=$A.Length -ge 4 -and $A[0] -eq 80 -and $A[1] -eq 75
     $zipB=$B.Length -ge 4 -and $B[0] -eq 80 -and $B[1] -eq 75
     if($legacy){$zipA=$null -ne $A -and [CentralBC.Comparator.LegacyWorkbook]::HasSignature($A);$zipB=$null -ne $B -and [CentralBC.Comparator.LegacyWorkbook]::HasSignature($B)}
+    if(-not $legacy){
+        $protected=@(foreach($side in @('A','B')){
+            $data=if($side -ceq 'A'){,$A}else{,$B}
+            if(-not [CentralBC.Comparator.LegacyWorkbook]::HasSignature($data)){continue}
+            try{
+                if([CentralBC.Comparator.LegacyWord]::IsEncryptedOpenXml($data,$Limits.MaxZipEntryBytes,$CancellationToken)){$side}
+            }catch{
+                $CancellationToken.ThrowIfCancellationRequested()
+                $cause=$_.Exception
+                while($cause.InnerException){$cause=$cause.InnerException}
+                if($cause -isnot [IO.InvalidDataException]){throw}
+            }
+        })
+        if($protected.Count){
+            $result.status='Inconclusive'
+            $result.diagnostic='OfficeProtected: conteúdo XLSX criptografado; apenas evidência binária.'
+            $result['blockingSide']=$protected -join '/';
+            if($ExclusiveSide){$result['exclusiveSide']=$ExclusiveSide}
+            return [pscustomobject]$result
+        }
+    }
     if(-not $zipA -and -not $zipB){$result.diagnostic='Assinatura Excel não reconhecida em ambos os lados; apenas evidência binária.';return [pscustomobject]$result}
     try{
         $absent=[pscustomobject]@{fields=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal);parts=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)}

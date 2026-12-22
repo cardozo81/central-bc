@@ -11,7 +11,7 @@
 function Open-BcComparisonPackage {
 
     param([byte[]]$Bytes,[int]$MaxEntries,[int]$MaxEntryBytes,[long]$MaxTotalBytes,$Budget,[string]$Side,
-        [Threading.CancellationToken]$CancellationToken=[Threading.CancellationToken]::None)
+        [Threading.CancellationToken]$CancellationToken=[Threading.CancellationToken]::None,[bool]$RetainUnreadable=$false)
     $CancellationToken.ThrowIfCancellationRequested()
     if($null -eq $Bytes){throw 'Original ZIP capture unavailable.'}
     # Reserve the full declared expansion before reading any entry, including siblings
@@ -22,7 +22,7 @@ function Open-BcComparisonPackage {
         $entryLimit=[int][Math]::Max(1,[Math]::Min($MaxEntries,$Budget[$entryKey]))
         $byteLimit=[long][Math]::Max(1,[Math]::Min($MaxTotalBytes,$Budget[$byteKey]))
     }
-    $records=[CentralBC.Comparator.ZipIntegrity]::Inspect($Bytes,$entryLimit,$MaxEntryBytes,$byteLimit,$CancellationToken)
+    $records=[CentralBC.Comparator.ZipIntegrity]::Inspect($Bytes,$entryLimit,$MaxEntryBytes,$byteLimit,$CancellationToken,$RetainUnreadable)
     if($null -ne $Budget){
         [long]$reserved=0
         foreach($record in $records){$reserved+=$record.Length}
@@ -68,6 +68,7 @@ function Open-BcComparisonPackage {
 }
 function Read-BcVerifiedPackageEntry {
     param($Entry,[int]$MaxEntryBytes,[Threading.CancellationToken]$CancellationToken=[Threading.CancellationToken]::None,[bool]$Capture=$true)
+    if($Entry.record.ReadDiagnostic){throw [IO.InvalidDataException]::new($Entry.record.ReadDiagnostic)}
     $stream=$Entry.entry.Open()
     try{[CentralBC.Comparator.ZipIntegrity]::ReadEntry($stream,$Entry.record,$MaxEntryBytes,$CancellationToken,$Capture)}
     finally{$stream.Dispose()}
@@ -280,6 +281,7 @@ function Compare-BcCapturedPackage {
     $left=$null;$right=$null
     $structuralSelection=$null;$scopeComponents=$false;$mainDetailSelected=$true;$excludedDetailMembers=0;$commentActive=$false;$historyActive=$false;$commentEvidence=$null;$historySummary=$null
     if($null -ne $ScanScope){. (Join-Path $PSScriptRoot 'scan-investigation.ps1')}
+    $openingSide=$null
     $result=[ordered]@{contractVersion=1;status='Inconclusive';packageCondition='NotEstablished';diagnostic=$null;memberCoverage='NotEstablished';packageKindA='NotEstablished';packageKindB='NotEstablished';diffCoverage='NotEstablished';entries=@();definitionA=$null;definitionB=$null;xmlStructure=$null;nodeInventoryPolicy=$null;pathConflicts=@();definitionReview=$null}
     try{
         $CancellationToken.ThrowIfCancellationRequested()
@@ -294,12 +296,14 @@ function Compare-BcCapturedPackage {
         try{
             # Absent side has no archive, no hash and no Definition.
             $missing=[pscustomobject]@{archive=$null;index=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal);paths=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)}
-            $left=if($ExclusiveSide -ceq 'B'){$missing}else{Open-BcComparisonPackage $Captured.Left.Bytes $MaxEntries $MaxEntryBytes $MaxTotalBytes $Budget 'A' $CancellationToken}
+            $openingSide='A'
+            $left=if($ExclusiveSide -ceq 'B'){$missing}else{Open-BcComparisonPackage $Captured.Left.Bytes $MaxEntries $MaxEntryBytes $MaxTotalBytes $Budget 'A' $CancellationToken $true}
             if($left.archive){
                 $StageTimings['zipPackagesA']++
                 $StageTimings['zipIdentifiedA']+=[long]$left.index.Count
             }
-            $right=if($ExclusiveSide -ceq 'A'){$missing}else{Open-BcComparisonPackage $Captured.Right.Bytes $MaxEntries $MaxEntryBytes $MaxTotalBytes $Budget 'B' $CancellationToken}
+            $openingSide='B'
+            $right=if($ExclusiveSide -ceq 'A'){$missing}else{Open-BcComparisonPackage $Captured.Right.Bytes $MaxEntries $MaxEntryBytes $MaxTotalBytes $Budget 'B' $CancellationToken $true}
             if($right.archive){
                 $StageTimings['zipPackagesB']++
                 $StageTimings['zipIdentifiedB']+=[long]$right.index.Count
@@ -315,31 +319,13 @@ function Compare-BcCapturedPackage {
                 }
             }
         }
+        $openingSide=$null
+        $verifyExclusion=$false
         if($null -ne $ScanScope){
             $structuralSelection=Get-BcScanZipPairSelection $ScanScope $Captured.Evidence.RelativePath $left $right $ExclusiveSide $CancellationToken
             $result['scanZipClassA']=$structuralSelection.classA;$result['scanZipClassB']=$structuralSelection.classB
-            # Provisional exclusion until all members pass length/CRC/SHA.
-            if($structuralSelection.decision -ceq 'Excluded' -and $conflicts.Count -eq 0){
-                $mark=$stageClock.Elapsed.TotalMilliseconds
-                try{
-                    foreach($package in @($left,$right)){
-                        foreach($member in $package.index.Values){
-                            $CancellationToken.ThrowIfCancellationRequested()
-                            $verified=Read-BcVerifiedPackageEntry $member $MaxEntryBytes $CancellationToken $false
-                            $StageTimings['zipMembers'+$package.side]++
-                            $StageTimings['zipMemberBytes'+$package.side]+=[long]$verified.size
-                            $StageTimings['zipReadAndDecompressMs']+=$verified.readAndDecompressMs
-                            $StageTimings['zipCrcMs']+=$verified.crcMs
-                            $StageTimings['zipShaMs']+=$verified.shaMs
-                            $StageTimings['zipVerifiedMemberBytes']+=$verified.size
-                            $StageTimings['zipStreamOnlyBytes']+=$verified.size
-                        }
-                    }
-                }finally{$StageTimings['zipMemberReadCrcShaMs']+=$stageClock.Elapsed.TotalMilliseconds-$mark}
-                $result.status='ObservedInternalBytes';$result.memberCoverage='VerifiedAllMembers'
-                $result['scanSelection']='Excluded';$result['scanDetailCoverage']='NotRequested'
-                return [pscustomobject]$result
-            }
+            # Exclusion is provisional until member bytes can be verified.
+            $verifyExclusion=$structuralSelection.decision -ceq 'Excluded' -and $conflicts.Count -eq 0
             $result['scanSelection']=if($structuralSelection.decision -ceq 'Excluded'){'IncludedForConflict'}else{$structuralSelection.decision}
             $definitionCandidate=$structuralSelection.classA -ceq 'Definition' -or $structuralSelection.classB -ceq 'Definition' -or [IO.Path]::GetExtension($Captured.Evidence.RelativePath) -ieq '.skye'
             $scopeComponents=$ScanScope.ComponentOperator -ne 'All' -and $definitionCandidate
@@ -356,18 +342,19 @@ function Compare-BcCapturedPackage {
         [string[]]$ordered=@($keys)
         [Array]::Sort($ordered,[StringComparer]::Ordinal)
         $rows=New-Object 'System.Collections.Generic.List[object]'
-        $different=$false;$analysisIncomplete=$false
+        $different=$false;$analysisIncomplete=$false;$unreadableMembers=0
         $mainBytesA=$null;$mainBytesB=$null;$mainPathA=$null;$mainPathB=$null
         $mainCandidatesA=@($left.index.Keys|Where-Object {$_ -match '^Definition_[^/\\]+\.xml$'})
         $mainCandidatesB=@($right.index.Keys|Where-Object {$_ -match '^Definition_[^/\\]+\.xml$'})
         foreach($key in $ordered){
             $CancellationToken.ThrowIfCancellationRequested()
             $x=$null;$y=$null;$text=$null;$historyA=$null;$historyB=$null;$entryXml=$null;$workbook=$null;$nested=$null;$preview=$null;$literalPreview=$null;$imagePreview=$null
-            $detailSelected=-not $scopeComponents -or (Test-BcScanSelectedComponent $ScanScope $key)
-            $commentMember=$commentActive -and (Get-BcScanComponentKey $key) -eq 'Comments'
+            $failureA=$null;$failureB=$null
+            $detailSelected=-not $verifyExclusion -and (-not $scopeComponents -or (Test-BcScanSelectedComponent $ScanScope $key))
+            $commentMember=-not $verifyExclusion -and $commentActive -and (Get-BcScanComponentKey $key) -eq 'Comments'
             $textCandidate=$detailSelected -and -not $key.EndsWith('/') -and ([CentralBC.Comparator.ContentPolicy]::IsTextCandidate($key) -or [CentralBC.Comparator.ContentPolicy]::IsExtensionlessCandidate($key))
             $both=$left.index.ContainsKey($key) -and $right.index.ContainsKey($key)
-            $needsStructure=($detailSelected -and $key -ceq 'Editor/History.log') -or $key -match '^Definition_[^/\\]+\.xml$'
+            $needsStructure=-not $verifyExclusion -and (($detailSelected -and $key -ceq 'Editor/History.log') -or $key -match '^Definition_[^/\\]+\.xml$')
             # Exclusive external ZIP trees share the same expansion/entry/row
             # budgets; bound optional nested capture before reading the member.
             $previewTreeBudget=if($ExclusiveSide){$Budget}else{$Budget.exclusiveChildBudget}
@@ -389,17 +376,33 @@ function Compare-BcCapturedPackage {
                     $capture=$needsStructure -or $needsPairCapture -or ($textCandidate -and $left.index[$key].record.Length -le $Budget.previewBytes -and $Budget.previewLines -gt 0) -or ($needsExclusiveZipCapture -and $left.index[$key].record.Length -le [Math]::Min($MaxCaptureBytes,$previewTreeBudget.previewBytes)) -or ($imageCandidate -and $imageLimit -gt 0 -and $left.index[$key].record.Length -le $imageLimit)
                     if($commentMember -and $detailSelected -and $left.index[$key].record.Length -le $MaxXmlBytes){$capture=$true}
                     if($exclusiveWorkbookCandidate -and $left.index[$key].record.Length -le [Math]::Min([Math]::Min(8388608,$MaxCaptureBytes),$previewTreeBudget.previewBytes) -and $previewTreeBudget.remainingRows -gt 0){$capture=$true}
-                    $x=Read-BcVerifiedPackageEntry $left.index[$key] $MaxEntryBytes $CancellationToken ($capture -and -not $deferCapture)
-                    $StageTimings['zipMembersA']++
-                    $StageTimings['zipMemberBytesA']+=[long]$x.size
+                    try{$x=Read-BcVerifiedPackageEntry $left.index[$key] $MaxEntryBytes $CancellationToken ($capture -and -not $deferCapture)}catch{
+                        $CancellationToken.ThrowIfCancellationRequested()
+                        $cause=$_.Exception
+                        while($cause.InnerException){$cause=$cause.InnerException}
+                        if($cause -isnot [IO.IOException] -and $cause -isnot [IO.InvalidDataException] -and $cause -isnot [NotSupportedException] -and $cause -isnot [Security.Cryptography.CryptographicException]){throw}
+                        $failureA=if($cause -is [Security.Cryptography.CryptographicException]){'SourceHash: ZipMemberRead.'}else{$cause.Message}
+                    }
+                    if($null -ne $failureA){$analysisIncomplete=$true}else{
+                        $StageTimings['zipMembersA']++
+                        $StageTimings['zipMemberBytesA']+=[long]$x.size
+                    }
                 }
                 if($right.index.ContainsKey($key)){
                     $capture=$needsStructure -or $needsPairCapture -or ($textCandidate -and $right.index[$key].record.Length -le $Budget.previewBytes -and $Budget.previewLines -gt 0) -or ($needsExclusiveZipCapture -and $right.index[$key].record.Length -le [Math]::Min($MaxCaptureBytes,$previewTreeBudget.previewBytes)) -or ($imageCandidate -and $imageLimit -gt 0 -and $right.index[$key].record.Length -le $imageLimit)
                     if($commentMember -and $detailSelected -and $right.index[$key].record.Length -le $MaxXmlBytes){$capture=$true}
                     if($exclusiveWorkbookCandidate -and $right.index[$key].record.Length -le [Math]::Min([Math]::Min(8388608,$MaxCaptureBytes),$previewTreeBudget.previewBytes) -and $previewTreeBudget.remainingRows -gt 0){$capture=$true}
-                    $y=Read-BcVerifiedPackageEntry $right.index[$key] $MaxEntryBytes $CancellationToken ($capture -and -not $deferCapture)
-                    $StageTimings['zipMembersB']++
-                    $StageTimings['zipMemberBytesB']+=[long]$y.size
+                    try{$y=Read-BcVerifiedPackageEntry $right.index[$key] $MaxEntryBytes $CancellationToken ($capture -and -not $deferCapture)}catch{
+                        $CancellationToken.ThrowIfCancellationRequested()
+                        $cause=$_.Exception
+                        while($cause.InnerException){$cause=$cause.InnerException}
+                        if($cause -isnot [IO.IOException] -and $cause -isnot [IO.InvalidDataException] -and $cause -isnot [NotSupportedException] -and $cause -isnot [Security.Cryptography.CryptographicException]){throw}
+                        $failureB=if($cause -is [Security.Cryptography.CryptographicException]){'SourceHash: ZipMemberRead.'}else{$cause.Message}
+                    }
+                    if($null -ne $failureB){$analysisIncomplete=$true}else{
+                        $StageTimings['zipMembersB']++
+                        $StageTimings['zipMemberBytesB']+=[long]$y.size
+                    }
                 }
             }finally{$StageTimings['zipMemberReadCrcShaMs']+=$stageClock.Elapsed.TotalMilliseconds-$mark}
             foreach($verified in @($x,$y)){
@@ -410,6 +413,20 @@ function Compare-BcCapturedPackage {
                 $StageTimings['zipVerifiedMemberBytes']+=$verified.size
                 if($null -eq $verified.bytes){$StageTimings['zipStreamOnlyBytes']+=$verified.size}
             }
+            if($null -ne $failureA -or $null -ne $failureB){
+                $unreadableMembers++
+                $condition=if($both){'Inconclusive'}elseif($left.index.ContainsKey($key)){'OnlyA'}else{'OnlyB'}
+                $kind=if($key.EndsWith('/')){'Directory'}else{[CentralBC.Comparator.ContentPolicy]::Kind($key)}
+                $failures=@(
+                    if($null -ne $failureA){[pscustomobject]@{side='A';diagnostic=$failureA}}
+                    if($null -ne $failureB){[pscustomobject]@{side='B';diagnostic=$failureB}}
+                )
+                $rows.Add([pscustomobject]@{path=$key;role='Entry';contentKind=$kind;condition=$condition
+                    sizeA=$x.size;sizeB=$y.size;sha256A=$x.sha256;sha256B=$y.sha256
+                    textStatus='ReadIncomplete';readFailures=$failures})
+                continue
+            }
+            if($verifyExclusion){continue}
             $condition=if($null -eq $x){'OnlyB'}elseif($null -eq $y){'OnlyA'}elseif($x.size -eq $y.size -and $x.sha256 -ceq $y.sha256){'Equal'}else{'Different'}
             if($deferCapture){
                 $StageTimings['zipEqualCandidateBytes']+=($x.size+$y.size)
@@ -655,8 +672,16 @@ function Compare-BcCapturedPackage {
         # alive during Definition DOM/inventory construction.
         $x=$null;$y=$null;$verified=$null;$single=$null;$comparison=$null;$child=$null
         $result.entries=$rows.ToArray();$rows=$null
-        $result.pathConflicts=$conflicts.ToArray();$result.memberCoverage='VerifiedAllMembers'
-        $result.packageCondition=if($different){'InternalContentDifferent'}elseif($Captured.Evidence.BinaryStatus -ceq 'Equal'){'IdenticalBytes'}else{'PackagingOnly'}
+        if($verifyExclusion){
+            $result.memberCoverage=if($unreadableMembers){'Partial'}else{'VerifiedAllMembers'}
+            $result.status=if($unreadableMembers){'Partial'}else{'ObservedInternalBytes'}
+            $result['scanSelection']=if($unreadableMembers){'Indeterminate'}else{'Excluded'}
+            $result['scanDetailCoverage']='NotRequested'
+            if($unreadableMembers){$result.diagnostic='ZIP member verification incomplete during scope selection.'}
+            return [pscustomobject]$result
+        }
+        $result.pathConflicts=$conflicts.ToArray();$result.memberCoverage=if($unreadableMembers){'Partial'}else{'VerifiedAllMembers'}
+        $result.packageCondition=if($different){'InternalContentDifferent'}elseif($unreadableMembers){'NotEstablished'}elseif($Captured.Evidence.BinaryStatus -ceq 'Equal'){'IdenticalBytes'}else{'PackagingOnly'}
         $mark=$stageClock.Elapsed.TotalMilliseconds
         try{
             $absentDefinition=[pscustomobject]@{status='Absent';metadata=$null;document=$null;entry=$null;diagnostic=$null}
@@ -779,7 +804,7 @@ function Compare-BcCapturedPackage {
         # traversal wrappers before coverage and diagnostic projection.
         $da=$null;$db=$null;$d=$null;$tree=$null;$treeA=$null;$treeB=$null
         $nodes=$null;$inventory=$null;$mainBytesA=$null;$mainBytesB=$null
-        $result.status=if($analysisIncomplete){'Partial'}else{'ObservedInternalBytes'}
+        $result.status=if($unreadableMembers -gt 0 -and $unreadableMembers -eq $result.entries.Count){'Inconclusive'}elseif($analysisIncomplete){'Partial'}else{'ObservedInternalBytes'}
         foreach($side in @('A','B')){
             $definition=$result['definition'+$side]
             $result['packageKind'+$side]=switch -CaseSensitive ($definition.status){'Recognized'{'DefinitionZip'} 'NotRecognized'{'GenericZip'} 'Absent'{'Absent'} default{'DefinitionCandidate'}}
@@ -834,6 +859,7 @@ function Compare-BcCapturedPackage {
             $reasons=New-Object 'System.Collections.Generic.List[string]'
             foreach($entry in $result.entries){
                 if($reasons.Count -ge 8){break}
+                foreach($failure in $entry.readFailures){$reasons.Add($entry.path+' ['+$failure.side+']: '+$failure.diagnostic)}
                 if($entry.textStatus -ceq 'Inconclusive'){
                     $reason=@($entry.diff.diagnostic | Where-Object {$_}) -join '; '
                     $reasons.Add($entry.path+': '+$(if($reason){$reason}else{'Text analysis incomplete.'}))
@@ -860,6 +886,7 @@ function Compare-BcCapturedPackage {
             if($cause -is [OutOfMemoryException]){throw}
             $cause=$cause.InnerException
         }
+        if($openingSide){$result['blockingSide']=$openingSide}
         $result.status=if($CancellationToken.IsCancellationRequested){'Cancelled'}else{'Inconclusive'};$result.packageCondition='NotEstablished';$result.diagnostic=$_.Exception.Message
         if($null -ne $ScanScope){$result['scanSelection']='Indeterminate';$result['scanDetailCoverage']='NotEstablished';$result['scanZipClassA']=if($ExclusiveSide -ceq 'B'){'Absent'}else{'Indeterminate'};$result['scanZipClassB']=if($ExclusiveSide -ceq 'A'){'Absent'}else{'Indeterminate'}}
         $result.memberCoverage='NotEstablished';$result.packageKindA='NotEstablished';$result.packageKindB='NotEstablished';$result.diffCoverage='NotEstablished';$result.entries=@();$result.pathConflicts=@();$result.definitionA=$null;$result.definitionB=$null;$result.xmlStructure=$null;$result.nodeInventoryPolicy=$null;$result.definitionReview=$null

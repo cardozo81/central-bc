@@ -200,13 +200,13 @@ function New-BcComparisonSession {
             $state.final.timings|Add-Member -NotePropertyName storeStreamWriteMs -NotePropertyValue $store.StreamWriteMs
             $state.final.timings|Add-Member -NotePropertyName storeTimingPolicy -NotePropertyValue 'Compression includes bounded UTF-8 encoding and logical hash; direct write includes UTF-8 encoding and hash; physical hash measured separately when buffered.'
         }
-        # Optional diagnostic view only after complete inventory revalidation.
-        # Never retain unstable, cancelled or coverage-incomplete attempts.
-        if($RetainDiagnosticPartial -and $state.final.status -ceq 'Partial' -and
-           $null -ne $state.initial -and $state.initial.coverageA -ceq 'Observed' -and $state.initial.coverageB -ceq 'Observed' -and
-           $state.final.revalidationA.Status -ceq 'ObservedStable' -and $state.final.revalidationB.Status -ceq 'ObservedStable' -and
-           $state.final.inconclusivePairs -gt 0 -and $state.incomplete -gt 0 -and
-           -not $CancellationToken.IsCancellationRequested){
+        # Known evidence may be retained for stable, scoped access gaps.
+        # It still cannot promote a partial inventory to a valid comparison.
+        $knownCoverageGap=$state.final.revalidationA.KnownCoverageStable -or $state.final.revalidationB.KnownCoverageStable
+        if($RetainDiagnosticPartial -and $state.final.status -ceq 'Partial' -and $null -ne $state.initial -and
+           ($state.final.revalidationA.Status -ceq 'ObservedStable' -or $state.final.revalidationA.KnownCoverageStable) -and
+           ($state.final.revalidationB.Status -ceq 'ObservedStable' -or $state.final.revalidationB.KnownCoverageStable) -and
+           ($state.incomplete -gt 0 -or $knownCoverageGap) -and -not $CancellationToken.IsCancellationRequested){
             $store.Seal($state.initial.pairCount)
             $state.final | Add-Member -NotePropertyName sessionClock -NotePropertyValue ([pscustomobject]@{startedUtc=$sessionStartedUtc;finishedUtc=[DateTime]::UtcNow;elapsedMs=$clock.Elapsed.TotalMilliseconds})
             $keep=$true

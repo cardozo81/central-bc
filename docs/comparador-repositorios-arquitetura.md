@@ -370,3 +370,12 @@ Estilos condicionais de tabelas DOCX usam a grade e as condições declaradas na
 A comparação de tabelas associa linhas e colunas pelo conteúdo das células e pelas correspondências do outro eixo. A posição serve de referência quando a estrutura do eixo é estável. Mudanças de ordem aparecem em Estrutura. Empates sem evidência suficiente preservam as inclusões e remoções, com indicação de correspondência indeterminada. A grade DOCX conserva as larguras de todas as colunas. A mesclagem horizontal em células de continuação vazias e a representação equivalente por extensão na grade podem produzir a mesma evidência.
 
 Grupos DrawingML, VML e OfficeArt reconhecidos compõem escala, deslocamento, rotação e inversão da hierarquia. DrawingML resolve referências reconhecíveis de preenchimento, contorno e efeito na matriz de estilos do tema. Propriedades diretas de contorno prevalecem sobre as herdadas. A comparação usa coordenadas, cores resolvidas e propriedades gráficas reconhecidas. A evidência de geometria cobre as propriedades extraídas. Efeitos visuais e paginação que exigem renderização completa permanecem fora dessa evidência.
+
+
+### Diagnóstico de leitura por lado
+
+A abertura física reaproveita o código de erro do sistema para distinguir acesso negado, compartilhamento, indisponibilidade e falha de hash. A captura retém hashes confirmados no lado acessível e a revalidação os confere mesmo em pares inconclusivos. A evidência técnica de leitura mantém o tipo da exceção e o código do Windows quando aplicável, sem copiar mensagens que possam conter caminhos absolutos.
+
+A validação do diretório ZIP preserva limites, identidade dos membros e consistência dos cabeçalhos. Quando o diretório é verificável, membros com criptografia reconhecida ou compressão sem suporte são identificados sem abertura do conteúdo. Falhas de leitura ou CRC em um membro preservam a análise dos demais. Em diretórios não verificáveis, a cobertura interna fica não estabelecida. A cadeia de membros aninhados fica disponível no diagnóstico existente.
+
+A retenção de sessão parcial por lacuna de acesso requer identidades de raiz preservadas, estabilidade dos itens observados e a mesma lacuna identificada no inventário inicial e final. A sessão continua diagnóstica. A apresentação e o log técnico indicam separadamente as ocorrências de inventário e as incompletudes de pares. A exportação continua baseada nos dados observados, sem uma nova leitura do conteúdo de origem.

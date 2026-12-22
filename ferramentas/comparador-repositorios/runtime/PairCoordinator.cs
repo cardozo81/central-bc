@@ -82,12 +82,15 @@ namespace CentralBC.Comparator {
             var result=new PairEvidence{RelativePath=relative,ContentKind=ContentPolicy.Kind(relative),Sha256A=left.Sha256,Sha256B=right.Sha256,
                 SizeA=left.Size,SizeB=right.Size,BinaryStatus="Inconclusive",TextStatus="NotEvaluated"};
             var captured=new CapturedPair{Evidence=result,Left=left,Right=right};
-            if(left.Status!="Observed" || right.Status!="Observed") {
-                result.Diagnostic="Read failure. A: "+left.Diagnostic+"; B: "+right.Diagnostic;
+            bool changedA=left.Status=="Observed" && !ConsistencyComparison.SameMetadata(item.A[0],left.ObservedMetadata);
+            bool changedB=right.Status=="Observed" && !ConsistencyComparison.SameMetadata(item.B[0],right.ObservedMetadata);
+            if(changedA){result.Sha256A=null;result.SizeA=null;}
+            if(changedB){result.Sha256B=null;result.SizeB=null;}
+            if(left.Status!="Observed" || right.Status!="Observed" || changedA || changedB) {
+                result.Diagnostic="Read failure. A: "+(changedA?"SourceConsistency: Metadata differs from initial inventory.":left.Diagnostic)+
+                    "; B: "+(changedB?"SourceConsistency: Metadata differs from initial inventory.":right.Diagnostic);
+                result.FileReview="ReviewUndetermined";
                 return captured;
-            }
-            if(!ConsistencyComparison.SameMetadata(item.A[0],left.ObservedMetadata) || !ConsistencyComparison.SameMetadata(item.B[0],right.ObservedMetadata)) {
-                result.Diagnostic="Metadata differs from initial inventory; pair is inconclusive."; return captured;
             }
             result.BinaryStatus=IntegrityComparison.Compare(left,right);
             return captured;

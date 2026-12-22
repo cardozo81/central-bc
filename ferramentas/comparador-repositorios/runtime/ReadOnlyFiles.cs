@@ -76,7 +76,22 @@ namespace CentralBC.Comparator {
         internal static bool Expected(Exception e) {
             return e is IOException || e is UnauthorizedAccessException ||
                 e is ArgumentException || e is NotSupportedException ||
-                e is System.Security.SecurityException;
+                e is System.Security.SecurityException || e is CryptographicException;
+        }
+        // Only classify proven conditions. Avoid persisting exception text with source paths.
+        internal static string DescribeFailure(Exception error,string phase) {
+            int code=(error.HResult & unchecked((int)0xffff0000))==unchecked((int)0x80070000)
+                ? error.HResult & 0xffff : 0;
+            string cause="SourceRead";
+            if(error is CryptographicException) cause="SourceHash";
+            else if(error is UnauthorizedAccessException || error is System.Security.SecurityException || code==5) cause="SourceAccessDenied";
+            else if(code==32 || code==33) cause="SourceSharingViolation";
+            else if(code==2 || code==3 || error is FileNotFoundException || error is DirectoryNotFoundException) cause="SourceMissing";
+            else if(error.Message.StartsWith("Reparse point rejected",StringComparison.Ordinal) || error.Message=="Non-canonical entry path.") cause="SourcePolicy";
+            else if(error.Message=="File changed during reading." || error.Message=="File grew during reading." ||
+                    error.Message=="Size changed before reading." || error.Message=="Directory changed since discovery." ||
+                    error.Message=="Directory metadata changed during enumeration.") cause="SourceConsistency";
+            return cause+": "+phase+" ("+error.GetType().Name+(code==0?"":", Win32 "+code)+").";
         }
         internal static InventoryEntry Inspect(string path,string relative,FileAttributes attrs) {
             bool directory=(attrs & FileAttributes.Directory)!=0;
@@ -145,7 +160,7 @@ namespace CentralBC.Comparator {
                 return new FileEvidence{Status="Cancelled",CaptureStatus="Unavailable"};
             } catch(Exception ex) {
                 if(!Expected(ex)) throw;
-                return new FileEvidence{Status="Inconclusive",Diagnostic=ex.Message,CaptureStatus="Unavailable"};
+                return new FileEvidence{Status="Inconclusive",Diagnostic=DescribeFailure(ex,"ReadAndHash"),CaptureStatus="Unavailable"};
             }
         }
     }
