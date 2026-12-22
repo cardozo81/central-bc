@@ -2525,7 +2525,12 @@ function Show-BcComparisonViewer {
                     $controls.WordDiffToggle.Visibility=if($firstWithRows -ge 0){'Visible'}else{'Collapsed'}
                     Update-BcWordDiffPanel
                 }
-                if($firstWithRows -ge 0){
+                if($controls.WordSource.SelectedItem -and $controls.WordSource.SelectedItem.chain.Count -eq 0){
+                    $controls.WordMode.SelectedIndex=0
+                    $controls.WordQuery.Clear()
+                    $controls.EvidenceTabs.SelectedItem=$controls.WordTab
+                }
+                elseif($firstWithRows -ge 0){
                     $controls.Sections.SelectedIndex=$firstWithRows
                     if($view.detail.file.TextPolicy -ceq 'DetectedSvgContent' -and $controls.ImageTab.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.ImageTab}
                     elseif($view.detail.package.scanHistory.decision -ceq 'Match' -and $view.diffSections[$firstWithRows].memberPath -cne 'Editor/History.log' -and $controls.ConfirmedMatchesTab.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.ConfirmedMatchesTab}

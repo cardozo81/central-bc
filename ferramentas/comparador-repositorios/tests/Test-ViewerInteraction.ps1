@@ -1113,7 +1113,7 @@ try{
         if($excelSession -and $excelSession.store){$excelSession.store.Dispose()}
         if($excelFixture.root -and (Test-Path -LiteralPath $excelFixture.root)){Remove-Item -LiteralPath $excelFixture.root -Recurse -Force}
     }
-    . (Join-Path $PSScriptRoot 'Test-WordResidual.ps1') -FixturesOnly
+    . (Join-Path $PSScriptRoot 'Test-WordAdvanced.ps1') -FixturesOnly
     $wordA=Join-Path $root 'WordA';$wordB=Join-Path $root 'WordB';$wordDestination=Join-Path $root 'WordExport'
     foreach($dir in @($wordA,$wordB,$wordDestination)){[void][IO.Directory]::CreateDirectory($dir)}
     [IO.File]::WriteAllBytes((Join-Path $wordA 'proposta.docx'),(New-WordFixture))
@@ -1126,6 +1126,10 @@ try{
     [IO.File]::WriteAllBytes((Join-Path $wordB 'grupo.doc'),(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1 -GroupRotation 90))
     [IO.File]::WriteAllBytes((Join-Path $wordA 'nota.doc'),(New-LegacyDocFixture -Text 'Contrato' -Note 'Referência A'))
     [IO.File]::WriteAllBytes((Join-Path $wordB 'nota.doc'),(New-LegacyDocFixture -Text 'Contrato' -Note 'Referência B'))
+    [IO.File]::WriteAllBytes((Join-Path $wordA 'W04-TCnf-primeira-coluna.doc'),(New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -StyleConditionalShade 0x332211 -ConditionalBold))
+    [IO.File]::WriteAllBytes((Join-Path $wordB 'W04-TCnf-primeira-coluna.doc'),(New-LegacyDocFixture -Text 'Célula' -TableCellWidth 1500 -StyleConditionalShade 0x665544 -ConditionalBold))
+    [IO.File]::WriteAllBytes((Join-Path $wordA 'W04-DrawingML-contorno-direto.docx'),(New-WordAdvancedThemeDrawing))
+    [IO.File]::WriteAllBytes((Join-Path $wordB 'W04-DrawingML-contorno-direto.docx'),(New-WordAdvancedThemeDrawing -Referenced -Width 18000))
     [IO.File]::WriteAllBytes((Join-Path $wordA 'membros.zip'),(New-WordFixtureZip @{'interno.zip'=(New-WordFixtureZip @{
         'alteracao.docx'=(New-WordFixture -Text 'Antes');'termo.doc'=(New-LegacyDocFixture -Text 'Contrato antigo')})}))
     [IO.File]::WriteAllBytes((Join-Path $wordB 'membros.zip'),(New-WordFixtureZip @{'interno.zip'=(New-WordFixtureZip @{
@@ -1137,9 +1141,8 @@ try{
         Show-BcComparisonViewer $wordSession -EngineeringExportSelection { @{Directory=$wordDestination} } -EngineeringInteractionTest {
             param($viewWindow,$viewControls)
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'proposta.docx')[0]
-            Assert-True ($viewControls.EvidenceTabs.SelectedItem -eq $viewControls.DiffTab -and $viewControls.WordDiffRows.Items.Count -eq 1 -and
-                $viewControls.WordTab.Visibility -eq 'Visible' -and $null -eq $viewControls.WordRows.ItemsSource) 'DOCX opens its text diff by default and defers the detailed projection'
-            $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
+            Assert-True ($viewControls.EvidenceTabs.SelectedItem -eq $viewControls.WordTab -and $viewControls.WordMode.SelectedValue -ceq 'Todas' -and
+                $null -eq $viewControls.WordDiffRows.ItemsSource) 'DOCX opens Documento Word with all changes and defers the text diff projection'
             Assert-True ($viewControls.WordRows.Items.Count -eq 2) ('Both Word dimensions: '+$viewControls.WordInfo.Text)
             Assert-True (($viewControls.WordRows.Items[0].displayB.text -join '') -ceq 'Prazo de 24 meses') 'Inline projection preserves visible source text'
             Assert-BcWordComparedText $viewWindow $viewControls.WordRows 'Prazo de 12 meses' 'Prazo de 24 meses'
@@ -1160,9 +1163,8 @@ try{
             Assert-True (@($views|Where-Object {$_ -match 'Modo: Somente estrutura' -and $_ -notmatch '\[Texto\]'}).Count -eq 1 -and
                 @($views|Where-Object {$_ -match 'Modo: Todas as alterações' -and $_ -match '\[Texto\]'}).Count -eq 1) 'Word reports distinguish current and full scope'
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'termo.doc')[0]
-            $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
-            $viewControls.WordMode.SelectedValue='Todas'
-            Assert-True ($viewControls.WordRows.Items.Count -eq 2 -and $viewControls.WordInfo.Text -match 'Evidência incompleta') ('DOC uses shared evidence and exposes partial coverage: '+$viewControls.WordInfo.Text)
+            Assert-True ($viewControls.EvidenceTabs.SelectedItem -eq $viewControls.WordTab -and $viewControls.WordMode.SelectedValue -ceq 'Todas' -and
+                $viewControls.WordRows.Items.Count -eq 2 -and $viewControls.WordInfo.Text -match 'Evidência incompleta') ('DOC opens Documento Word with all changes and exposes partial coverage: '+$viewControls.WordInfo.Text)
             Save-BcViewerRender $viewWindow 'word-doc-escuro' 1280 768 1
             $viewControls.ThemeToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Save-BcViewerRender $viewWindow 'word-doc-claro' 1280 768 1
@@ -1175,7 +1177,7 @@ try{
             $reports=@(Get-ChildItem -LiteralPath $wordDestination -Filter 'documento-word-*.txt'|ForEach-Object {[IO.File]::ReadAllText($_.FullName)}|Where-Object {$_ -match 'termo[.]doc'})
             Assert-True ($reports.Count -eq 2 -and @($reports|Where-Object {$_ -match 'Prazo de 24 meses'}).Count -eq 1) 'DOC full and filtered exports'
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'nota.doc')[0]
-            Assert-True ($viewControls.EvidenceTabs.SelectedItem -eq $viewControls.DiffTab) 'DOC opens its text diff by default'
+            $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
             Assert-True ($viewControls.WordDiffPanel.Visibility -eq 'Visible' -and $viewControls.DiffNativeContent.Visibility -eq 'Collapsed' -and $viewControls.WordDiffRows.Items.Count -eq 1) 'Diff shows the DOC note'
             Assert-BcWordComparedText $viewWindow $viewControls.WordDiffRows 'Referência A' 'Referência B'
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
@@ -1214,6 +1216,21 @@ try{
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
             Assert-True ($viewControls.WordRows.Items.Count -eq 1 -and $viewControls.WordRows.Items[0].location -match 'Geometria efetiva') 'OfficeArt group geometry reaches the viewer'
             Save-BcViewerRender $viewWindow 'word-grupo-doc-escuro' 1280 768 1
+            foreach($example in @(
+                @{Path='W04-TCnf-primeira-coluna.doc';A='#112233';B='#445566'}
+                @{Path='W04-DrawingML-contorno-direto.docx';A='ln.w = 9525';B='ln.w = 18000'}
+            )){
+                $viewControls.WordMode.SelectedValue='Texto'
+                $viewControls.WordQuery.Text='filtro do documento anterior'
+                $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq $example.Path)[0]
+                Assert-True ($viewControls.EvidenceTabs.SelectedItem -eq $viewControls.WordTab -and $viewControls.WordMode.SelectedValue -ceq 'Todas' -and
+                    $viewControls.WordQuery.Text -ceq '') 'Standalone Word opens without filters from the previous document'
+                $changes=$viewControls.WordRows.Items
+                Assert-True ($changes.Count -eq 1 -and $changes[0].category -ceq 'Estrutura' -and
+                    $changes[0].a.Contains($example.A) -and $changes[0].b.Contains($example.B)) ('Structural-only change is visible on selection: '+$example.Path)
+                $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
+                Assert-True ($viewControls.WordDiffRows.Items.Count -eq 0) 'Word Diff remains limited to text'
+            }
         }
     }finally{if($wordSession.store){$wordSession.store.Dispose()}}
     Write-Host 'PASS WPF localized labels, filter keys, selection, mode, search, navigation and context; no visual homologation'
