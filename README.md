@@ -12,9 +12,15 @@ A Central BC reúne documentação técnica, padrões e ferramentas modulares de
 | Auditoria de Mocks — Configuração de endpoints | Verificar finalidade, nomenclatura, rotas e localização de APIs e RESTEndpoints. |
 | Comparador de Repositórios | Comparar dois diretórios por caminho relativo, integridade binária e evidências de conteúdo, com interface gráfica e exportação offline. |
 
+## Distribuição portátil no Windows
+
+Baixe o ZIP e o arquivo `.sha256` da mesma publicação no canal oficial do projeto. Execute `Get-FileHash -Algorithm SHA256 -LiteralPath 'Central-BC-v0.0.1.zip'` e compare o hash com o primeiro campo do arquivo `.sha256`. Extraia em uma pasta nova e execute `iniciar.cmd` ou abra `index.html`. O pacote funciona sem Git. Consulte a versão no menu ou no portal e o SHA de origem em `versao.json`.
+
+Para atualizar, preserve a instalação anterior, extraia o novo ZIP em outra pasta e copie os arquivos `ambientes.psd1` e `config.psd1` locais após conferir os modelos. Compare os hashes das configurações antes e depois da cópia. Guarde relatórios e evidências da instalação anterior. Veja o [manual de instalação](instalacao/index.html#portatil).
+
 ## Requisitos
 
-Windows, Windows PowerShell 5.1 ou PowerShell 7+, Git e navegador. O uso normal não exige servidor, Node.js, npm, Excel instalado ou módulos externos.
+Windows, Windows PowerShell 5.1 ou PowerShell 7+ e navegador. Git é necessário para instalações mantidas por clone. O uso normal não exige servidor, Node.js, npm, Excel instalado ou módulos externos.
 
 ## Instalação e execução
 

@@ -1,0 +1,117 @@
+name: Distribuir Central BC
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: SHA completo do commit certificado
+        type: string
+        required: true
+      mode:
+        description: Operação autorizada
+        type: choice
+        options: [candidate, publish]
+        default: candidate
+permissions:
+  contents: read
+env:
+  SOURCE_SHA: ${{ inputs.source_sha }}
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Conferir origem e certificação
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+          if [[ "$MODE" = publish ]]; then
+            test "$GITHUB_REF" = refs/heads/main
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SOURCE_SHA"
+          else
+            [[ "$GITHUB_REF_NAME" = main || "$GITHUB_REF_NAME" = feat/distribuicao-portatil-v0.0.1 ]]
+          fi
+          for file in validar-central-bc.yml validar-comparador.yml; do
+            run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs" \
+                  -f head_sha="$SOURCE_SHA" -f branch="$GITHUB_REF_NAME" --jq '.workflow_runs[0]')
+            jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .conclusion == "success"' <<< "$run"
+            if [[ "$file" = validar-comparador.yml ]]; then
+              run_id=$(jq -r .id <<< "$run")
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" |
+                jq -e '[.jobs[] | select(.conclusion == "success") | .name] | contains(["portal","precision (powershell)","precision (pwsh)"])'
+            fi
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.9'
+      - run: python distribuicao/build-package.py . dist extracted "$SOURCE_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Central-BC-v0.0.1
+          path: dist/*
+          if-no-files-found: error
+
+  portable:
+    needs: package
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Central-BC-v0.0.1
+          path: dist
+      - name: Validar pacote extraído sem Git
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Get-Item -LiteralPath dist/Central-BC-v0.0.1.zip
+          $hash = (Get-Content -Raw -LiteralPath ($zip.FullName+'.sha256')).Split(' ')[0]
+          if ((Get-FileHash -LiteralPath $zip.FullName).Hash -ine $hash) { throw 'Hash ZIP divergente' }
+          $target = Join-Path $env:RUNNER_TEMP 'Central BC extraída'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $target
+          ./distribuicao/Test-Portable.ps1 -Root (Join-Path $target 'Central-BC-v0.0.1') -SourceSha $env:SOURCE_SHA
+      - name: Abrir portal offline no Edge
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'Central BC extraída/Central-BC-v0.0.1'
+          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
+          $dom = & $edge --headless --disable-gpu --no-first-run --disable-background-networking "--user-data-dir=$env:RUNNER_TEMP/bc-edge" --dump-dom ([uri](Join-Path $root 'index.html')).AbsoluteUri
+          if ($LASTEXITCODE -ne 0 -or ($dom -join '') -notmatch 'v0\.0\.1<') { throw 'Portal offline não exibiu a versão' }
+
+  publish:
+    if: inputs.mode == 'publish' && github.ref == 'refs/heads/main'
+    needs: portable
+    runs-on: ubuntu-latest
+    concurrency:
+      group: central-bc-publicar-v0.0.1
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Central-BC-v0.0.1
+          path: dist
+      - name: Publicar pré-release autorizada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python distribuicao/release.py dist "$SOURCE_SHA"
