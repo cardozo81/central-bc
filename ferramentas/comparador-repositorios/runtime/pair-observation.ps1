@@ -89,6 +89,15 @@ function Get-BcScanIncompleteMessages {
         ('ZIP unilateral: '+$package.status+' | '+$package.diagnostic)
     }
 }
+# Optional document interpretation stays supplementary. Only failed ZIP
+# verification affects the physical coverage of a unilateral package.
+function Test-BcIncompleteExclusiveZipRead($Package){
+    if($Package){
+        return $Package.memberCoverage -ceq 'Partial' -or
+            ($Package.status -ceq 'Inconclusive' -and $Package.blockingSide -and $Package.diagnostic -cnotmatch '^Max')
+    }
+    return $false
+}
 function Get-BcEvidenceIndexRow {
     param($Pair)
     $a=@($Pair.identity.A);$b=@($Pair.identity.B)
@@ -107,7 +116,7 @@ function Get-BcEvidenceIndexRow {
         ($null -ne $Pair.xmlStructure -and $Pair.xmlStructure.status -ceq 'Inconclusive') -or
         ($null -ne $Pair.workbook -and $Pair.workbook.status -ceq 'Inconclusive') -or
         ($null -ne $Pair.exclusiveFile -and $Pair.exclusiveFile.status -cne 'Observed') -or
-        ($Pair.exclusiveFile.packagePreview -and $Pair.exclusiveFile.packagePreview.status -cne 'ObservedInternalBytes') -or
+        ($Pair.exclusiveFile.packagePreview -and (Test-BcIncompleteExclusiveZipRead $Pair.exclusiveFile.packagePreview)) -or
         ($null -ne $Pair.conflictFile -and $Pair.conflictFile.status -cne 'Observed')
     $investigationIncomplete=$false
     if($Pair.scanInvestigationDecision){$investigationIncomplete=@(Get-BcScanIncompleteMessages $Pair).Count -gt 0}
@@ -415,7 +424,7 @@ function Get-BcPlanItemObservationCore {
                     }
                     $zipPreview=Compare-BcCapturedPackage -Captured $capture -ExclusiveSide $side -MaxCaptureBytes $previewBytes -MaxCells $MaxCells -CancellationToken $CancellationToken -StageTimings $stageTimings -ScanScope $zipScope @zipLimits
                     $exclusive|Add-Member -NotePropertyName packagePreview -NotePropertyValue $zipPreview
-                    if($zipPreview.status -cne 'ObservedInternalBytes'){$inconclusive++}
+                    if(Test-BcIncompleteExclusiveZipRead $zipPreview){$inconclusive++}
                 }else{
                     $exclusive|Add-Member -NotePropertyName preview -NotePropertyValue ([pscustomobject]@{status='Unavailable';side=$side;diagnostic=('ZIP preview capture limit exceeded. Observed={0}; Limit={1}.' -f $read.Size,$previewBytes)})
                 }

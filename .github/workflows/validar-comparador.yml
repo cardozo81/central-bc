@@ -44,7 +44,16 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $hostExe = (Get-Process -Id $PID).Path
-          & $hostExe -NoProfile -STA -File ".\ferramentas\comparador-repositorios\tests\${{ matrix.fixture }}.ps1"
+          $env:BC_SCOPE_FIXTURE = '${{ matrix.fixture }}'
+          & $hostExe -NoProfile -STA -Command {
+            try {
+              & ".\ferramentas\comparador-repositorios\tests\$env:BC_SCOPE_FIXTURE.ps1"
+            } catch {
+              $reason = "$($_.Exception.Message) $($_.ScriptStackTrace)" -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
+              Write-Host "::error title=${env:BC_SCOPE_FIXTURE}::$reason"
+              exit 1
+            }
+          }
           if ($LASTEXITCODE -ne 0) { throw 'Scan scope fixture failed' }
   precision:
     if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-resiliencia-arquivos' || github.ref_name == 'feat/distribuicao-portatil-v0.0.1' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1' || github.ref_name == 'feat/comparador-documentos-word')
@@ -227,7 +236,14 @@ jobs:
       - name: Word table correspondence and conditional or graphical formatting
         run: .\ferramentas\comparador-repositorios\tests\Test-WordAdvanced.ps1
       - name: Classic ZIP and shared Definition evidence
-        run: .\ferramentas\comparador-repositorios\tests\Test-Packages.ps1
+        run: |
+          try {
+            .\ferramentas\comparador-repositorios\tests\Test-Packages.ps1
+          } catch {
+            $reason = "$($_.Exception.Message) $($_.ScriptStackTrace)" -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
+            Write-Host "::error title=Test-Packages::$reason"
+            throw
+          }
       - name: Native history literal evidence equivalence
         run: .\ferramentas\comparador-repositorios\tests\Test-HistoryObservation.ps1
       - name: Final inventory revalidation
@@ -237,7 +253,14 @@ jobs:
       - name: Bounded concurrent observation equivalence and cancellation
         run: .\ferramentas\comparador-repositorios\tests\Test-ConcurrentObservation.ps1
       - name: Destination policy and bounded evidence session
-        run: .\ferramentas\comparador-repositorios\tests\Test-Session.ps1
+        run: |
+          try {
+            .\ferramentas\comparador-repositorios\tests\Test-Session.ps1
+          } catch {
+            $reason = "$($_.Exception.Message) $($_.ScriptStackTrace)" -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
+            Write-Host "::error title=Test-Session::$reason"
+            throw
+          }
       - name: Evidence payload integrity and fault isolation
         run: .\ferramentas\comparador-repositorios\tests\Test-EvidenceIntegrity.ps1
       - name: Handle-relative workspace and current comparison lifecycle
