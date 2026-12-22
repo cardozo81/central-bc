@@ -1182,7 +1182,11 @@ try{
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'membros.zip')[0]
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
             Assert-True ($viewControls.WordDiffSource.SelectedItem.label -match 'alteracao[.]docx') ('Membro Word aninhado: '+$viewControls.WordDiffSource.SelectedItem.label)
-            Assert-True ($viewControls.WordDiffRows.Items.Count -eq 1) ('Diff do membro Word: '+$viewControls.WordDiffInfo.Text)
+            if($viewControls.WordDiffPanel.Visibility -ne 'Visible' -and $viewControls.Sections.SelectedItem -and $viewControls.WordDiffToggle.Visibility -eq 'Visible'){
+                $viewControls.WordDiffToggle.IsChecked=$true
+                $viewControls.WordDiffToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            }
+            Assert-True ($viewControls.WordDiffRows.Items.Count -eq 1) ('Diff do membro Word: '+$viewControls.WordDiffInfo.Text+' | '+$viewControls.Status.Text+' | painel '+$viewControls.WordDiffPanel.Visibility)
             Assert-BcWordComparedText $viewWindow $viewControls.WordDiffRows 'Antes' 'Depois'
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'misto.zip')[0]
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab

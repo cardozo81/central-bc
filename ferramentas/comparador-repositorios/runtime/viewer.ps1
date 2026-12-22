@@ -2361,6 +2361,10 @@ function Show-BcComparisonViewer {
             }
             $wordViewer.evidence=$wordViewer.cache[$source.label]
             Set-BcWordRows
+        }catch{
+            $info=if($onDiff){$controls.WordDiffInfo}else{$controls.WordInfo}
+            $info.Text='Não foi possível apresentar o documento Word. '+$_.Exception.Message
+            throw
         }finally{$wordViewer.busy=$false}
     }
     function Format-BcWordExport($Rows,[string]$Mode) {
@@ -2540,7 +2544,7 @@ function Show-BcComparisonViewer {
             }
             Update-BcViewerDiff;Update-BcReviewNotice
             Update-BcWordDiffPanel
-            $phase='SupplementaryTab';Update-BcDeferredEvidence
+            $phase='SupplementaryTab';Update-BcDeferredEvidence;Update-BcWordViewer
             if($null -ne $row){$controls.Status.Text='Evidência do arquivo selecionado carregada.'}
             if($null -ne $state.selectedView){
                 $ms=$selectionClock.Elapsed.TotalMilliseconds;$phases=$state.selectedView.timings
