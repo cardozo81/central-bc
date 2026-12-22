@@ -85,7 +85,7 @@ $outside=Show-BcScanScopeWindow -PreviousDraft $standalone.Draft -EngineeringInt
     Select-BcScopeUiChoice $controls.ComponentOperator 'Except'
     $components.History.IsChecked=$true
     Invoke-BcScopeUiClick $components.History
-    Assert-BcScopeUi (-not $controls.HistoryRecords.IsEnabled -and -not (Test-BcScanInvestigationActive $state.effective)) 'Excluded component cannot restrict analysis'
+    Assert-BcScopeUi (-not $controls.HistorySection.IsEnabled -and -not (Test-BcScanInvestigationActive $state.effective)) 'Excluded component cannot restrict analysis'
     Invoke-BcScopeUiClick $controls.Apply
 }
 Assert-BcScopeUi ($outside.Draft.HistoryRecords -ceq 'All') 'Disabled values cannot leak into the next applied draft'
