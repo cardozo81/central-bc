@@ -1,7 +1,7 @@
 # Same-process worker runspace. No generated script text from user inputs.
 # The graphical caller owns the session exclusively until the modal worker completes.
 function Start-BcOperationWorker {
-    param([Parameter(Mandatory)][ValidateSet('Compare','Export','ExportList')][string]$Operation,
+    param([Parameter(Mandatory)][ValidateSet('Compare','Export','ExportList','ExportCsv')][string]$Operation,
           [Parameter(Mandatory)][hashtable]$Arguments,
           [System.Threading.CancellationTokenSource]$CancellationSource)
     $runspace=$null;$ps=$null
@@ -24,7 +24,7 @@ if($token.IsCancellationRequested){
     [pscustomobject]@{status="Cancelled";publishable=$false;diagnostic="Cancelled before export.";cancellationObserved=$true}
     return
 }
-try{if($operation -ceq "ExportList"){Export-BcChangedFileList @arguments}else{Export-BcComparisonBundle @arguments}}
+try{if($operation -ceq "ExportList"){Export-BcChangedFileList @arguments}elseif($operation -ceq "ExportCsv"){Export-BcComparisonListCsv @arguments}else{Export-BcComparisonBundle @arguments}}
 catch{
     # Only a cancellation exception for this token is an expected outcome.
     # Do not mask an I/O, integrity or cleanup error merely because Cancel was pressed.
@@ -76,9 +76,12 @@ function Start-BcExportWorker {
     Start-BcOperationWorker -Operation Export -Arguments $params -CancellationSource $CancellationSource
 }
 function Start-BcListExportWorker {
-    param([Parameter(Mandatory)]$Session,[Parameter(Mandatory)][string]$Directory,[hashtable]$Filter=@{},[Threading.CancellationTokenSource]$CancellationSource)
+    param([Parameter(Mandatory)]$Session,[Parameter(Mandatory)][string]$Directory,[hashtable]$Filter=@{},[Threading.CancellationTokenSource]$CancellationSource,[switch]$Csv)
     if($null -eq $Session.store -or -not $Session.store.IsSealed -or ($Session.status -cne 'ObservedStable' -and -not ($Session.status -ceq 'Partial' -and $Session.diagnosticOnly -eq $true -and $Session.publishable -eq $false))){throw 'Readable sealed session required for TXT export.'}
-    Start-BcOperationWorker -Operation ExportList -Arguments @{Session=$Session;Directory=$Directory;Filter=$Filter.Clone()} -CancellationSource $CancellationSource
+    $snapshot=$Filter.Clone()
+    if($snapshot.ReviewedIds){$snapshot.ReviewedIds=[Collections.Generic.HashSet[int]]::new([Collections.Generic.IEnumerable[int]]$snapshot.ReviewedIds)}
+    $operation=if($Csv){'ExportCsv'}else{'ExportList'}
+    Start-BcOperationWorker -Operation $operation -Arguments @{Session=$Session;Directory=$Directory;Filter=$snapshot} -CancellationSource $CancellationSource
 }
 function Stop-BcComparisonWorker {
     param([Parameter(Mandatory)]$Worker)
@@ -97,7 +100,7 @@ function Complete-BcComparisonWorker {
         $result=$output[0]
         # HadErrors also reflects terminating errors handled inside the pipeline.
         # Only the explicit, verified cooperative cancellation can be accepted.
-        $expectedCancellation=$Worker.operation -cin @('Export','ExportList') -and $Worker.cts.IsCancellationRequested -and
+        $expectedCancellation=$Worker.operation -cin @('Export','ExportList','ExportCsv') -and $Worker.cts.IsCancellationRequested -and
             $result.status -ceq 'Cancelled' -and $result.cancellationObserved -eq $true -and $result.publishable -eq $false
         if($Worker.powerShell.HadErrors -and -not $expectedCancellation){throw "Worker $($Worker.operation): unexpected error state."}
         return $result

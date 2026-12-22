@@ -933,6 +933,15 @@ try{
             $controls.ExportList.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             $txt=@(Get-ChildItem -LiteralPath $exportDir -Filter '*.txt')
             Assert-True ($txt.Count -eq 1 -and [IO.File]::ReadAllText($txt[0].FullName).Trim() -ceq 'review.zip' -and $controls.Status.Text.StartsWith('TXT exportado:') -and $controls.GlobalFilters.IsEnabled -and -not $viewerState.exportListBusy) "Actual TXT export and controls restored: $($controls.Status.Text)"
+            $controls.ExportCsvFiltered.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $filteredCsv=@(Get-ChildItem -LiteralPath $exportDir -Filter '*.csv')
+            Assert-True ($filteredCsv.Count -eq 1 -and $controls.Status.Text.StartsWith('CSV exportado:')) 'Export filtered CSV from the viewer'
+            $csvRows=@(Import-Csv -LiteralPath $filteredCsv[0].FullName -Delimiter ';')
+            Assert-True ($csvRows.Count -eq 1 -and $csvRows[0].'Nome do arquivo' -ceq 'review.zip' -and $csvRows[0].Existência -ceq 'Ambos') 'Filtered CSV matches the applied search'
+            $controls.ExportCsvAll.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $allCsv=@(Get-ChildItem -LiteralPath $exportDir -Filter '*.csv'|Where-Object FullName -cne $filteredCsv[0].FullName)
+            Assert-True ($allCsv.Count -eq 1 -and $controls.Status.Text.StartsWith('CSV exportado:')) 'Export complete CSV from the viewer'
+            Assert-True (@(Import-Csv -LiteralPath $allCsv[0].FullName -Delimiter ';').Count -ge 3) 'Complete CSV ignores the applied search'
             $controls.Category.SelectedIndex=2
             Assert-True ($viewerState.total -eq 0 -and $controls.PageInfo.Text -ceq '0 de 0') 'Change condition immediately after TXT'
             $controls.ClearFilters.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))

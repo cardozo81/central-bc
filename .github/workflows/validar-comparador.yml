@@ -3,7 +3,7 @@ name: Validar Comparador de Repositorios
 # A successful standard run does not certify skipped capacity jobs.
 on:
   push:
-    branches: [main, feat/distribuicao-portatil-v0.0.1, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes, feat/comparador-varredura-personalizada, feat/comparador-ui-ux-design-system, feat/comparador-homologacao-r06, docs/comparador-manual-usuario, docs/revisao-manual-v0.0.1, feat/comparador-documentos-word]
+    branches: [main, feat/distribuicao-portatil-v0.0.1, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes, feat/comparador-varredura-personalizada, feat/comparador-ui-ux-design-system, feat/comparador-homologacao-r06, docs/comparador-manual-usuario, docs/revisao-manual-v0.0.1, feat/comparador-documentos-word, fix/comparador-definitions-criticidade-exportacao]
   workflow_dispatch:
     inputs:
       reference_benchmark:
@@ -26,7 +26,7 @@ permissions:
   contents: read
 jobs:
   scan-scope:
-    if: github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-homologacao-r06'
+    if: github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao'
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -47,7 +47,7 @@ jobs:
           & $hostExe -NoProfile -STA -File ".\ferramentas\comparador-repositorios\tests\${{ matrix.fixture }}.ps1"
           if ($LASTEXITCODE -ne 0) { throw 'Scan scope fixture failed' }
   precision:
-    if: (github.ref_name == 'main' || github.ref_name == 'feat/distribuicao-portatil-v0.0.1' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1' || github.ref_name == 'feat/comparador-documentos-word')
+    if: (github.ref_name == 'main' || github.ref_name == 'feat/distribuicao-portatil-v0.0.1' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao')
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -123,7 +123,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$test failed" }
           }
       - name: Compare scan elapsed time against baseline
-        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-documentos-word') && matrix.shell == 'pwsh'
+        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao') && matrix.shell == 'pwsh'
         timeout-minutes: 6
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'bc-report-benchmark'
@@ -193,7 +193,7 @@ jobs:
           $lines | ForEach-Object { Write-Host $_ }
           $lines | Add-Content -Encoding utf8 $env:GITHUB_STEP_SUMMARY
       - name: Preserve synthetic WPF renders
-        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'feat/comparador-documentos-word') && matrix.shell == 'pwsh'
+        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao') && matrix.shell == 'pwsh'
         uses: actions/upload-artifact@v4
         with:
           name: viewer-dpi

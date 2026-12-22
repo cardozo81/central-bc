@@ -274,6 +274,7 @@
 
 <h2 id="revisao-humana">Revisar e investigar</h2>
 <h3 id="filtro-revisao">Prioridade de revisão e filtro Revisão</h3>
+<p>A lista mostra primeiro os resultados com revisão altamente necessária. Os demais mantêm a ordem original da comparação. Essa prioridade é aplicada ao conjunto filtrado antes de dividir a lista em páginas.</p>
 <div class="table-wrap"><table>
   <caption>Valores de Revisão e leitura de prioridade</caption>
   <thead><tr><th scope="col">Valor</th><th scope="col">Quando usar</th></tr></thead>
@@ -302,6 +303,8 @@
   <thead><tr><th scope="col">Ação</th><th scope="col">Conteúdo, recorte e condições</th></tr></thead>
   <tbody>
     <tr><th scope="row">Exportar ZIP</th><td>Disponível na sessão estável. Empacota HTML offline segmentado, <code>inventory.csv</code>, JSON e manifesto SHA-256. Aplica o recorte global a todas as páginas, incluindo filtro de revisão humana quando ativo. Os filtros locais de planilha, ZIP e diff não restringem o pacote. O progresso reporta construção, verificação e publicação. Ao concluir, o rodapé informa caminho, ID da sessão e SHA-256 externo do ZIP.</td></tr>
+    <tr><th scope="row">CSV · todos os resultados</th><td>Exporta todo o universo analisado na sessão, incluindo registros fora da página e diferenças ocultadas pelos filtros de apresentação.</td></tr>
+    <tr><th scope="row">CSV · filtros ativos</th><td>Exporta todas as páginas que correspondem aos filtros aplicados. O arquivo usa UTF-8 com BOM e ponto e vírgula, abre no Excel e inclui os caminhos A/B, o nome, a existência, a condição e a prioridade. Um lado sem caminho observado fica vazio. Um recorte vazio exporta só o cabeçalho.</td></tr>
     <tr><th scope="row">Exportar lista TXT</th><td>Exporta somente caminhos de registros completos em <strong>Arquivos diferentes</strong>, <strong>Somente A</strong> e <strong>Somente B</strong>, por todo o recorte aplicado. Em diagnóstico parcial, o TXT identifica a finalidade diagnóstica. O rodapé mostra destino e quantidade. Durante a ação, os filtros globais podem ficar desabilitados.</td></tr>
     <tr><th scope="row">Abrir pasta exportada</th><td>Habilita após a publicação de um ZIP válido naquela sessão. Abre a pasta no Explorer se o destino ainda passar pela validação. Use o caminho mostrado no rodapé para localizar outras exportações.</td></tr>
     <tr><th scope="row">Exportar log / Exportar log técnico</th><td>Gera TXT com tempos, limites efetivos e diagnósticos por arquivo, membro, lado ou motor quando disponíveis. No temporário, a pasta da sessão é sugerida no diálogo. Em RAM, escolha um destino autorizado fora das fontes. O log pode ser gravado em comparação estável ou em diagnóstico parcial e não inclui o diff integral.</td></tr>

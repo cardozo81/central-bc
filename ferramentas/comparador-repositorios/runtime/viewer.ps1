@@ -607,7 +607,7 @@ function Show-BcComparisonViewer {
       <Border Name="AdvancedPanel" VerticalAlignment="Top" Margin="0,3" MaxWidth="600" CornerRadius="5" Visibility="Collapsed" Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="1" Padding="4"><DockPanel><Button Name="CloseAdvanced" DockPanel.Dock="Top" HorizontalAlignment="Right" Content="Fechar" AutomationProperties.Name="Fechar filtros avançados"/><ScrollViewer Name="AdvancedFilterScroll" MaxHeight="110" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Arquivos • tipo" VerticalAlignment="Center"/><ComboBox Name="ContentKind" ToolTip="Tipo de conteúdo identificado na sessão, sem nova varredura." DisplayMemberPath="Label" SelectedValuePath="Key" AutomationProperties.Name="Tipo de conteúdo" Width="200" Margin="6,0"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="Pesquisa • campo e modo" VerticalAlignment="Center"/><ComboBox AutomationProperties.Name="Campo da pesquisa global" Name="SearchField" ToolTip="Pesquisar caminho completo ou apenas nome." Width="125" Margin="4,0"/><ComboBox AutomationProperties.Name="Modo da pesquisa global" Name="SearchMode" ToolTip="Modo de correspondência do texto no campo escolhido." Width="115" Margin="4,0"/></StackPanel><StackPanel Orientation="Horizontal"><CheckBox Name="CaseSensitive" ToolTip="Considerar diferenças entre letras maiúsculas e minúsculas." Content="Distinguir caixa" VerticalAlignment="Center" Margin="4,0"/><CheckBox Name="IncompleteOnly" ToolTip="Exibir somente registros com cobertura incompleta." Content="Cobertura: somente incompletas" VerticalAlignment="Center" Margin="6,0"/></StackPanel></WrapPanel></ScrollViewer></DockPanel></Border>
     </Popup>
     <Popup Name="ExportPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=ShowExports}" StaysOpen="False" AllowsTransparency="True">
-      <Border Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="1" CornerRadius="5" Padding="5"><StackPanel Name="ExportPanel" Background="{DynamicResource BcSurface}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1" Visibility="Collapsed"><TextBlock Text="Exportações da sessão" FontWeight="SemiBold" Margin="6,4"/><Button Name="Export" Content="Exportar ZIP" AutomationProperties.Name="Exportar ZIP"/><Button Name="ExportList" Content="Exportar lista TXT" AutomationProperties.Name="Exportar lista TXT"/><Button Name="OpenExport" Content="Abrir pasta exportada" IsEnabled="False" AutomationProperties.Name="Abrir pasta exportada"/></StackPanel></Border>
+      <Border Background="{DynamicResource BcSurface}" BorderBrush="{DynamicResource BcDivider}" BorderThickness="1" CornerRadius="5" Padding="5"><StackPanel Name="ExportPanel" Background="{DynamicResource BcSurface}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1" Visibility="Collapsed"><TextBlock Text="Exportações da sessão" FontWeight="SemiBold" Margin="6,4"/><Button Name="Export" Content="Exportar ZIP" AutomationProperties.Name="Exportar ZIP"/><Button Name="ExportCsvAll" Content="CSV · todos os resultados"/><Button Name="ExportCsvFiltered" Content="CSV · filtros ativos"/><Button Name="ExportList" Content="Exportar lista TXT" AutomationProperties.Name="Exportar lista TXT"/><Button Name="OpenExport" Content="Abrir pasta exportada" IsEnabled="False" AutomationProperties.Name="Abrir pasta exportada"/></StackPanel></Border>
     </Popup>
     <Grid Panel.ZIndex="5" Visibility="{Binding Visibility,ElementName=FilterBar}">
 
@@ -622,7 +622,7 @@ function Show-BcComparisonViewer {
     $window.Title += ' · ' + (Get-BcVersionLabel)
     Set-BcViewerTheme $window $false
     $controls=@{}
-    foreach($name in @('Roots','Summary','Category','ContentKind','Query','Apply','Status','Previous','Next','PageInfo','Files','Selected','Sections','Mode','DiffPrev','DiffNext','DiffInfo','Split','Unified','Raw','RawTab','RawSource','RawPrev','RawNext','RawPage','RawGo','RawInfo','Export','BrowseRoot','BrowseUp','Directory','FolderMode','ChangePrev','ChangeNext','Folders','Overview','Members','MemberEvidence','MembersTab','MemberQuery','MemberCondition','MemberApply','MemberPrev','MemberNext','MemberInfo','DiffQuery','DiffFind','FilterHighlights','FoldContext','CopyLine','IncompleteOnly','IncompleteDiagnostics','SessionNotice','StructureTab','Structure','EvidenceTabs','OverviewTab','ConfirmedMatchesTab','ConfirmedMatches','ConfirmedMatchesNotice','MatchesPrev','MatchesNext','MatchesPage','NoDiff','UuidTab','UuidQuery','UuidSide','UuidResolution','UuidApply','UuidPrev','UuidNext','UuidInfo','UuidRows','OpenExport','PackageFilter','ReviewFilter','InvestigationFilterPanel','InvestigationFilter','SearchField','SearchMode','CaseSensitive','ClearFilters','ExportList','WorkbookTab','WorkbookNotice','WorkbookSource','WorkbookSheet','WorkbookCategory','WorkbookCondition','WorkbookSearchMode','WorkbookQuery','WorkbookApply','WorkbookCellEvidence','WorkbookPrev','WorkbookNext','WorkbookInfo','WorkbookRows','ToggleSidebar','ToggleFocus','HeaderDetails','GlobalFilters','FileColumn','DividerColumn','EvidenceColumn','NavigationPanel','PanelDivider','EvidencePanel','WrapLines','ZoomOut','ZoomReset','ZoomIn','FilterBar','FilterInfo','ReviewNotice','ReviewInfo','SectionPrev','SectionNext','SectionPosition','MarkReviewed','ImageTab','ImageSource','ImageNotice','ImageLabelA','ImageLabelB','ImagePropertiesA','ImagePropertiesB','ImageWarningA','ImageWarningB','ImageA','ImageB','ThemeToggle','ToggleListWide','ColumnChooser','FitColumns','ShowAdvanced','AdvancedPanel','ShowExports','ExportPanel','FolderTreePanel','DiffToolbar','DiffTab','MemberContext','MemberOpenDiff','EvidenceFontPanel','MemberPreviousItem','MemberNextItem','MemberOpenWorkbook','MemberOpenImage','MemberOpenPackage','MemberBackPackage')){
+    foreach($name in @('Roots','Summary','Category','ContentKind','Query','Apply','Status','Previous','Next','PageInfo','Files','Selected','Sections','Mode','DiffPrev','DiffNext','DiffInfo','Split','Unified','Raw','RawTab','RawSource','RawPrev','RawNext','RawPage','RawGo','RawInfo','Export','BrowseRoot','BrowseUp','Directory','FolderMode','ChangePrev','ChangeNext','Folders','Overview','Members','MemberEvidence','MembersTab','MemberQuery','MemberCondition','MemberApply','MemberPrev','MemberNext','MemberInfo','DiffQuery','DiffFind','FilterHighlights','FoldContext','CopyLine','IncompleteOnly','IncompleteDiagnostics','SessionNotice','StructureTab','Structure','EvidenceTabs','OverviewTab','ConfirmedMatchesTab','ConfirmedMatches','ConfirmedMatchesNotice','MatchesPrev','MatchesNext','MatchesPage','NoDiff','UuidTab','UuidQuery','UuidSide','UuidResolution','UuidApply','UuidPrev','UuidNext','UuidInfo','UuidRows','OpenExport','PackageFilter','ReviewFilter','InvestigationFilterPanel','InvestigationFilter','SearchField','SearchMode','CaseSensitive','ClearFilters','ExportList','ExportCsvAll','ExportCsvFiltered','WorkbookTab','WorkbookNotice','WorkbookSource','WorkbookSheet','WorkbookCategory','WorkbookCondition','WorkbookSearchMode','WorkbookQuery','WorkbookApply','WorkbookCellEvidence','WorkbookPrev','WorkbookNext','WorkbookInfo','WorkbookRows','ToggleSidebar','ToggleFocus','HeaderDetails','GlobalFilters','FileColumn','DividerColumn','EvidenceColumn','NavigationPanel','PanelDivider','EvidencePanel','WrapLines','ZoomOut','ZoomReset','ZoomIn','FilterBar','FilterInfo','ReviewNotice','ReviewInfo','SectionPrev','SectionNext','SectionPosition','MarkReviewed','ImageTab','ImageSource','ImageNotice','ImageLabelA','ImageLabelB','ImagePropertiesA','ImagePropertiesB','ImageWarningA','ImageWarningB','ImageA','ImageB','ThemeToggle','ToggleListWide','ColumnChooser','FitColumns','ShowAdvanced','AdvancedPanel','ShowExports','ExportPanel','FolderTreePanel','DiffToolbar','DiffTab','MemberContext','MemberOpenDiff','EvidenceFontPanel','MemberPreviousItem','MemberNextItem','MemberOpenWorkbook','MemberOpenImage','MemberOpenPackage','MemberBackPackage')){
         $controls[$name]=$window.FindName($name)
         if($null -eq $controls[$name]){throw "Missing viewer control: $name"}
     }
@@ -1526,9 +1526,9 @@ function Show-BcComparisonViewer {
         [void]$filter.Remove('ReviewedIds')
         if($filter.HumanReview){$filter.ReviewedIds=[Collections.Generic.HashSet[int]]::new($state.reviewedFiles)}
         $page=if($filter.HumanReview){
-            Get-BcPresentationPage $Session @filter -IncludeHumanReviewCounts -Offset $state.offset -Limit $state.limit
+            Get-BcPresentationPage $Session @filter -PrioritizeReview -IncludeHumanReviewCounts -Offset $state.offset -Limit $state.limit
         }else{
-            Get-BcPresentationPage $Session @filter -ReviewedIds $state.reviewedFiles -IncludeHumanReviewCounts -Offset $state.offset -Limit $state.limit
+            Get-BcPresentationPage $Session @filter -PrioritizeReview -ReviewedIds $state.reviewedFiles -IncludeHumanReviewCounts -Offset $state.offset -Limit $state.limit
         }
         if($KeepRecordId -and $state.offset -ge $page.total -and $state.offset -gt 0){
             $state.offset=[Math]::Max(0,$state.offset-$state.limit)
@@ -1978,28 +1978,36 @@ function Show-BcComparisonViewer {
             $state.offset=0;Update-BcViewerList
         }catch{$controls.Status.Text=$_.Exception.Message}
     })
-    $controls.ExportList.Add_Click({
+    $exportListing={
+        param($sender,$eventArgs)
+        $csv=$sender -ne $controls.ExportList
+        $format=if($csv){'CSV'}else{'TXT'}
         $exportPopup.IsOpen=$false
         if($state.exportListBusy){return}
         $wasEnabled=$controls.GlobalFilters.IsEnabled
         try{
-            $filter=$state.appliedFilter.Clone()
-            $scope=(Get-BcExportFilterSummary $filter $state.total)+' TXT: somente registros completos das condições Arquivos diferentes/Somente A/Somente B; demais itens não são incluídos.'
-            $selection=if($EngineeringExportSelection){& $EngineeringExportSelection $scope}else{Show-BcDirectorySelection -Mode Export -ExportFormat TXT -ExportSummary $scope -RootA $Session.initial.rootA -RootB $Session.initial.rootB -Owner $window}
+            $all=$sender -eq $controls.ExportCsvAll
+            $filter=if($all){@{}}else{$state.appliedFilter.Clone()}
+            $scope=if($all){Get-BcExportFilterSummary $null $Session.store.Count}else{Get-BcExportFilterSummary $filter $state.total}
+            if(-not $csv){$scope+=' TXT: somente registros completos das condições Arquivos diferentes/Somente A/Somente B; demais itens não são incluídos.'}
+            $selection=if($EngineeringExportSelection){& $EngineeringExportSelection $scope}else{Show-BcDirectorySelection -Mode Export -ExportFormat $format -ExportSummary $scope -RootA $Session.initial.rootA -RootB $Session.initial.rootB -Owner $window}
             if($null -eq $selection){return}
             $state.exportListBusy=$true;$controls.GlobalFilters.IsEnabled=$false
-            $worker=Start-BcListExportWorker -Session $Session -Directory $selection.Directory -Filter $filter
+            $worker=Start-BcListExportWorker -Session $Session -Directory $selection.Directory -Filter $filter -Csv:$csv
             $owner=if($window.IsVisible){$window}else{$null}
-            $result=Show-BcWorkerProgress -Worker $worker -Title 'Exportação TXT em execução' -InitialMessage 'Preparando lista filtrada...' -Owner $owner
-            if($result.status -ceq 'ListExported'){$controls.Status.Text='TXT exportado: '+$result.path+' | Arquivos: '+$result.records}
-            else{$controls.Status.Text='Exportação TXT não concluída: '+(Get-BcPresentationLabel $result.status)+' | '+$result.diagnostic}
-        }catch{$controls.Status.Text='Falha na exportação TXT: '+$_.Exception.Message}
+            $result=Show-BcWorkerProgress -Worker $worker -Title ('Exportação '+$format+' em execução') -InitialMessage 'Preparando lista...' -Owner $owner
+            if($result.status -ceq 'ListExported'){$controls.Status.Text=($format+' exportado: ')+$result.path+' | Arquivos: '+$result.records}
+            else{$controls.Status.Text=('Exportação '+$format+' não concluída: ')+(Get-BcPresentationLabel $result.status)+' | '+$result.diagnostic}
+        }catch{$controls.Status.Text=('Falha na exportação '+$format+': ')+$_.Exception.Message}
         finally{
             $state.exportListBusy=$false;$controls.GlobalFilters.IsEnabled=$wasEnabled
             Update-BcFilterInfo
             if($window.IsVisible){[void]$controls.Apply.Focus()}
         }
-    })
+    }
+    foreach($action in @($controls.ExportList,$controls.ExportCsvAll,$controls.ExportCsvFiltered)){
+        $action.Add_Click($exportListing)
+    }
     $controls.Previous.Add_Click({try{$state.offset=[Math]::Max(0,$state.offset-$state.limit);Update-BcViewerList -UseAppliedFilter}catch{$controls.Status.Text=$_.Exception.Message}})
     $controls.Next.Add_Click({try{if(($state.offset+$state.limit) -lt $state.total){$state.offset+=$state.limit;Update-BcViewerList -UseAppliedFilter}}catch{$controls.Status.Text=$_.Exception.Message}})
     function Assert-BcImageDimensions([int]$Width,[int]$Height){

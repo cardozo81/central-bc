@@ -125,7 +125,7 @@ function Show-BcDirectorySelection {
     param([Parameter(Mandatory)][ValidateSet('Compare','Export')][string]$Mode,
         [string]$RootA,[string]$RootB,[hashtable]$Limits=@{},$Owner,
         [hashtable]$PreviousSelection,[switch]$LockEvidenceLimit,
-        [scriptblock]$EngineeringInteractionTest,[string]$ExportSummary,[ValidateSet('ZIP','TXT')][string]$ExportFormat='ZIP')
+        [scriptblock]$EngineeringInteractionTest,[string]$ExportSummary,[ValidateSet('ZIP','TXT','CSV')][string]$ExportFormat='ZIP')
     if([Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::STA){throw 'WPF requer uma sessão STA.'}
     Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
     $xaml=@'

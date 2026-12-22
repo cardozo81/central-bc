@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $runtime=Join-Path $PSScriptRoot '../runtime'
 . (Join-Path $runtime 'compiler-options.ps1')
 $compilerOptions=Get-BcRuntimeCompilerOptions
@@ -606,6 +606,15 @@ try{
     New-FixtureZip (Join-Path $b 'external-dtd.zip') @((Entry 'Definition_X.xml' '<!DOCTYPE Product SYSTEM "file:///C:/not-read"><Product name="B" modelType="api"/>'))
     $external=Compare-Fixture 'external-dtd.zip'
     Assert-True ($external.status -ceq 'ObservedInternalBytes' -and $external.definitionB.status -ceq 'Recognized' -and $external.definitionB.doctypeIgnored -and $external.definitionB.metadata.name -ceq 'B' -and $external.xmlStructure.status -ceq 'Different') 'Comparator-only external DOCTYPE fallback preserves Definition metadata'
+    foreach($sample in @(
+        @{name='lowercase-stream.zip';xml=('<product name="P" modelType="api"><Unknown>'+('x'*1048576)+'</Unknown></product>')},
+        @{name='lowercase-doctype.zip';xml='<!DOCTYPE product SYSTEM "file:///C:/not-read"><product name="P" modelType="api"/>'}
+    )){
+        New-FixtureZip (Join-Path $a $sample.name) @((Entry 'Definition_X.xml' '<Product name="P" modelType="api"/>'))
+        New-FixtureZip (Join-Path $b $sample.name) @((Entry 'Definition_X.xml' $sample.xml))
+        $caseResult=Compare-Fixture $sample.name
+        Assert-True ($caseResult.definitionA.status -ceq 'Recognized' -and $caseResult.definitionB.status -ceq 'Inconclusive') ('Case-sensitive Product root: '+$sample.name)
+    }
     $smallBudget=Compare-Fixture 'definition.zip' 1000000 1000000 @{MaxResultRows=1}
     Assert-True ($smallBudget.status -ceq 'Partial' -and $smallBudget.memberCoverage -ceq 'VerifiedAllMembers' -and $smallBudget.xmlStructure.status -ceq 'Inconclusive' -and $smallBudget.nodeInventoryPolicy -ceq 'IndependentObservedSides') 'Main structural budget fail-closed'
     Assert-True ($smallBudget.definitionB.independentNodes.Count -eq $smallBudget.definitionB.inventory.nodeCount) 'Full B inventory retained without incomplete delta'

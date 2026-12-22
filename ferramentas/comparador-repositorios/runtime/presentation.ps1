@@ -130,7 +130,7 @@ function Get-BcPresentationPage {
           [ValidateRange(0,1000000)][int]$Offset=0,[ValidateRange(1,500)][int]$Limit=100,[switch]$IncompleteOnly,
           [string]$PackageCondition,[string]$ReviewPriority,[ValidateSet('','Match','NoMatch','Indeterminate','NotApplicable')][string]$ScanInvestigation,[switch]$FolderOnly,[string]$Directory='',[switch]$NameOnly,
           [ValidateSet('Contains','Exact','Starts','Ends')][string]$SearchMode='Contains',[switch]$CaseSensitive,
-          [ValidateSet('','Pending','Reviewed')][string]$HumanReview,[Collections.Generic.ISet[int]]$ReviewedIds,[switch]$IncludeHumanReviewCounts)
+          [ValidateSet('','Pending','Reviewed')][string]$HumanReview,[Collections.Generic.ISet[int]]$ReviewedIds,[switch]$IncludeHumanReviewCounts,[switch]$PrioritizeReview)
     Assert-BcReadablePresentationSession $Session
     $reviewCounts=$null
     if($IncludeHumanReviewCounts -or $HumanReview){
@@ -138,7 +138,7 @@ function Get-BcPresentationPage {
         $total=$reviewCounts[0]
     }else{$total=$Session.store.QueryCount($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$ReviewPriority,$ScanInvestigation)}
     [pscustomobject]@{sessionId=$Session.id;total=$total;offset=$Offset;limit=$Limit;reviewCounts=$reviewCounts;
-        rows=@($Session.store.QueryPage($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$Offset,$Limit,$ReviewPriority,$ScanInvestigation,$HumanReview,$ReviewedIds))}
+        rows=@($Session.store.QueryList($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$Offset,$Limit,$ReviewPriority,$ScanInvestigation,$HumanReview,$ReviewedIds,[bool]$PrioritizeReview,[Threading.CancellationToken]::None))}
 }
 # Shared coverage label; never imply that complete scope means a successful full analysis.
 function Get-BcExecutedScanCoverageText($Session){
