@@ -35,7 +35,7 @@ function New-BcPerformanceReport([Parameter(Mandatory)]$Session){
             Time {ConvertTo-BcReportDuration $Value}
             Count {([decimal]$Value).ToString('N0',$culture)}
             Ratio {([decimal]$Value).ToString('N2',$culture)}
-            Date {([datetime]$Value).ToUniversalTime().ToString('dd/MM/yyyy HH:mm:ss.fff',$culture)+' UTC'}
+            Date {Format-BcPresentationTimestamp $Value -Milliseconds}
             default {[string]$Value}
         }
     }

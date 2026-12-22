@@ -1,4 +1,22 @@
 ﻿# Read-only projections of the official evidence store. No source access.
+$bcPresentationTimeZoneId=if([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT){'E. South America Standard Time'}else{'America/Sao_Paulo'}
+$script:BcPresentationTimeZone=[TimeZoneInfo]::FindSystemTimeZoneById($bcPresentationTimeZoneId)
+function Format-BcPresentationTimestamp($Value,[switch]$Milliseconds){
+    if($null -eq $Value -or [string]::IsNullOrWhiteSpace([string]$Value)){return 'indisponível'}
+    $culture=[Globalization.CultureInfo]::InvariantCulture
+    if($Value -is [DateTimeOffset]){$instant=$Value}
+    elseif($Value -is [DateTime]){
+        if($Value.Kind -eq [DateTimeKind]::Unspecified){$Value=[DateTime]::SpecifyKind($Value,[DateTimeKind]::Utc)}
+        $instant=[DateTimeOffset]::new($Value)
+    }else{
+        $instant=[DateTimeOffset]::MinValue
+        if(-not [DateTimeOffset]::TryParse([string]$Value,$culture,[Globalization.DateTimeStyles]::AssumeUniversal,[ref]$instant)){return [string]$Value}
+    }
+    $local=[TimeZoneInfo]::ConvertTime($instant,$script:BcPresentationTimeZone)
+    $pattern=if($Milliseconds){"dd/MM/yyyy HH:mm:ss.fff 'UTC'zzz"}else{"dd/MM/yyyy HH:mm:ss 'UTC'zzz"}
+    $local.ToString($pattern,$culture)
+}
+
 # Human-facing labels only. Unknown values remain literal; no contract rewriting.
 function Get-BcPresentationLabel {
     param([AllowNull()][AllowEmptyString()][string]$Value)
@@ -1859,11 +1877,11 @@ function Export-BcIncompleteDiagnosticLog {
     try{
         $writer=[IO.StreamWriter]::new($staging,[Text.UTF8Encoding]::new($true,$true),65536,$true)
         $writer.WriteLine('Central BC | Log técnico de execução | NÃO certifica comparação')
-        $writer.WriteLine('Sessão: '+$Session.id+' | UTC: '+[DateTime]::UtcNow.ToString('o'))
+        $writer.WriteLine('Sessão: '+$Session.id+' | Log gerado em: '+(Format-BcPresentationTimestamp ([DateTimeOffset]::UtcNow) -Milliseconds))
         $writer.WriteLine('Contém caminhos relativos e mensagens técnicas; revisar antes de compartilhar.')
         $writer.WriteLine('Runtime: '+(ConvertTo-Json -InputObject $Session.initial.runtimeIdentity -Compress -Depth 10))
         $writer.WriteLine('Host: '+$Session.initial.hostVersion+' | SO: '+[Environment]::OSVersion.VersionString+' | processo 64 bits: '+[Environment]::Is64BitProcess)
-        $writer.WriteLine('Estado: '+$Session.status+' | início UTC: '+$Session.initial.startedUtc+' | conclusão UTC: '+$Session.final.finishedUtc)
+        $writer.WriteLine('Estado: '+$Session.status+' | Início: '+(Format-BcPresentationTimestamp $Session.initial.startedUtc -Milliseconds)+' | Conclusão: '+(Format-BcPresentationTimestamp $Session.final.finishedUtc -Milliseconds))
         $writer.WriteLine('CPU lógica: '+$Session.initial.processorCount+' | memória física disponível no início (bytes; -1 indisponível): '+$Session.initial.availablePhysicalBytes)
         $writer.WriteLine('Itens analisados: '+$Session.observedCount+' | pares revalidados: '+$Session.final.revalidatedPairs+' | arquivos revalidados: '+$Session.final.revalidatedFiles)
         $writer.WriteLine('Contagens: '+(ConvertTo-Json -InputObject $Session.counts -Compress -Depth 4))

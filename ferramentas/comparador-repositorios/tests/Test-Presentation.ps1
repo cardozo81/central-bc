@@ -6,6 +6,10 @@ if($prepared.status -cne 'PreparedExperimental'){throw 'Runtime preparation'}
 . (Join-Path $runtime 'bundle-export.ps1')
 . (Join-Path $runtime 'performance-report.ps1')
 function Assert-True($condition,[string]$message){if(-not $condition){throw $message}}
+Assert-True ((Format-BcPresentationTimestamp '2026-12-22T01:28:32.125Z' -Milliseconds) -ceq '21/12/2026 22:28:32.125 UTC-03:00') 'São Paulo date crosses midnight independently of the host zone'
+Assert-True ((Format-BcPresentationTimestamp ([DateTime]::new(2026,12,22,10,28,32,[DateTimeKind]::Utc))) -ceq '22/12/2026 07:28:32 UTC-03:00') 'Typed UTC timestamp is converted without losing its kind'
+Assert-True ((Format-BcPresentationTimestamp '2018-12-22T10:28:32+01:00') -ceq '22/12/2018 07:28:32 UTC-02:00') 'São Paulo historical daylight saving preserves the actual offset'
+Assert-True ((Format-BcPresentationTimestamp $null) -ceq 'indisponível') 'Missing timestamp stays unavailable'
 # Independent pre-optimization assembly of both HTML views.
 function New-BcLegacyBundleDiffHtmlForTest($Page,$SplitPage){
     $split=[Text.StringBuilder]::new();$unified=[Text.StringBuilder]::new()
@@ -82,6 +86,8 @@ try{
     Assert-True ((ConvertTo-BcReportBytes 1536) -ceq '1,50 KiB' -and (ConvertTo-BcReportBytes $null) -ceq 'N/D' -and (ConvertTo-BcReportDuration 1625) -ceq '1,625 s') 'Presentation formatting'
     $report=New-BcPerformanceReport $session
     Assert-True ($report.Contains($session.id) -and -not $report.Contains($root) -and -not $report.Contains($left.Trim())) 'Report masks paths and does not disclose evidence'
+    Assert-True ($report.Contains((Format-BcPresentationTimestamp $session.final.sessionClock.startedUtc -Milliseconds)) -and
+        $report.Contains((Format-BcPresentationTimestamp $session.final.sessionClock.finishedUtc -Milliseconds))) 'Performance report uses São Paulo timestamps'
     $reportDir=Join-Path $root 'performance'
     [void][IO.Directory]::CreateDirectory($reportDir)
     $published=Export-BcPerformanceReport $session $reportDir $report

@@ -329,6 +329,7 @@ try{
     $suffix=-join @(13..24|ForEach-Object {"common-$_"+[char]10})
     [IO.File]::WriteAllText((Join-Path $a 'sample.skye'),($prefix+'before'+[char]10+$suffix))
     [IO.File]::WriteAllText((Join-Path $b 'sample.skye'),($prefix+'after'+[char]10+$suffix))
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $a 'sample.skye'),[DateTime]::new(2026,12,22,10,28,32,[DateTimeKind]::Utc))
     # Exercise the actual modal progress path (not just the worker or XAML).
     # Synthetic files only; no interaction, clipboard, or real repositories.
     $controller=New-BcCurrentComparisonController
@@ -414,16 +415,30 @@ try{
         $zipColumn.Visibility='Collapsed'
         $controls.ColumnChooser.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $columnsMenu=$controls.ColumnChooser.ContextMenu
+        $corrColumn=@($controls.Files.Columns|Where-Object Header -ceq 'Corr.')[0]
+        $corrOption=@($columnsMenu.Items|Where-Object Header -ceq 'Corr.')[0]
+        Assert-True ($corrColumn.Visibility -eq 'Collapsed' -and $corrOption.IsCheckable -and -not $corrOption.IsChecked) 'Corr. is optional and initially hidden'
+        $corrOption.IsChecked=$true
+        $corrOption.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+        Assert-True ($corrColumn.Visibility -eq 'Visible') 'Corr. can be shown from the column chooser'
         $restore=@($columnsMenu.Items|Where-Object Header -ceq 'Restaurar padrão visual')[0]
         $restore.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
         $columnsMenu.IsOpen=$false
         for($index=0;$index -lt $controls.Files.Columns.Count;$index++){
             Assert-True ($controls.Files.Columns[$index].DisplayIndex -eq $index) 'Visual reset restores valid declarative column order'
         }
-        Assert-True ($pathColumn.Width.Equals($pathWidth) -and $zipColumn.Visibility -eq 'Visible' -and $controls.Status.Text.Contains('restaurado')) 'Visual reset restores width and stays in result window'
+        Assert-True ($pathColumn.Width.Equals($pathWidth) -and $zipColumn.Visibility -eq 'Visible' -and $corrColumn.Visibility -eq 'Collapsed' -and
+            $controls.Status.Text.Contains('restaurado')) 'Visual reset restores width and default visibility'
         $window.FindName('ExportSessionLog').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $logs=@(Get-ChildItem -LiteralPath $logDirectory -File)
         Assert-True ($logs.Count -eq 1 -and $controls.Status.Text.Contains($logs[0].FullName) -and [IO.File]::ReadAllText($logs[0].FullName).Contains($session.id)) ('Log click saves technical log in chosen directory: '+$controls.Status.Text)
+        $logText=[IO.File]::ReadAllText($logs[0].FullName)
+        Assert-True ($logText -match 'Log gerado em: \d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}\.\d{3} UTC-03:00' -and
+            $logText.Contains('Início: '+(Format-BcPresentationTimestamp $session.initial.startedUtc -Milliseconds)) -and
+            $logText.Contains('Conclusão: '+(Format-BcPresentationTimestamp $session.final.finishedUtc -Milliseconds))) 'Log uses São Paulo for generation and session timestamps'
+        $sessionTimes=$window.FindName('SessionTimes').Text
+        Assert-True ($sessionTimes.Contains((Format-BcPresentationTimestamp $session.initial.startedUtc)) -and
+            $sessionTimes.Contains((Format-BcPresentationTimestamp $session.final.finishedUtc))) 'Viewer session timestamps use São Paulo'
         $controls.FolderMode.IsChecked=$true
         $controls.FolderMode.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         $controls.SearchField.SelectedIndex=1;$controls.SearchMode.SelectedIndex=1;$controls.Query.Text='sample.skye'
@@ -450,6 +465,7 @@ try{
         $textB=[Windows.Documents.TextRange]::new($metadataB.Document.ContentStart,$metadataB.Document.ContentEnd).Text
         Assert-True ($textA.Contains('Pasta: ') -and $textB.Contains('Pasta: ') -and $textB.Contains('SHA-256:') -and
             -not $textA.Contains('sample.skye') -and -not $textB.Contains('sample.skye')) 'Bilateral fields display folders and hashes without repeating filenames'
+        Assert-True ($textA.Contains('Modificado em: 22/12/2026 07:28:32 UTC-03:00')) 'Metadata file timestamp uses São Paulo'
         $themeClick=[Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)
         $preserved=$controls.Files.SelectedItem
         $controls.ThemeToggle.RaiseEvent($themeClick)
