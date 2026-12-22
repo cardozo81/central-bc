@@ -1,6 +1,6 @@
 ﻿# WordprocessingML evidence. Reuses the verified OPC package reader used by Excel.
 function Test-BcWordPath([string]$Path) {
-    [IO.Path]::GetExtension($Path) -iin @('.doc','.docx')
+    $Path.EndsWith('.doc',[StringComparison]::OrdinalIgnoreCase) -or $Path.EndsWith('.docx',[StringComparison]::OrdinalIgnoreCase)
 }
 function New-BcWordLimits {
     @{MaxZipEntries=4096;MaxZipEntryBytes=16MB;MaxZipTotalBytes=64MB;MaxXmlBytes=8MB;MaxXmlCharacters=8MB;ZipBudget=@{entriesA=4096;entriesB=4096;bytesA=96MB;bytesB=96MB}}
@@ -1238,7 +1238,10 @@ function Get-BcWordSourceEvidence($Session,$Source,[Threading.CancellationToken]
             $bytes[$side]=Read-BcWordMemberChain $outer $Source.chain $side $limits $Token
         }catch{$Token.ThrowIfCancellationRequested();$errors.Add($side+': '+$_.Exception.Message)}
     }
-    $result=Compare-BcCapturedWord -A $bytes.A -B $bytes.B -HasA $hasA -HasB $hasB -Format ([IO.Path]::GetExtension($Source.label).TrimStart('.')) -Token $Token
+    # The display label can include " > " separators that are invalid path characters on .NET Framework.
+    $name=if($Source.chain.Count){[string]$Source.chain[-1]}else{[string]$Source.label}
+    $format=if($name.EndsWith('.doc',[StringComparison]::OrdinalIgnoreCase)){'doc'}else{'docx'}
+    $result=Compare-BcCapturedWord -A $bytes.A -B $bytes.B -HasA $hasA -HasB $hasB -Format $format -Token $Token
     $result.diagnostics+=@($errors.ToArray())
     $result
 }

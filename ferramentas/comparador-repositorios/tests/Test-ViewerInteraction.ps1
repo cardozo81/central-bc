@@ -1126,8 +1126,10 @@ try{
     [IO.File]::WriteAllBytes((Join-Path $wordB 'grupo.doc'),(New-LegacyDocFixture -Text 'Grupo' -GroupScale 1 -GroupRotation 90))
     [IO.File]::WriteAllBytes((Join-Path $wordA 'nota.doc'),(New-LegacyDocFixture -Text 'Contrato' -Note 'Referência A'))
     [IO.File]::WriteAllBytes((Join-Path $wordB 'nota.doc'),(New-LegacyDocFixture -Text 'Contrato' -Note 'Referência B'))
-    [IO.File]::WriteAllBytes((Join-Path $wordA 'membros.zip'),(New-WordFixtureZip @{'interno.zip'=(New-WordFixtureZip @{'alteracao.docx'=(New-WordFixture -Text 'Antes')})}))
-    [IO.File]::WriteAllBytes((Join-Path $wordB 'membros.zip'),(New-WordFixtureZip @{'interno.zip'=(New-WordFixtureZip @{'alteracao.docx'=(New-WordFixture -Text 'Depois')})}))
+    [IO.File]::WriteAllBytes((Join-Path $wordA 'membros.zip'),(New-WordFixtureZip @{'interno.zip'=(New-WordFixtureZip @{
+        'alteracao.docx'=(New-WordFixture -Text 'Antes');'termo.doc'=(New-LegacyDocFixture -Text 'Contrato antigo')})}))
+    [IO.File]::WriteAllBytes((Join-Path $wordB 'membros.zip'),(New-WordFixtureZip @{'interno.zip'=(New-WordFixtureZip @{
+        'alteracao.docx'=(New-WordFixture -Text 'Depois');'termo.doc'=(New-LegacyDocFixture -Text 'Contrato novo')})}))
     [IO.File]::WriteAllBytes((Join-Path $wordA 'misto.zip'),(New-WordFixtureZip @{'alteracao.docx'=(New-WordFixture -Text 'Antes');'leia.txt'='Linha original'}))
     [IO.File]::WriteAllBytes((Join-Path $wordB 'misto.zip'),(New-WordFixtureZip @{'alteracao.docx'=(New-WordFixture -Text 'Depois');'leia.txt'='Linha editada'}))
     $wordSession=New-BcComparisonSession -A $wordA -B $wordB
@@ -1188,6 +1190,8 @@ try{
             }
             Assert-True ($viewControls.WordDiffRows.Items.Count -eq 1) ('Diff do membro Word: '+$viewControls.WordDiffInfo.Text+' | '+$viewControls.Status.Text+' | painel '+$viewControls.WordDiffPanel.Visibility)
             Assert-BcWordComparedText $viewWindow $viewControls.WordDiffRows 'Antes' 'Depois'
+            $viewControls.WordDiffSource.SelectedItem=@($viewControls.WordDiffSource.Items|Where-Object label -like '*termo.doc')[0]
+            Assert-BcWordComparedText $viewWindow $viewControls.WordDiffRows 'Contrato antigo' 'Contrato novo'
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'misto.zip')[0]
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
             Assert-True ($viewControls.WordDiffToggle.Visibility -eq 'Visible' -and $viewControls.DiffNativeContent.Visibility -eq 'Visible' -and $viewControls.Sections.SelectedItem.memberPath -ceq 'leia.txt') 'Mixed ZIP opens its plain-text section by default'
