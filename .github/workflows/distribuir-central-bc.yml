@@ -49,11 +49,8 @@ jobs:
                 jq -e '[.jobs[] | select(.conclusion == "success") | .name] | contains(["portal","precision (powershell)","precision (pwsh)"])'
             fi
           done
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12.9'
-      - run: python distribuicao/test-release.py
-      - run: python distribuicao/build-package.py . dist extracted "$SOURCE_SHA"
+      - run: python3 distribuicao/test-release.py
+      - run: python3 distribuicao/build-package.py . dist extracted "$SOURCE_SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: Central-BC-v0.0.1
@@ -116,4 +113,4 @@ jobs:
       - name: Publicar pré-release autorizada
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python distribuicao/release.py dist "$SOURCE_SHA"
+        run: python3 distribuicao/release.py dist "$SOURCE_SHA"
