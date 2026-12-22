@@ -2534,6 +2534,7 @@ function Show-BcComparisonViewer {
                 elseif($controls.ConfirmedMatchesTab.Visibility -eq 'Visible' -and ($view.detail.package.scanInvestigationDecision -ceq 'Match' -or $view.detail.package.scanVersion.change -ceq 'Changed')){$controls.EvidenceTabs.SelectedItem=$controls.ConfirmedMatchesTab}
                 elseif($books.Count){$controls.EvidenceTabs.SelectedItem=$controls.WorkbookTab}
                 elseif($controls.ImageTab.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.ImageTab}
+                elseif($controls.WordDiffPanel.Visibility -eq 'Visible'){$controls.EvidenceTabs.SelectedItem=$controls.DiffTab}
                 else{$controls.EvidenceTabs.SelectedItem=$controls.OverviewTab}
             }
             $phase='DiffPage'

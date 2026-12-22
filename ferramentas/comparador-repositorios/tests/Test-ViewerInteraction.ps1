@@ -1137,7 +1137,8 @@ try{
         Show-BcComparisonViewer $wordSession -EngineeringExportSelection { @{Directory=$wordDestination} } -EngineeringInteractionTest {
             param($viewWindow,$viewControls)
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'proposta.docx')[0]
-            Assert-True ($viewControls.WordTab.Visibility -eq 'Visible' -and $null -eq $viewControls.WordRows.ItemsSource) 'Word tab available with lazy evidence'
+            Assert-True ($viewControls.EvidenceTabs.SelectedItem -eq $viewControls.DiffTab -and $viewControls.WordDiffRows.Items.Count -eq 1 -and
+                $viewControls.WordTab.Visibility -eq 'Visible' -and $null -eq $viewControls.WordRows.ItemsSource) 'DOCX opens its text diff by default and defers the detailed projection'
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
             Assert-True ($viewControls.WordRows.Items.Count -eq 2) ('Both Word dimensions: '+$viewControls.WordInfo.Text)
             Assert-True (($viewControls.WordRows.Items[0].displayB.text -join '') -ceq 'Prazo de 24 meses') 'Inline projection preserves visible source text'
@@ -1174,15 +1175,14 @@ try{
             $reports=@(Get-ChildItem -LiteralPath $wordDestination -Filter 'documento-word-*.txt'|ForEach-Object {[IO.File]::ReadAllText($_.FullName)}|Where-Object {$_ -match 'termo[.]doc'})
             Assert-True ($reports.Count -eq 2 -and @($reports|Where-Object {$_ -match 'Prazo de 24 meses'}).Count -eq 1) 'DOC full and filtered exports'
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'nota.doc')[0]
-            Assert-True ($null -eq $viewControls.WordDiffRows.ItemsSource) 'Word text diff still defers document extraction'
-            $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
+            Assert-True ($viewControls.EvidenceTabs.SelectedItem -eq $viewControls.DiffTab) 'DOC opens its text diff by default'
             Assert-True ($viewControls.WordDiffPanel.Visibility -eq 'Visible' -and $viewControls.DiffNativeContent.Visibility -eq 'Collapsed' -and $viewControls.WordDiffRows.Items.Count -eq 1) 'Diff shows the DOC note'
             Assert-BcWordComparedText $viewWindow $viewControls.WordDiffRows 'Referência A' 'Referência B'
             $viewControls.EvidenceTabs.SelectedItem=$viewControls.WordTab
             $viewControls.WordMode.SelectedValue='Texto'
             Assert-BcWordComparedText $viewWindow $viewControls.WordRows 'Referência A' 'Referência B'
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'membros.zip')[0]
-            $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
+            Assert-True ($viewControls.EvidenceTabs.SelectedItem -eq $viewControls.DiffTab) 'Nested Word sources open Diff by default'
             Assert-True ($viewControls.WordDiffSource.SelectedItem.label -match 'alteracao[.]docx') ('Membro Word aninhado: '+$viewControls.WordDiffSource.SelectedItem.label)
             if($viewControls.WordDiffPanel.Visibility -ne 'Visible' -and $viewControls.Sections.SelectedItem -and $viewControls.WordDiffToggle.Visibility -eq 'Visible'){
                 $viewControls.WordDiffToggle.IsChecked=$true
@@ -1193,8 +1193,8 @@ try{
             $viewControls.WordDiffSource.SelectedItem=@($viewControls.WordDiffSource.Items|Where-Object label -like '*termo.doc')[0]
             Assert-BcWordComparedText $viewWindow $viewControls.WordDiffRows 'Contrato antigo' 'Contrato novo'
             $viewControls.Files.SelectedItem=@($viewControls.Files.Items|Where-Object Path -ceq 'misto.zip')[0]
-            $viewControls.EvidenceTabs.SelectedItem=$viewControls.DiffTab
-            Assert-True ($viewControls.WordDiffToggle.Visibility -eq 'Visible' -and $viewControls.DiffNativeContent.Visibility -eq 'Visible' -and $viewControls.Sections.SelectedItem.memberPath -ceq 'leia.txt') 'Mixed ZIP opens its plain-text section by default'
+            Assert-True ($viewControls.EvidenceTabs.SelectedItem -eq $viewControls.DiffTab -and $viewControls.WordDiffToggle.Visibility -eq 'Visible' -and
+                $viewControls.DiffNativeContent.Visibility -eq 'Visible' -and $viewControls.Sections.SelectedItem.memberPath -ceq 'leia.txt') 'Mixed ZIP opens its plain-text section by default'
             $viewControls.WordDiffToggle.IsChecked=$true
             $viewControls.WordDiffToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-BcWordComparedText $viewWindow $viewControls.WordDiffRows 'Antes' 'Depois'
