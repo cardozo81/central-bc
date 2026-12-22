@@ -448,7 +448,8 @@ try{
         $metadataB=$window.FindName('SideMetadataB')
         $textA=[Windows.Documents.TextRange]::new($metadataA.Document.ContentStart,$metadataA.Document.ContentEnd).Text
         $textB=[Windows.Documents.TextRange]::new($metadataB.Document.ContentStart,$metadataB.Document.ContentEnd).Text
-        Assert-True ($textA.Contains('sample.skye') -and $textB.Contains('SHA-256:')) 'Bilateral fields display sealed paths and hashes'
+        Assert-True ($textA.Contains('Pasta: ') -and $textB.Contains('Pasta: ') -and $textB.Contains('SHA-256:') -and
+            -not $textA.Contains('sample.skye') -and -not $textB.Contains('sample.skye')) 'Bilateral fields display folders and hashes without repeating filenames'
         $themeClick=[Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)
         $preserved=$controls.Files.SelectedItem
         $controls.ThemeToggle.RaiseEvent($themeClick)
@@ -466,7 +467,7 @@ try{
         Assert-True ($capturedCopies[0] -ceq $controls.Roots.Text -and $clipboardProbe.attempts -eq 2) 'Session details copy selectable captured information'
         $fullA=Resolve-BcCopyAbsolutePath ([string]$session.initial.rootA) 'sample.skye'
         $fullB=Resolve-BcCopyAbsolutePath ([string]$session.initial.rootB) 'sample.skye'
-        Assert-True ($textA.Contains('Caminho completo:') -and $metadataA.ToolTip -ceq $fullA -and $metadataB.ToolTip -ceq $fullB) 'Metadata shows complete observed paths and integral tooltips'
+        Assert-True ($metadataA.ToolTip -ceq (Split-Path -Parent $fullA) -and $metadataB.ToolTip -ceq (Split-Path -Parent $fullB)) 'Metadata tooltips show the complete containing folders'
         $metadataMenu=$metadataA.ContextMenu
         Assert-True ($metadataMenu.Items.Count -eq 5 -and $metadataMenu.Items[0].Header -ceq 'Copiar caminho completo') 'Metadata contextual copy offers physical path operations'
         $metadataMenu.PlacementTarget=$metadataA
@@ -711,6 +712,15 @@ try{
             $target.DataContext=$null
             $menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent))
             Assert-True (-not $menu.Items[0].IsEnabled -and -not $menu.Items[1].IsEnabled -and -not $menu.Items[4].IsEnabled) 'No stale clipboard target'
+            $metadataB=$window.FindName('SideMetadataB')
+            $absentText=[Windows.Documents.TextRange]::new($metadataB.Document.ContentStart,$metadataB.Document.ContentEnd).Text
+            Assert-True ($absentText.Contains('Arquivo inexistente neste lado.') -and -not $metadataB.Tag.full) 'Metadata for an absent side has no folder or file path'
+            $controls.Files.SelectedItem=@($controls.Files.Items|Where-Object Path -ceq 'nested\pair.bin')[0]
+            $metadataA=$window.FindName('SideMetadataA')
+            $nestedText=[Windows.Documents.TextRange]::new($metadataA.Document.ContentStart,$metadataA.Document.ContentEnd).Text
+            Assert-True ($nestedText -match 'Pasta: .*nested\r?\n' -and -not $nestedText.Contains('pair.bin') -and
+                $metadataA.ToolTip -ceq (Join-Path $copyA 'nested') -and $metadataB.ToolTip -ceq (Join-Path $copyB 'nested') -and
+                $metadataA.Tag.full -ceq $expectedA -and $metadataB.Tag.full -ceq $expectedB) 'Nested binary item shows containing folders and retains full contextual copy paths'
         }
     }finally{if($copySession.store){$copySession.store.Dispose()}}
     [IO.File]::WriteAllText((Join-Path $a 'invalid.skye'),'valid')

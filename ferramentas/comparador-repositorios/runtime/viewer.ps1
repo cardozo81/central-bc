@@ -697,7 +697,7 @@ function Show-BcComparisonViewer {
         if($Detail){
             $sideMetadata.IsExpanded=$window.Content.ActualHeight -ge 700
         }
-        $values=@{}
+        $values=@{};$paths=@{}
         foreach($side in @('A','B')){
             $entry=@($Detail.identity.$side | Where-Object {$_})
             $physical=if($entry.Count -eq 1){$entry[0]}
@@ -705,8 +705,9 @@ function Show-BcComparisonViewer {
             $relative=if($physical){[string]$physical.RelativePath}elseif($exclusive){[string]$Detail.exclusiveFile.path}else{$null}
             $full=$null
             if($relative){try{$full=Resolve-BcCopyAbsolutePath ([string]$Session.initial.('root'+$side)) $relative}catch{$full=$null}}
+            $paths[$side]=[pscustomobject]@{full=$full;relative=$relative}
             $values[$side]=[ordered]@{
-                'Caminho completo'=$full
+                'Pasta'=$(if($full){[IO.Path]::GetDirectoryName($full)})
                 'Tamanho'=$(if($exclusive){$Detail.exclusiveFile.size}else{$Detail.file.('Size'+$side)})
                 'Modificado em'=$physical.LastWriteUtc
                 'SHA-256'=$(if($exclusive){$Detail.exclusiveFile.sha256}else{$Detail.file.('Sha256'+$side)})
@@ -714,16 +715,13 @@ function Show-BcComparisonViewer {
                 'Versão do editor'=$(if($Detail.package.scanVersion.('versionState'+$side) -ceq 'Present'){$Detail.package.scanVersion.('version'+$side)})
             }
         }
+        $bothPaths=if($paths.A.full -and $paths.B.full){'A: '+$paths.A.full+[Environment]::NewLine+'B: '+$paths.B.full}
         foreach($side in @('A','B')){
             $field=$window.FindName('SideMetadata'+$side)
             $field.Document.Blocks.Clear()
-            $relative=[string]$values[$side]['Caminho completo']
-            $entry=@($Detail.identity.$side | Where-Object {$_})
-            $relativePath=if($entry.Count -eq 1){[string]$entry[0].RelativePath}elseif($Detail.exclusiveFile.side -ceq $side){[string]$Detail.exclusiveFile.path}else{$null}
-            $fullPath=[string]$values[$side]['Caminho completo']
-            $bothPaths=if($values.A['Caminho completo'] -and $values.B['Caminho completo']){'A: '+$values.A['Caminho completo']+[Environment]::NewLine+'B: '+$values.B['Caminho completo']}else{$null}
-            $field.Tag=[pscustomobject]@{side=$side;full=$fullPath;relative=$relativePath;both=$bothPaths}
-            $field.ToolTip=if($fullPath){$fullPath}elseif($relativePath){'Caminho relativo observado: '+$relativePath}else{'Caminho indisponível para este lado.'}
+            $field.Tag=[pscustomobject]@{side=$side;full=$paths[$side].full;relative=$paths[$side].relative;both=$bothPaths}
+            $folder=$values[$side]['Pasta']
+            $field.ToolTip=if($folder){$folder}else{'Pasta indisponível para este lado.'}
             if($null -eq $Detail){continue}
             $other=if($side -ceq 'A'){'B'}else{'A'}
             if($Detail.identity.Condition -ceq ('Only'+$other)){
@@ -734,7 +732,7 @@ function Show-BcComparisonViewer {
                 $value=$values[$side][$key]
                 $known=$null -ne $value -and [string]$value -ne ''
                 $display=if(-not $known){'indisponível'}elseif($key -ceq 'Tamanho'){Format-BcViewerSize $value -Exact}elseif($key -ceq 'Modificado em'){Format-BcViewerUtc $value}else{[string]$value}
-                if($key -ceq 'Caminho completo' -and $known -and $display.Length -gt 105){$display=$display.Substring(0,42)+'…'+$display.Substring($display.Length-60)}
+                if($key -ceq 'Pasta' -and $known -and $display.Length -gt 105){$display=$display.Substring(0,42)+'…'+$display.Substring($display.Length-60)}
                 $run=[Windows.Documents.Run]::new($key+': '+$display)
                 $opposite=$values[$other][$key]
                 if($known -and $null -ne $opposite -and [string]$opposite -ne '' -and $value -cne $opposite){
