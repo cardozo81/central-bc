@@ -123,6 +123,12 @@ function Get-BcComparisonDefinition {
         }
     }
     $read=Read-BcDefinitionPackage -Path $PhysicalName -Archive $Package.archive -MaxBytes ([Math]::Min($MaxEntryBytes,$MaxXmlBytes)) -MaxCharacters $MaxXmlCharacters -AllowQualifiedProduct @verified
+    # The shared reader retains the case-insensitive qualified mode used by
+    # legacy mock consumers. The comparator requires the exact XML local name.
+    if($read.diagnostics.status -ceq 'Read' -and $read.document.DocumentElement.LocalName -cne 'Product'){
+        $read.diagnostics.status='Failed'
+        $read.diagnostics.errors=@('Unrecognized root element.')
+    }
     if($read.diagnostics.status -ne 'Read' -and $matches.Count -eq 1){
         # Comparator-only fallback: never change the reader used by mock tools.
         # A successful strict parse without an ignored DTD is not a fallback.

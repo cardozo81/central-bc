@@ -159,3 +159,7 @@ foreach($profile in $profiles){
     }finally{Remove-Item -LiteralPath $file -Force}
 }
 Write-Host 'PASS 18 synthetic profiles and one future profile'
+$file=New-StructuralFixture @(@{name='Definition_1.xml';value='<legacy:product xmlns:legacy="urn:synthetic" name="P" modelType="api"/>'})
+try{
+    Assert-Structural ((Read-BcDefinitionPackage $file -AllowQualifiedProduct).diagnostics.status -ceq 'Read') 'Legacy qualified reader keeps its consumer policy'
+}finally{Remove-Item -LiteralPath $file -Force}
