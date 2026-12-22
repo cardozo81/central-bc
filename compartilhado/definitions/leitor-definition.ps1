@@ -98,7 +98,7 @@ function Read-BcDefinitionPackage {
             $xml=Read-BcDefinitionXmlBytes -Bytes $VerifiedMainBytes -MaxCharacters $MaxCharacters -MaxBytes $MaxBytes
         }else{$xml=Read-BcDefinitionXmlEntry -Entry $matches[0] -MaxCharacters $MaxCharacters -MaxBytes $MaxBytes}
         $root=$xml.DocumentElement
-        if($null -eq $root -or (-not $AllowQualifiedProduct -and $root.PSBase.Name -cne 'Product') -or ($AllowQualifiedProduct -and $root.LocalName -ne 'Product')){if($LegacyDiagnostics){throw 'A raiz da definicao XML nao e Product.'};throw 'Unrecognized root element.'}
+        if($null -eq $root -or (-not $AllowQualifiedProduct -and $root.PSBase.Name -cne 'Product') -or ($AllowQualifiedProduct -and $root.LocalName -cne 'Product')){if($LegacyDiagnostics){throw 'A raiz da definicao XML nao e Product.'};throw 'Unrecognized root element.'}
         $result.document=$xml
         foreach($key in @('name','modelType','subModelType','skyeEditorVersion','lastChanged')){
             if($root.HasAttribute($key)){$result.definition[$key]=$root.GetAttribute($key)}

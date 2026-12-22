@@ -607,13 +607,31 @@ try{
     $external=Compare-Fixture 'external-dtd.zip'
     Assert-True ($external.status -ceq 'ObservedInternalBytes' -and $external.definitionB.status -ceq 'Recognized' -and $external.definitionB.doctypeIgnored -and $external.definitionB.metadata.name -ceq 'B' -and $external.xmlStructure.status -ceq 'Different') 'Comparator-only external DOCTYPE fallback preserves Definition metadata'
     foreach($sample in @(
+        @{name='lowercase-dom.zip';xml='<product name="P" modelType="api"/>'},
         @{name='lowercase-stream.zip';xml=('<product name="P" modelType="api"><Unknown>'+('x'*1048576)+'</Unknown></product>')},
         @{name='lowercase-doctype.zip';xml='<!DOCTYPE product SYSTEM "file:///C:/not-read"><product name="P" modelType="api"/>'}
     )){
         New-FixtureZip (Join-Path $a $sample.name) @((Entry 'Definition_X.xml' '<Product name="P" modelType="api"/>'))
         New-FixtureZip (Join-Path $b $sample.name) @((Entry 'Definition_X.xml' $sample.xml))
-        $caseResult=Compare-Fixture $sample.name
+        $caseResult=Compare-Fixture $sample.name 2MB 2MB
         Assert-True ($caseResult.definitionA.status -ceq 'Recognized' -and $caseResult.definitionB.status -ceq 'Inconclusive') ('Case-sensitive Product root: '+$sample.name)
+    }
+    foreach($profile in @('application:','taskscheduler:TimeBased','carousel:','authorization:','shoppingcartitem:',
+        'zonedefinition:ZonePublic','process:','shoppingcart:','uidefinition:ProcessLayout','task:TaskExportRoot',
+        'task:FutureLayout','search:automatic','api:','product:','floatingbutton:','productcategorization:',
+        'generic:','modelselectorcomponent:','future-model:future-subtype')){
+        $kind,$subtype=$profile.Split(':',2)
+        $head='<Product name="Sintético" modelType="'+$kind+'" subModelType="'+$subtype+'"><Extension xmlns="urn:synthetic"><Nested>'
+        $tail='</Nested></Extension></Product>'
+        $leftProfile=Join-Path $a 'profile.zip';$rightProfile=Join-Path $b 'profile.zip'
+        try{
+            New-FixtureZip $leftProfile @((Entry 'Definition_X.xml' ($head+'<Entity uuid="same" old=""/><Entity uuid="same" value="antes"/>'+$tail)))
+            New-FixtureZip $rightProfile @((Entry 'Definition_X.xml' ($head+'<Entity uuid="same"/><Entity uuid="same" value="depois"/><FutureNode/>'+$tail)))
+            $profileResult=Compare-Fixture 'profile.zip'
+            Assert-True ($profileResult.packageKindA -ceq 'DefinitionZip' -and $profileResult.packageKindB -ceq 'DefinitionZip' -and
+                $profileResult.definitionB.metadata.modelType -ceq $kind -and $profileResult.definitionB.metadata.subModelType -ceq $subtype -and
+                $profileResult.definitionReview.priority -ceq 'ReviewHigh' -and $profileResult.xmlStructure.status -ceq 'Different') ('Profile comparison: '+$profile)
+        }finally{[IO.File]::Delete($leftProfile);[IO.File]::Delete($rightProfile)}
     }
     $smallBudget=Compare-Fixture 'definition.zip' 1000000 1000000 @{MaxResultRows=1}
     Assert-True ($smallBudget.status -ceq 'Partial' -and $smallBudget.memberCoverage -ceq 'VerifiedAllMembers' -and $smallBudget.xmlStructure.status -ceq 'Inconclusive' -and $smallBudget.nodeInventoryPolicy -ceq 'IndependentObservedSides') 'Main structural budget fail-closed'

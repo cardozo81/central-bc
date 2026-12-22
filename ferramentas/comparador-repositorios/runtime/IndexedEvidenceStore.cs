@@ -1321,7 +1321,7 @@ namespace CentralBC.Comparator {
         public void Dispose() {
             lock(gate) {
                 if(disposed)return;
-                disposed=true;rows.Clear();counts.Clear();stream.Dispose();
+                disposed=true;highPriorityRows=null;rows.Clear();counts.Clear();stream.Dispose();
             }
         }
     }
