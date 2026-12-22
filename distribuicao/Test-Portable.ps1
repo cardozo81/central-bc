@@ -39,6 +39,8 @@ $reports = Join-Path $Root 'ferramentas/verificador-mock/runtime/relatorios'
 if ((Test-Path -LiteralPath $cfg) -or (Test-Path -LiteralPath $reports)) { throw 'Unexpected local state in package.' }
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
+    $new = Join-Path $work 'instalacao nova'
+    Copy-Item -LiteralPath $Root -Destination $new -Recurse
     $a = Join-Path $work 'a'; $b = Join-Path $work 'b'; $defs = Join-Path $work 'defs'; $resources = Join-Path $work 'resources'
     New-Item -ItemType Directory -Path $a,$b,$defs,$resources | Out-Null
     [IO.File]::WriteAllText((Join-Path $a 'sample.txt'),'left')
@@ -66,9 +68,7 @@ try {
     $report = Get-Content -Raw -LiteralPath $html[0].FullName
     if ($report -notmatch 'v0\.0\.1') { throw 'Report version missing' }
     $old = Join-Path $work 'instalacao anterior'
-    $new = Join-Path $work 'instalacao nova'
     [void][IO.Directory]::CreateDirectory($old)
-    [void][IO.Directory]::CreateDirectory($new)
     foreach ($relative in @('configuracoes/ambientes.psd1',
             'ferramentas/verificador-mock/runtime/config.psd1',
             'ferramentas/comparador-repositorios/runtime/config.psd1')) {

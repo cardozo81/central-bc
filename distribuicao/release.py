@@ -94,6 +94,10 @@ def publish(directory, sha):
         api(f"https://uploads.github.com/repos/{OWNER_REPO}/releases/{release['id']}/assets?name={asset.name}", "--method", "POST",
             "-H", "Content-Type: application/octet-stream", "--input", str(asset))
     verify_assets(release, expected)
+    main = json.loads(api("git/ref/heads/main"))
+    tag = json.loads(api(f"git/ref/tags/{TAG}"))
+    if main["object"]["sha"] != sha or tag["object"]["sha"] != sha:
+        raise ValueError("A origem mudou durante a preparação da pré-release")
     api(f"releases/{release['id']}", "--method", "PATCH", "-F", "draft=false", "-f", "make_latest=false")
     final = remote_state(sha)
     if not final:
