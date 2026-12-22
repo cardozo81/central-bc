@@ -93,10 +93,11 @@ def digest(b):
 files["manifesto.sha256"] = "".join(f"{digest(data)}  {path}\n" for path, data in sorted(files.items())).encode()
 out.mkdir(parents=True, exist_ok=False)
 archive = out / (name + ".zip")
-with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+# Stored entries keep output independent of the runner's compression library.
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as z:
     for path, data in sorted(files.items()):
         info = zipfile.ZipInfo(name + "/" + path)
-        info.compress_type = zipfile.ZIP_DEFLATED
+        info.compress_type = zipfile.ZIP_STORED
         info.external_attr = 0o100644 << 16
         z.writestr(info, data)
 with zipfile.ZipFile(archive) as z:
