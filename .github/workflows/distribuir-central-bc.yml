@@ -88,12 +88,13 @@ jobs:
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $target
           ./distribuicao/Test-Portable.ps1 -Root (Join-Path $target 'Central-BC-v0.0.1') -SourceSha $env:SOURCE_SHA
       - name: Abrir portal offline no Edge
+        if: matrix.shell == 'pwsh'
         shell: pwsh
         run: |
-          $root = Join-Path $env:RUNNER_TEMP 'Central BC extraída/Central-BC-v0.0.1'
-          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
-          $dom = & $edge --headless --disable-gpu --no-first-run --disable-background-networking "--user-data-dir=$env:RUNNER_TEMP/bc-edge" --dump-dom ([uri](Join-Path $root 'index.html')).AbsoluteUri
-          if ($LASTEXITCODE -ne 0 -or ($dom -join '') -notmatch 'v0\.0\.1<') { throw 'Portal offline não exibiu a versão' }
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.51.1
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar a dependência de teste' }
+          node distribuicao/Test-PortablePortal.cjs (Join-Path $env:RUNNER_TEMP 'Central BC extraída/Central-BC-v0.0.1')
+          if ($LASTEXITCODE -ne 0) { throw 'Portal offline falhou' }
 
   publish:
     if: inputs.mode == 'publish' && github.ref == 'refs/heads/main'

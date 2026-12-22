@@ -55,7 +55,7 @@ try {
     try {
         $entry = $zip.CreateEntry('Definition_fixture.xml')
         $writer = New-Object IO.StreamWriter($entry.Open(),[Text.Encoding]::UTF8)
-        try { $writer.Write('<Product name="Synthetic"><ProductPolicyAttribute name="Mock"><InputType>HiddenField</InputType><DefaultValue>ALL</DefaultValue></ProductPolicyAttribute></Product>') } finally { $writer.Dispose() }
+        try { $writer.Write('<Product name="SyntheticMock" modelType="api"><ProductPolicyAttribute name="Mock"><InputType>HiddenField</InputType><DefaultValue>ALL</DefaultValue></ProductPolicyAttribute><ProductPolicyAttribute name="HealthMock" type="RESTEndpoint"><ProductBackendInfo name="Skye.restEndpoint.servicePath"><Info>/health/mock</Info></ProductBackendInfo></ProductPolicyAttribute></Product>') } finally { $writer.Dispose() }
     } finally { $zip.Dispose() }
     $escapedDefs = $defs.Replace("'","''"); $escapedResources = $resources.Replace("'","''")
     $configText = "@{ environments = @{ SYNTH = @{ definitions = @('$escapedDefs'); resources = @('$escapedResources') } } }"
