@@ -586,7 +586,10 @@ function Get-BcIncompleteMemberDiagnostics($Package,[string]$Path,[string]$Prefi
         foreach($failure in @($entry.readFailures)){
             if(-not $failure){continue}
             foreach($cause in @(Get-BcIncompleteCauseRows $failure $Path $entry.contentKind)){
-                New-BcMemberDiagnostic $member $failure.side 'ZipMemberRead' $cause $failure.diagnostic
+                $diagnostic=New-BcMemberDiagnostic $member $failure.side 'ZipMemberRead' $cause $failure.diagnostic
+                if($entry.sha256A){$diagnostic | Add-Member -NotePropertyName sha256A -NotePropertyValue $entry.sha256A}
+                if($entry.sha256B){$diagnostic | Add-Member -NotePropertyName sha256B -NotePropertyValue $entry.sha256B}
+                $diagnostic
             }
         }
         foreach($engine in @('diff','xmlStructure','workbook','historyA','historyB')){

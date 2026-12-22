@@ -26,21 +26,27 @@ function New-WordFixtureZip($Parts){
         return ,$memory.ToArray()
     }finally{$memory.Dispose()}
 }
-function New-WordFixture([string]$Text='Prazo de 12 meses',[string]$Color='000000',[string]$Margin='1134',[string]$Author='Autor A',[switch]$Split,[switch]$Extra,[switch]$Unsupported,[string[]]$ContextParagraphs=@()){
+function New-WordFixture([string]$Text='Prazo de 12 meses',[string]$Color='000000',[string]$Margin='1134',[string]$Author='Autor A',[switch]$Split,[switch]$Extra,[switch]$Unsupported,[string[]]$ContextParagraphs=@(),[switch]$EditProtected){
     $w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
     $r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
     $runs=if($Split){'<w:r><w:t xml:space="preserve">Prazo de </w:t></w:r><w:r><w:t>12 meses</w:t></w:r>'}else{'<w:r><w:t>'+$Text+'</w:t></w:r>'}
     $tail=if($Extra){'<w:p><w:r><w:t>Parágrafo novo</w:t></w:r></w:p>'}else{''}
     foreach($contextParagraph in $ContextParagraphs){$tail+='<w:p><w:r><w:t>'+$contextParagraph+'</w:t></w:r></w:p>'}
     if($Unsupported){$tail+='<w:altChunk r:id="rId9"/>'}
-    New-WordFixtureZip ([ordered]@{
+    $parts=[ordered]@{
         '[Content_Types].xml'='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
         '_rels/.rels'='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="doc" Type="'+$r+'/officeDocument" Target="word/document.xml"/><Relationship Id="meta" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>'
         'word/_rels/document.xml.rels'='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="styles" Type="'+$r+'/styles" Target="styles.xml"/></Relationships>'
         'word/document.xml'='<w:document xmlns:w="'+$w+'" xmlns:r="'+$r+'"><w:body><w:tbl><w:tr><w:tc><w:p><w:pPr><w:pStyle w:val="Body"/></w:pPr>'+$runs+'</w:p></w:tc></w:tr></w:tbl>'+$tail+'<w:sectPr><w:pgMar w:left="'+$Margin+'"/></w:sectPr></w:body></w:document>'
         'word/styles.xml'='<w:styles xmlns:w="'+$w+'"><w:style w:styleId="Base" w:type="paragraph"><w:rPr><w:color w:val="'+$Color+'"/></w:rPr></w:style><w:style w:styleId="Body" w:type="paragraph"><w:basedOn w:val="Base"/></w:style></w:styles>'
         'docProps/core.xml'='<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>'+$Author+'</dc:creator></cp:coreProperties>'
-    })
+    }
+    if($EditProtected){
+        $parts['[Content_Types].xml']=$parts['[Content_Types].xml'].Replace('</Types>','<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>')
+        $parts['word/_rels/document.xml.rels']=$parts['word/_rels/document.xml.rels'].Replace('</Relationships>','<Relationship Id="settings" Type="'+$r+'/settings" Target="settings.xml"/></Relationships>')
+        $parts['word/settings.xml']='<w:settings xmlns:w="'+$w+'"><w:documentProtection w:edit="readOnly" w:enforcement="1"/></w:settings>'
+    }
+    New-WordFixtureZip $parts
 }
 function New-WordDrawingFixture([int]$X=84000,[string]$Caption='Rótulo A',[string]$Link='https://example.invalid/a'){
     $w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
@@ -522,6 +528,17 @@ foreach($invalid in @(,([byte[]]@(1,2,3)); ,(New-WordFixture -Unsupported))){
 }
 $encryptedDocx=Compare-BcCapturedWord $base (New-LegacyDocFixture 'Envelope DOCX' -EncryptedOpenXml)
 Assert-Word ($encryptedDocx.status -ceq 'Incompleto' -and $encryptedDocx.rows.Count -eq 0 -and ($encryptedDocx.diagnostics -join '') -match 'DOCX criptografado') 'Encrypted DOCX envelope is recognized explicitly without opening its payload'
+$editableComparison=Compare-BcCapturedWord $base (New-WordFixture -Text 'Prazo de 24 meses' -EditProtected)
+Assert-Word ($editableComparison.status -ceq 'Disponível' -and $editableComparison.text -eq 1 -and
+    @($editableComparison.rows|Where-Object {$_.category -ceq 'Metadados' -and $_.location -ceq 'Proteção de edição' -and $_.b -ceq 'readOnly'}).Count -eq 1) 'Edit restriction is metadata and keeps text comparison complete'
+$workbookLimits=New-BcWordLimits
+$envelope=New-LegacyDocFixture 'Envelope' -EncryptedOpenXml
+$token=[Threading.CancellationToken]::None
+$encryptedWorkbook=Compare-BcCapturedWorkbook -Path 'locked.xlsx' -A $envelope -B $envelope -Limits $workbookLimits -CancellationToken $token
+Assert-Word ($encryptedWorkbook.status -ceq 'Inconclusive' -and $encryptedWorkbook.blockingSide -ceq 'A/B' -and
+    $encryptedWorkbook.diagnostic.StartsWith('OfficeProtected:') -and $encryptedWorkbook.rows.Count -eq 0) 'Protected XLSX envelope is detected by its two streams'
+$emptyDocx=Compare-BcCapturedWord $base ([byte[]]@())
+Assert-Word ($emptyDocx.status -ceq 'Incompleto' -and ($emptyDocx.diagnostics -join '') -match 'B:.*vazios') 'Empty DOCX is unavailable with an explicit reason'
 $outer=New-WordFixtureZip @{ 'interno.zip'=(New-WordFixtureZip @{'teste.docx'=$base}) }
 $extracted=Read-BcWordMemberChain $outer @('interno.zip','teste.docx') 'A' (New-BcWordLimits) ([Threading.CancellationToken]::None)
 Assert-Word ([Convert]::ToBase64String($extracted) -ceq [Convert]::ToBase64String($base)) 'DOCX dentro de ZIP aninhado'

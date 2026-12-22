@@ -567,7 +567,12 @@ function Read-BcWordSide([byte[]]$Bytes,$Limits,[Threading.CancellationToken]$To
                 }
                 'numbering' { $numberingDocument=$partDoc }
                 'settings' {
-                    if($partDoc.SelectSingleNode('//w:documentProtection',$ns)){[void]$warnings.Add('Documento com proteção registrada.')}
+                    $editProtection=$partDoc.SelectSingleNode('/w:settings/w:documentProtection',$ns)
+                    if($editProtection -and $editProtection.GetAttribute('enforcement',$word) -in @('1','true','on')){
+                        # The OPC payload is already readable. Record the editing
+                        # restriction without changing the completeness of extraction.
+                        $metadata['Proteção de edição']=$editProtection.GetAttribute('edit',$word)
+                    }
                     $mapping=$partDoc.SelectSingleNode('/w:settings/w:clrSchemeMapping',$ns)
                     if($mapping){
                         $names=@{light1='lt1';light2='lt2';dark1='dk1';dark2='dk2';hyperlink='hlink';followedHyperlink='folHlink'}

@@ -620,12 +620,23 @@ try{
         Assert-True ($evidence.status -ceq 'Partial' -and $evidence.memberCoverage -ceq 'Partial' -and
             $failed.condition -ceq 'Inconclusive' -and $failed.sha256A -and -not $failed.sha256B -and
             $valid.condition -ceq 'Different' -and $valid.diff.rows.Count -gt 0 -and
-            $occurrence.Count -eq 1 -and $occurrence[0].cause -ceq $case.cause -and $occurrence[0].side -ceq 'B') ('Member failure isolated: '+$name)
+            $occurrence.Count -eq 1 -and $occurrence[0].cause -ceq $case.cause -and $occurrence[0].side -ceq 'B' -and
+            $occurrence[0].sha256A -ceq $failed.sha256A -and -not $occurrence[0].sha256B) ('Member failure isolated: '+$name)
     }
     New-FixtureZip (Join-Path $a 'dtd.zip') @((Entry 'Definition_X.xml' '<Product name="A" modelType="api"/>'))
     New-FixtureZip (Join-Path $b 'dtd.zip') @((Entry 'Definition_X.xml' '<!DOCTYPE Product [<!ENTITY x "x">]><Product name="A" modelType="api">&x;</Product>'))
     $r=Compare-Fixture 'dtd.zip'
     Assert-True ($r.status -ceq 'Partial' -and $r.definitionB.status -ceq 'Inconclusive' -and $r.packageCondition -ceq 'InternalContentDifferent') 'DTD blocked, verified binary evidence retained'
+    $corruptBytes=[IO.File]::ReadAllBytes((Join-Path $b 'member-crc.zip'))
+    $equalCapture=[pscustomobject]@{Evidence=[pscustomobject]@{BinaryStatus='Equal';RelativePath='equal.zip'};
+        Left=[pscustomobject]@{Bytes=$corruptBytes};Right=[pscustomobject]@{Bytes=$corruptBytes}}
+    $equalInvalid=Compare-BcCapturedPackage -Captured $equalCapture -ScanScope (Resolve-BcScanScope @{FormatOperator='Only';FormatKeys=@('zip-generic')})
+    Assert-True ($equalCapture.Evidence.BinaryStatus -ceq 'Equal' -and $equalInvalid.memberCoverage -ceq 'Partial' -and
+        (@($equalInvalid.entries|Where-Object path -ceq 'sub/member.txt')[0]).condition -ceq 'Inconclusive') 'Binary equality and unverified member integrity are independent under structural scope'
+    $emptyCapture=[pscustomobject]@{Evidence=[pscustomobject]@{BinaryStatus='Different';RelativePath='empty.zip'};
+        Left=[pscustomobject]@{Bytes=[byte[]]@()};Right=[pscustomobject]@{Bytes=$corruptBytes}}
+    $empty=Compare-BcCapturedPackage -Captured $emptyCapture
+    Assert-True ($empty.memberCoverage -ceq 'NotEstablished' -and $empty.blockingSide -ceq 'A') 'Empty ZIP cannot establish internal inventory'
     New-FixtureZip (Join-Path $a 'external-dtd.zip') @((Entry 'Definition_X.xml' '<Product name="A" modelType="api"/>'))
     New-FixtureZip (Join-Path $b 'external-dtd.zip') @((Entry 'Definition_X.xml' '<!DOCTYPE Product SYSTEM "file:///C:/not-read"><Product name="B" modelType="api"/>'))
     $external=Compare-Fixture 'external-dtd.zip'
