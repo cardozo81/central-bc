@@ -258,14 +258,32 @@ function Show-BcScanScopeWindow {
             if($any -and $query){$categoryNodes[$category].IsExpanded=$true}
         }
     })
-    foreach($key in $choiceFields){$controls[$key].Add_SelectionChanged({if(-not $state.updating){Update-BcScopeWindow}})}
+    $historyOperators=@($controls.UserOperator,$controls.AttributeOperator,$controls.HistoryTextOperator,$controls.PeriodOperator)
+    foreach($key in $choiceFields){
+        $controls[$key].Add_SelectionChanged({
+            param($sender,$event)
+            if($state.updating){return}
+            if($sender -in $historyOperators -and $sender.SelectedItem.Tag -ceq 'All' -and
+                @($event.RemovedItems | Where-Object Tag -in @('Only','Except')).Count -gt 0 -and
+                @($historyOperators | Where-Object {$_.SelectedItem.Tag -cne 'All'}).Count -eq 0){
+                # Clear qualifiers left by the search. Either can still be selected
+                # deliberately for a standalone investigation.
+                $state.updating=$true
+                try{
+                    Set-BcScopeChoice $controls.HistorySide 'Both'
+                    Set-BcScopeChoice $controls.HistoryRecords 'All'
+                }finally{$state.updating=$false}
+            }
+            Update-BcScopeWindow
+        })
+    }
     foreach($key in $textFields){$controls[$key].Add_TextChanged({if(-not $state.updating){Update-BcScopeWindow}})}
     $controls.Reset.Add_Click({$controls.Search.Text='';Set-BcScopeWindowDraft (New-BcScanScopeDraft);$controls.Tabs.SelectedIndex=0})
     $controls.Apply.Add_Click({
         try{
             $draft=Get-BcScopeWindowDraft
             $effective=Resolve-BcScanScope $draft
-            $state.result=[pscustomobject]@{Draft=$draft;Effective=$effective}
+            $state.result=[pscustomobject]@{Draft=$effective.Clone();Effective=$effective}
             if(-not $EngineeringInteractionTest){$window.DialogResult=$true}
         }catch{$state.result=$null;$controls.Validation.Text=$_.Exception.Message}
     })

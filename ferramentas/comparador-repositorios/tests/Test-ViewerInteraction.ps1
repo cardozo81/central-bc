@@ -288,6 +288,12 @@ try{
         Assert-True ((Read-BcComparatorPreferences -Path $preferencePath).A -eq $b) 'Atomic replacement'
         $raw=ConvertFrom-Json ([IO.File]::ReadAllText($preferencePath))
         Assert-True ($raw.schemaVersion -eq 1 -and $raw.lastStartedUtc -and -not $raw.PSObject.Properties['MaxEvidenceBytes']) 'Versioned preferences exclude technical limits'
+        $raw.scanScope.HistorySide='B'
+        $raw.scanScope.HistoryRecords='Different'
+        [IO.File]::WriteAllText($preferencePath,(ConvertTo-Json $raw -Depth 8))
+        $reopened=Read-BcComparatorPreferences -Path $preferencePath
+        $reopened.ScanScope.FormatOperator='All'
+        Assert-True (-not (Test-BcScanInvestigationActive (Resolve-BcScanScope $reopened.ScanScope))) 'Disabled legacy values do not reactivate after expanding a saved format scope'
         $raw.scanScope|Add-Member -NotePropertyName UnknownFutureField -NotePropertyValue 'ignored'
         [IO.File]::WriteAllText($preferencePath,(ConvertTo-Json $raw -Depth 8))
         Assert-True (-not (Read-BcComparatorPreferences -Path $preferencePath).ScanScope.ContainsKey('UnknownFutureField')) 'Unknown field ignored'
@@ -296,6 +302,28 @@ try{
         Clear-BcComparatorPreferences -Path $preferencePath
         Assert-True (-not [IO.File]::Exists($preferencePath)) 'Explicit clear'
     }finally{Clear-BcComparatorPreferences -Path $preferencePath}
+    . (Join-Path $runtime 'scan-scope-window.ps1')
+    . (Join-Path $runtime 'bundle-export.ps1')
+    $neutralScan=Show-BcScanScopeWindow -PreviousDraft @{UserOperator='Only';UserText='Sintético';HistorySide='B';HistoryRecords='Different'} -EngineeringInteractionTest {
+        param($window,$controls)
+        $controls.UserOperator.SelectedIndex=0
+        $controls.Apply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    }
+    $neutralSession=New-BcComparisonSession -A $a -B $b -ScanScope $neutralScan.Effective
+    try{
+        Assert-True ($neutralSession.status -ceq 'ObservedStable' -and $neutralSession.initial.scanScope.coverage -ceq 'FullWithReviewPolicy' -and
+            $neutralSession.initial.scanScope.excludedPairs -eq 0 -and $neutralSession.observedCount -eq 2) 'Neutral dialog scan retains both non-Definition files'
+        Show-BcComparisonViewer $neutralSession -EngineeringInteractionTest {
+            param($w,$c,$s)
+            Assert-True ($c.InvestigationFilterPanel.Visibility -eq 'Collapsed' -and $s.total -eq 2) 'Integral result hides Correspondências with both rows retained'
+            $c.ClearFilters.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($s.total -eq 2 -and $neutralSession.observedCount -eq 2) 'Result reset preserves observed population'
+            $stream=[IO.MemoryStream]::new()
+            try{
+                Assert-True ((Write-BcComparisonListCsv $neutralSession $stream $s.appliedFilter ([Threading.CancellationToken]::None)) -eq 2) 'Result reset CSV matches the integral index'
+            }finally{$stream.Dispose()}
+        }
+    }finally{if($neutralSession.store){$neutralSession.store.Dispose()}}
     $scopeController=New-BcCurrentComparisonController
     $scopeWorker=$null
     try{
