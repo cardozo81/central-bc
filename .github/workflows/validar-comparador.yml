@@ -44,8 +44,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $hostExe = (Get-Process -Id $PID).Path
-          & $hostExe -NoProfile -STA -File ".\ferramentas\comparador-repositorios\tests\${{ matrix.fixture }}.ps1"
-          if ($LASTEXITCODE -ne 0) { throw 'Scan scope fixture failed' }
+          $output = & $hostExe -NoProfile -STA -File ".\ferramentas\comparador-repositorios\tests\${{ matrix.fixture }}.ps1" 2>&1
+          $exitCode = $LASTEXITCODE
+          $output | Out-Host
+          if ($exitCode -ne 0) {
+            $reason = (($output | Select-Object -Last 12) -join ' ') -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
+            Write-Host "::error title=Scan scope fixture::$reason"
+            throw 'Scan scope fixture failed'
+          }
   precision:
     if: (github.ref_name == 'main' || github.ref_name == 'feat/distribuicao-portatil-v0.0.1' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao')
     runs-on: windows-latest

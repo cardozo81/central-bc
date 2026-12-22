@@ -312,7 +312,7 @@ try{
     $neutralSession=New-BcComparisonSession -A $a -B $b -ScanScope $neutralScan.Effective
     try{
         Assert-True ($neutralSession.status -ceq 'ObservedStable' -and $neutralSession.initial.scanScope.coverage -ceq 'FullWithReviewPolicy' -and
-            $neutralSession.initial.scanScope.excludedPairs -eq 0 -and $neutralSession.observedCount -eq 2) 'Neutral dialog scan retains both non-Definition files'
+            $neutralSession.initial.scanScope.excludedPairs -eq 0 -and $neutralSession.observedCount -eq 2) ("Neutral dialog scan retains both non-Definition files: status=$($neutralSession.status); scope=$($neutralSession.initial.scanScope.coverage); excluded=$($neutralSession.initial.scanScope.excludedPairs); observed=$($neutralSession.observedCount); side=$($neutralScan.Effective.HistorySide); records=$($neutralScan.Effective.HistoryRecords)")
         Show-BcComparisonViewer $neutralSession -EngineeringInteractionTest {
             param($w,$c,$s)
             Assert-True ($c.InvestigationFilterPanel.Visibility -eq 'Collapsed' -and $s.total -eq 2) 'Integral result hides Correspondências with both rows retained'

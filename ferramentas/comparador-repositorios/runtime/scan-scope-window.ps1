@@ -91,7 +91,7 @@ function Show-BcScanScopeWindow {
     $operators=[ordered]@{All='Tudo';Only='Apenas';Except='Exceto'}
     $sides=[ordered]@{Both='Ambos os lados';A='Lado A';B='Lado B'}
     $versions=[ordered]@{All='Não restringir por versão';Unchanged='Somente versões iguais confirmadas em A e B';Specific='Pesquisar versão exata do editor no lado escolhido';AttributeAbsent='Somente atributo de versão ausente em um lado existente';Inconclusive='Somente evidência de versão inconclusiva';NoCounterpart='Sem contraparte e com versão disponível no lado existente';Changed='Versões diferentes confirmadas em A e B (com ou sem outras alterações)';OnlyVersion='Somente o valor da versão mudou; nenhuma outra alteração';ExceptChanged='Excluir pares com versão diferente confirmada';ExceptOnlyVersion='Excluir pares cuja única alteração seja o valor da versão'}
-    $state=[pscustomobject]@{updating=$true;result=$null;effective=$null}
+    $state=[pscustomobject]@{updating=$true;result=$null;effective=$null;historySearchActive=$false}
     $categoryNodes=@{};$categoryChecks=@{};$formatChecks=@{};$formatNodes=@{};$componentChecks=@{}
     $catalog=Get-BcScanFormatCatalog
     function Add-BcScopeChoices($Combo,$Choices){
@@ -204,11 +204,25 @@ function Show-BcScanScopeWindow {
             foreach($category in $catalog.Keys){Update-BcScopeCategory $category}
             foreach($key in $componentChecks.Keys){$componentChecks[$key].IsChecked=($key -in $defaults.ComponentKeys)}
         }finally{$state.updating=$false}
+        $state.historySearchActive=$false
         Update-BcScopeWindow
     }
     function Update-BcScopeWindow {
         if($state.updating){return}
         $draft=Get-BcScopeWindowDraft
+        $searchActive=$draft.UserOperator -cne 'All' -or $draft.AttributeOperator -cne 'All' -or
+            $draft.HistoryTextOperator -cne 'All' -or $draft.PeriodOperator -cne 'All'
+        if($state.historySearchActive -and -not $searchActive){
+            # Either qualifier can still be selected deliberately for a
+            # standalone investigation after the search is cleared.
+            $state.updating=$true
+            try{
+                Set-BcScopeChoice $controls.HistorySide 'Both'
+                Set-BcScopeChoice $controls.HistoryRecords 'All'
+            }finally{$state.updating=$false}
+            $draft=Get-BcScopeWindowDraft
+        }
+        $state.historySearchActive=$searchActive
         $formatsActive=$draft.FormatOperator -ne 'All'
         foreach($key in @('Formats','Search','ExtraExtensions')){$controls[$key].IsEnabled=$formatsActive}
         $definitionActive=$false
@@ -258,25 +272,7 @@ function Show-BcScanScopeWindow {
             if($any -and $query){$categoryNodes[$category].IsExpanded=$true}
         }
     })
-    $historyOperators=@($controls.UserOperator,$controls.AttributeOperator,$controls.HistoryTextOperator,$controls.PeriodOperator)
-    foreach($key in $choiceFields){
-        $controls[$key].Add_SelectionChanged({
-            param($sender,$event)
-            if($state.updating){return}
-            if($sender -in $historyOperators -and $sender.SelectedItem.Tag -ceq 'All' -and
-                @($event.RemovedItems | Where-Object Tag -in @('Only','Except')).Count -gt 0 -and
-                @($historyOperators | Where-Object {$_.SelectedItem.Tag -cne 'All'}).Count -eq 0){
-                # Clear qualifiers left by the search. Either can still be selected
-                # deliberately for a standalone investigation.
-                $state.updating=$true
-                try{
-                    Set-BcScopeChoice $controls.HistorySide 'Both'
-                    Set-BcScopeChoice $controls.HistoryRecords 'All'
-                }finally{$state.updating=$false}
-            }
-            Update-BcScopeWindow
-        })
-    }
+    foreach($key in $choiceFields){$controls[$key].Add_SelectionChanged({if(-not $state.updating){Update-BcScopeWindow}})}
     foreach($key in $textFields){$controls[$key].Add_TextChanged({if(-not $state.updating){Update-BcScopeWindow}})}
     $controls.Reset.Add_Click({$controls.Search.Text='';Set-BcScopeWindowDraft (New-BcScanScopeDraft);$controls.Tabs.SelectedIndex=0})
     $controls.Apply.Add_Click({
