@@ -370,3 +370,9 @@ Estilos condicionais de tabelas DOCX usam a grade e as condições declaradas na
 A comparação de tabelas associa linhas e colunas pelo conteúdo das células e pelas correspondências do outro eixo. A posição serve de referência quando a estrutura do eixo é estável. Mudanças de ordem aparecem em Estrutura. Empates sem evidência suficiente preservam as inclusões e remoções, com indicação de correspondência indeterminada. A grade DOCX conserva as larguras de todas as colunas. A mesclagem horizontal em células de continuação vazias e a representação equivalente por extensão na grade podem produzir a mesma evidência.
 
 Grupos DrawingML, VML e OfficeArt reconhecidos compõem escala, deslocamento, rotação e inversão da hierarquia. DrawingML resolve referências reconhecíveis de preenchimento, contorno e efeito na matriz de estilos do tema. Propriedades diretas de contorno prevalecem sobre as herdadas. A comparação usa coordenadas, cores resolvidas e propriedades gráficas reconhecidas. A evidência de geometria cobre as propriedades extraídas. Efeitos visuais e paginação que exigem renderização completa permanecem fora dessa evidência.
+
+### Prioridade e lista CSV
+
+A listagem consulta o índice selado da sessão. As entradas com `ReviewHigh` vêm primeiro, com estabilidade da ordem original dentro de cada grupo. O filtro opera sobre o mesmo conjunto indexado e a página é extraída após o filtro. Clientes que solicitam a ordem original pelo contrato anterior a mantêm.
+
+O CSV usa a mesma consulta sem limite de página, com o filtro aplicado ou com todos os registros retidos na sessão. Os caminhos vêm do índice, com consulta seletiva da identidade para registros inconclusivos. A publicação usa o destino protegido e o cancelamento do exportador existentes. Os campos textuais usam escape CSV e neutralização de fórmulas. A exportação não inspeciona novamente os arquivos comparados.
