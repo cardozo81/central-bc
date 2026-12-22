@@ -26,7 +26,7 @@ permissions:
   contents: read
 jobs:
   scan-scope:
-    if: github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-homologacao-r06'
+    if: github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'feat/comparador-resiliencia-arquivos'
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -47,7 +47,7 @@ jobs:
           & $hostExe -NoProfile -STA -File ".\ferramentas\comparador-repositorios\tests\${{ matrix.fixture }}.ps1"
           if ($LASTEXITCODE -ne 0) { throw 'Scan scope fixture failed' }
   precision:
-    if: (github.ref_name == 'main' || github.ref_name == 'feat/distribuicao-portatil-v0.0.1' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1' || github.ref_name == 'feat/comparador-documentos-word')
+    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-resiliencia-arquivos' || github.ref_name == 'feat/distribuicao-portatil-v0.0.1' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1' || github.ref_name == 'feat/comparador-documentos-word')
     runs-on: windows-latest
     strategy:
       fail-fast: false
