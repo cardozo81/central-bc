@@ -136,7 +136,7 @@ jobs:
           New-Item -ItemType Directory $root | Out-Null
           $archive = Join-Path $root 'baseline.zip'
           $wordBranch = $env:GITHUB_REF_NAME -eq 'feat/comparador-documentos-word'
-          $baselineSha = if ($wordBranch) { '8e9dd697127f54136c138d2b0801ff11161b79a7' } elseif ($env:GITHUB_REF_NAME -eq 'fix/comparador-definitions-criticidade-exportacao') { '7b7b0745cb6f0438b5ef314fc4cdd33089195ed1' } elseif ($env:GITHUB_REF_NAME -eq 'feat/definitions-criticidade-ramos-xml') { 'ad813e62cb59ec45d519d998e5e6d0d9364d6cee' } else { '8d5e580' }
+          $baselineSha = if ($wordBranch) { '8e9dd697127f54136c138d2b0801ff11161b79a7' } elseif ($env:GITHUB_REF_NAME -eq 'fix/comparador-definitions-criticidade-exportacao') { '7b7b0745cb6f0438b5ef314fc4cdd33089195ed1' } elseif ($env:GITHUB_REF_NAME -eq 'feat/definitions-criticidade-ramos-xml') { '4099cab8f9e6e9955b9d666172e422d8bb0df37c' } else { '8d5e580' }
           if ($wordBranch) { $env:BC_BENCHMARK_WORD_FIXTURE = '1' }
           git archive --format=zip --output=$archive $baselineSha
           if ($LASTEXITCODE -ne 0) { throw 'Cannot archive benchmark baseline' }

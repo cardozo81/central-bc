@@ -36,6 +36,8 @@ function Get-BcPresentationLabel {
         'ReviewDisregarded' {'Divergências desconsideradas'}
         'ReviewRecommendedVersion' {'Revisão recomendada — versão do editor'}
         'ReviewRecommendedEol' {'Revisão recomendada — EOL'}
+        'ReviewRecommendedUuid' {'Revisão recomendada — valores UUID da Definition'}
+        'ReviewRecommendedRootAttributesUuid' {'Revisão recomendada — atributos da raiz e valores UUID'}
         'ReviewRecommendedRootAttributes' {'Revisão recomendada — atributos da raiz da Definition'}
         'ReviewRecommendedVersionEol' {'Revisão recomendada — versão do editor e EOL'}
         'ReviewHigh' {'Revisão altamente necessária'}
@@ -1255,9 +1257,10 @@ function Get-BcEvidenceOverview {
         if($package.scanVersion){$lines.Add('Investigação de versão: A='+$package.scanVersion.versionA+' ('+$package.scanVersion.versionStateA+') | B='+$package.scanVersion.versionB+' ('+$package.scanVersion.versionStateB+')'+' | '+$package.scanVersion.change+' | Exclusividade: '+$package.scanVersion.exclusive+' | Critério: '+$package.scanVersion.decision+' | '+$package.scanVersion.reason)}
         if($package.scanReview){
             $lines.Add('Relevância configurada: '+(Get-BcPresentationLabel $package.scanReview.priority)+' | Evidência física preservada.')
-            if($package.scanReview.rootAttributes){$lines.Add('Exceção aplicada: somente atributos da raiz mudaram. As diferenças internas de Editor foram preservadas na evidência.')}
+            if($package.scanReview.rootAttributes){$lines.Add('Exceção aplicada aos atributos da raiz. As diferenças internas de Editor foram preservadas na evidência.')}
+            if($package.scanReview.uuidPositions.Count){$lines.Add('Exceção aplicada aos valores UUID correspondentes: '+$package.scanReview.uuidPositions.Count+'. Consulte o delta original em Estrutura XML.')}
             foreach($member in $package.scanReview.cosmeticMembers){
-                if($member.rootAttributes){$lines.Add('  Contribuição desconsiderada pela regra da raiz: '+$member.path)}
+                if($member.rootAttributes -or $member.uuidValues){$lines.Add('  Contribuição desconsiderada pela política de criticidade: '+$member.path)}
                 else{$lines.Add('  Cosmético comprovado: '+$member.path+' | Versão: '+$member.version+' | EOL: '+$member.eol)}
             }
             foreach($member in $package.scanReview.remainingMembers){$lines.Add('  Divergência restante: '+$member.path+' | '+(Get-BcPresentationLabel $member.condition))}

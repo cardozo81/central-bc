@@ -702,6 +702,33 @@ try{
         Assert-BcEarly ($package.definitionReview.priority -ceq 'ReviewHigh' -and $package.scanReview.rootAttributes -and
             $package.entries.Count -eq 3 -and $package.entries[0].sha256A -and $package.entries[0].sha256B) 'Original priority, reason, member inventory and hashes remain sealed'
     }finally{if($rootSession.store){$rootSession.store.Dispose()}}
+    foreach($side in @(@{root=$policyA;value='antes'},@{root=$policyB;value='depois'})){
+        New-BcScopeZip (Join-Path $side.root 'uuid-policy.zip') ([ordered]@{
+            'Definition_Uuid.xml'=('<Product name="'+$side.value+'" modelType="api"><Entity><DefinitionValueUUID>'+$side.value+'</DefinitionValueUUID></Entity></Product>')
+            'Editor/sub/value.txt'=$side.value
+        })
+    }
+    Save-BcComparatorPreferences -Selection @{A=$policyA;B=$policyB;ScanScope=@{
+        ReviewDefinitionRoot='Disregard';ReviewDefinitionUuid='Disregard'}} -Path $settings
+    $savedUuid=(Read-BcComparatorPreferences -Path $settings).ScanScope
+    Assert-BcEarly ($savedUuid.ReviewDefinitionUuid -ceq 'Disregard' -and $savedUuid.ReviewDefinitionRoot -ceq 'Disregard') 'Both Definition review policies survive persistence'
+    $uuidSession=New-BcComparisonSession -A $policyA -B $policyB -ScanScope $savedUuid
+    try{
+        $physical=Get-BcPresentationPage $uuidSession -Category Different
+        $combined=Get-BcPresentationPage $uuidSession -ReviewPriority ReviewRecommendedRootAttributesUuid
+        $disregarded=Get-BcPresentationPage $uuidSession -ReviewPriority ReviewDisregarded
+        Assert-BcEarly ($physical.total -eq 2 -and $combined.total -eq 1 -and $disregarded.total -eq 2 -and
+            $combined.rows[0].Path -ceq 'uuid-policy.zip') 'Effective UUID review and physical differences remain coherent'
+        $stream=[IO.MemoryStream]::new()
+        try{
+            $csvCount=Write-BcComparisonListCsv $uuidSession $stream @{ReviewPriority='ReviewRecommendedRootAttributesUuid'} ([Threading.CancellationToken]::None)
+            Assert-BcEarly ($csvCount -eq 1 -and [Text.Encoding]::UTF8.GetString($stream.ToArray()).Contains(
+                (Get-BcPresentationLabel 'ReviewRecommendedRootAttributesUuid'))) 'CSV uses the combined effective priority'
+        }finally{$stream.Dispose()}
+        $detail=(Get-BcPresentationDetail $uuidSession $combined.rows[0].Id -OmitRawJson).detail
+        Assert-BcEarly ($detail.package.definitionReview.priority -ceq 'ReviewHigh' -and $detail.package.scanReview.uuidPositions.Count -eq 1 -and
+            $detail.package.xmlStructure.differences.Count -eq 2 -and $detail.package.entries.Count -eq 2) 'Original evidence and UUID justification remain sealed'
+    }finally{if($uuidSession.store){$uuidSession.store.Dispose()}}
     Write-Host 'V05/V10/V11/V12/V13/V14/V16/V17 integration fixtures passed.'
 
 }finally{

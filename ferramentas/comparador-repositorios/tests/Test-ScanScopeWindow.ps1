@@ -101,3 +101,13 @@ $rootPolicy=Show-BcScanScopeWindow -EngineeringInteractionTest {
     Invoke-BcScopeUiClick $controls.Apply
 }
 Assert-BcScopeUi ($rootPolicy.Draft.ReviewDefinitionRoot -ceq 'Disregard') 'Applied root review policy is retained'
+
+$uuidChoice=Show-BcScanScopeWindow -PreviousDraft $rootPolicy.Draft -EngineeringInteractionTest {
+    param($window,$controls,$state)
+    Assert-BcScopeUi ($controls.ReviewDefinitionUuid.SelectedItem.Tag -ceq 'Consider' -and $controls.ReviewDefinitionUuid.IsEnabled) 'UUID option is independently off by default'
+    Select-BcScopeUiChoice $controls.ReviewDefinitionUuid 'Disregard'
+    Assert-BcScopeUi ($state.effective.ReviewDefinitionRoot -ceq 'Disregard' -and
+        $state.effective.ReviewDefinitionUuid -ceq 'Disregard' -and -not (Test-BcScanInvestigationActive $state.effective)) 'Both XML review policies can be selected together'
+    Invoke-BcScopeUiClick $controls.Apply
+}
+Assert-BcScopeUi ($uuidChoice.Draft.ReviewDefinitionUuid -ceq 'Disregard') 'UUID policy survives Apply'

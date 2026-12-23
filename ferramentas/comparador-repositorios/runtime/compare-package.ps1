@@ -602,11 +602,12 @@ function Compare-BcCapturedPackage {
                     $nested=[pscustomobject]@{contractVersion=1;status='Inconclusive';packageCondition='NotEstablished';memberCoverage='NotEstablished';diffCoverage='NotEstablished';diagnostic=$reason;entries=@()}
                 }else{
                     $nestedReviewScope=$null
-                    if($ScanScope.ReviewVersion -ceq 'Disregard' -or $ScanScope.ReviewEol -ceq 'Disregard' -or $ScanScope.ReviewDefinitionRoot -ceq 'Disregard'){
+                    if($ScanScope.ReviewVersion -ceq 'Disregard' -or $ScanScope.ReviewEol -ceq 'Disregard' -or $ScanScope.ReviewDefinitionRoot -ceq 'Disregard' -or $ScanScope.ReviewDefinitionUuid -ceq 'Disregard'){
                         $nestedReviewScope=New-BcScanScopeDraft
                         $nestedReviewScope.ReviewVersion=$ScanScope.ReviewVersion
                         $nestedReviewScope.ReviewEol=$ScanScope.ReviewEol
                         if($ScanScope.ReviewDefinitionRoot -ceq 'Disregard'){$nestedReviewScope.ReviewDefinitionRoot='Disregard'}
+                        if($ScanScope.ReviewDefinitionUuid -ceq 'Disregard'){$nestedReviewScope.ReviewDefinitionUuid='Disregard'}
                     }
                     $nested=Compare-BcCapturedPackage -Captured $child -MaxEntries $MaxEntries -MaxCaptureBytes $MaxCaptureBytes -MaxXmlBytes $MaxXmlBytes -MaxXmlCharacters $MaxXmlCharacters -MaxXmlNodes $MaxXmlNodes -MaxHistoryRecords $MaxHistoryRecords -MaxHistoryXmlCharacters $MaxHistoryXmlCharacters -MaxEntryBytes $MaxEntryBytes -MaxTotalBytes $MaxTotalBytes -MaxLines $MaxLines -MaxCells $MaxCells -MaxResultRows $MaxResultRows -MaxNestedZipDepth $MaxNestedZipDepth -Depth ($Depth+1) -Budget $Budget -CancellationToken $CancellationToken -StageTimings $StageTimings -CompactSpool:$CompactSpool -ScanScope $nestedReviewScope
                 }

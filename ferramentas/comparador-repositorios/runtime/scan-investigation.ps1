@@ -473,29 +473,47 @@ function Get-BcScanHistorySummary {
 # Project review relevance only after verified physical observations.
 # Only the document element owns attributes one ordinal level below the
 # document. XML declarations and root text have their own node positions.
-function Test-BcDefinitionRootAttributeChanges($Package,[Threading.CancellationToken]$Token){
+function Get-BcDefinitionXmlReviewException($Package,$Scope,[Threading.CancellationToken]$Token){
     if($Package.packageKindA -cne 'DefinitionZip' -or $Package.packageKindB -cne 'DefinitionZip' -or
        $Package.definitionA.doctypeIgnored -or $Package.definitionB.doctypeIgnored -or
        $Package.nodeInventoryPolicy -cne 'AWithOrdinalDeltaB' -or $Package.xmlStructure.status -cne 'Different' -or
-       $Package.xmlStructure.differences.Count -eq 0){return $false}
+       $Package.xmlStructure.differences.Count -eq 0){return}
+    $rootAttributes=$false
+    $uuidPositions=[Collections.Generic.List[string]]::new()
+    $oldValues=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $newValues=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach($difference in $Package.xmlStructure.differences){
         $Token.ThrowIfCancellationRequested()
-        if($difference.position -cnotmatch '^/[0-9]+/@' -or
-           ($difference.A -and $difference.A.nodeType -cne 'Attribute') -or
-           ($difference.B -and $difference.B.nodeType -cne 'Attribute')){return $false}
+        if($Scope.ReviewDefinitionRoot -ceq 'Disregard' -and $difference.position -cmatch '^/[0-9]+/@' -and
+           (!$difference.A -or $difference.A.nodeType -ceq 'Attribute') -and
+           (!$difference.B -or $difference.B.nodeType -ceq 'Attribute')){
+            $rootAttributes=$true
+        }elseif($Scope.ReviewDefinitionUuid -ceq 'Disregard' -and $difference.condition -ceq 'Different' -and
+            $difference.position -cmatch '^/(?:[0-9]+/){3,}$' -and $difference.A.nodeType -cin @('Text','CDATA') -and
+            $difference.A.nodeType -ceq $difference.B.nodeType -and
+            ![string]::IsNullOrWhiteSpace($difference.A.value) -and ![string]::IsNullOrWhiteSpace($difference.B.value)){
+            $uuidPositions.Add($difference.position)
+            [void]$oldValues.Add($difference.A.value)
+            [void]$newValues.Add($difference.B.value)
+        }else{return}
     }
-    return $true
+    # A value that disappeared at one candidate and reappeared at another
+    # may have moved instead of being replaced in place.
+    if($uuidPositions.Count -gt 0 -and ($oldValues.Overlaps($newValues) -or
+        -not [CentralBC.Comparator.XmlStructuralObservation]::ProvesUuidTextCorrespondence(
+            $Package.definitionA.independentNodes,$uuidPositions,$Token))){return}
+    [pscustomobject]@{rootAttributes=$rootAttributes;uuidPositions=$uuidPositions.ToArray()}
 }
 
 # An optional member preview can fail without making its parent package partial.
-function Test-BcRootReviewMemberCoverage($Package,[Threading.CancellationToken]$Token){
+function Test-BcXmlReviewMemberCoverage($Package,[Threading.CancellationToken]$Token){
     foreach($entry in $Package.entries){
         $Token.ThrowIfCancellationRequested()
         if($entry.textStatus -ceq 'NestedZipIncomplete' -or
            ($entry.workbook -and $entry.workbook.status -cne 'ObservedWorkbookFields') -or
            ($entry.nestedPackage -and ($entry.nestedPackage.status -cne 'ObservedInternalBytes' -or
            $entry.nestedPackage.pathConflicts.Count -gt 0 -or
-           -not (Test-BcRootReviewMemberCoverage $entry.nestedPackage $Token)))){return $false}
+           -not (Test-BcXmlReviewMemberCoverage $entry.nestedPackage $Token)))){return $false}
     }
     return $true
 }
@@ -505,14 +523,15 @@ function Test-BcRootReviewMemberCoverage($Package,[Threading.CancellationToken]$
 # trigger, or retain the physical priority if unranked evidence is substantive.
 function Get-BcScanCosmeticPackageReview {
     param($Package,$Scope,[Threading.CancellationToken]$CancellationToken=[Threading.CancellationToken]::None)
-    if($null -eq $Scope -or ($Scope.ReviewVersion -cne 'Disregard' -and $Scope.ReviewEol -cne 'Disregard' -and $Scope.ReviewDefinitionRoot -cne 'Disregard')){return}
+    if($null -eq $Scope -or ($Scope.ReviewVersion -cne 'Disregard' -and $Scope.ReviewEol -cne 'Disregard' -and $Scope.ReviewDefinitionRoot -cne 'Disregard' -and $Scope.ReviewDefinitionUuid -cne 'Disregard')){return}
     if($Package.status -cne 'ObservedInternalBytes' -or $Package.memberCoverage -cne 'VerifiedAllMembers' -or
        $Package.scanDetailCoverage -ceq 'SelectedComponents' -or @($Package.pathConflicts).Count -gt 0 -or
        $Package.definitionReview.priority -ceq 'ReviewUndetermined'){return}
-    $rootOnly=$Scope.ReviewDefinitionRoot -ceq 'Disregard' -and
-        (Test-BcDefinitionRootAttributeChanges $Package $CancellationToken) -and
-        (Test-BcRootReviewMemberCoverage $Package $CancellationToken)
-    if(-not $rootOnly -and $Scope.ReviewVersion -cne 'Disregard' -and $Scope.ReviewEol -cne 'Disregard'){return}
+    $xmlException=if($Scope.ReviewDefinitionRoot -ceq 'Disregard' -or $Scope.ReviewDefinitionUuid -ceq 'Disregard'){
+        Get-BcDefinitionXmlReviewException $Package $Scope $CancellationToken
+    }
+    if($xmlException -and -not (Test-BcXmlReviewMemberCoverage $Package $CancellationToken)){$xmlException=$null}
+    if(-not $xmlException -and $Scope.ReviewVersion -cne 'Disregard' -and $Scope.ReviewEol -cne 'Disregard'){return}
     $version=$false;$eol=$false;$changed=0;$unknownRank=$false;$remainingRank=0
     $ranks=[Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
     foreach($trigger in @($Package.definitionReview.triggers)){if($null -ne $trigger){$ranks[$trigger.path]=[int]$trigger.rank}}
@@ -522,9 +541,12 @@ function Get-BcScanCosmeticPackageReview {
         if($entry.condition -ceq 'Equal'){continue}
         if($entry.condition -cnotin @('Different','OnlyA','OnlyB')){return}
         $changed++
-        if($rootOnly -and ($entry.path -ceq $Package.definitionA.entry -or
+        if($xmlException -and ($entry.path -ceq $Package.definitionA.entry -or
             $entry.path.StartsWith('Editor/',[StringComparison]::Ordinal))){
-            $cosmetic.Add([pscustomobject]@{path=$entry.path;rootAttributes=$true})
+            $member=[ordered]@{path=$entry.path}
+            if($xmlException.rootAttributes){$member['rootAttributes']=$true}
+            if($xmlException.uuidPositions.Count){$member['uuidValues']=$true}
+            $cosmetic.Add([pscustomobject]$member)
             continue
         }
         $memberVersion=$false;$memberEol=$false
@@ -552,13 +574,16 @@ function Get-BcScanCosmeticPackageReview {
             $remaining.Add([pscustomobject]@{path=$entry.path;condition=$entry.condition;rank=$rank})
         }
     }
-    if($changed -eq 0 -or (!$version -and !$eol -and !$rootOnly)){return}
+    if($changed -eq 0 -or (!$version -and !$eol -and !$xmlException)){return}
     if($remaining.Count -eq 0){
-        $priority=if($rootOnly){'ReviewRecommendedRootAttributes'}elseif($version -and $eol){'ReviewRecommendedVersionEol'}elseif($version){'ReviewRecommendedVersion'}else{'ReviewRecommendedEol'}
+        $priority=if($xmlException.uuidPositions.Count -and $xmlException.rootAttributes){'ReviewRecommendedRootAttributesUuid'}
+        elseif($xmlException.uuidPositions.Count){'ReviewRecommendedUuid'}
+        elseif($xmlException.rootAttributes){'ReviewRecommendedRootAttributes'}elseif($version -and $eol){'ReviewRecommendedVersionEol'}elseif($version){'ReviewRecommendedVersion'}else{'ReviewRecommendedEol'}
     }elseif($unknownRank){$priority=$Package.definitionReview.priority;if(!$priority){return}}
     else{$priority=switch($remainingRank){3{'ReviewHigh'} 2{'ReviewIdeal'} 1{'ReviewPoint'} default{$Package.definitionReview.priority}}}
     $review=[ordered]@{priority=$priority;version=$version;eol=$eol;changedMembers=$changed;originalPriority=$Package.definitionReview.priority;
         cosmeticMembers=$cosmetic.ToArray();remainingMembers=$remaining.ToArray();allChangesCosmetic=($remaining.Count -eq 0)}
-    if($rootOnly){$review['rootAttributes']=$true}
+    if($xmlException.rootAttributes){$review['rootAttributes']=$true}
+    if($xmlException.uuidPositions.Count){$review['uuidPositions']=$xmlException.uuidPositions}
     [pscustomobject]$review
 }
