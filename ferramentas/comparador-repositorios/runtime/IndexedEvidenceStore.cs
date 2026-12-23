@@ -1086,7 +1086,7 @@ namespace CentralBC.Comparator {
         private static bool QueryMatches(EvidenceIndexRow row,string category,string query,string contentKind,bool incompleteOnly,
             string packageCondition,bool folderOnly,string directory,bool nameOnly,string mode,bool caseSensitive,string reviewPriority,string scanInvestigation) {
             if(!String.IsNullOrEmpty(scanInvestigation)&&!String.Equals(row.ScanInvestigation,scanInvestigation,StringComparison.Ordinal))return false;
-            bool disregarded = row.Category=="Different" && !row.Incomplete && (row.ReviewPriority=="ReviewRecommendedVersion" || row.ReviewPriority=="ReviewRecommendedEol" || row.ReviewPriority=="ReviewRecommendedVersionEol");
+            bool disregarded = row.Category=="Different" && !row.Incomplete && (row.ReviewPriority=="ReviewRecommendedVersion" || row.ReviewPriority=="ReviewRecommendedEol" || row.ReviewPriority=="ReviewRecommendedVersionEol" || row.ReviewPriority=="ReviewRecommendedRootAttributes" || row.ReviewPriority=="ReviewRecommendedUuid" || row.ReviewPriority=="ReviewRecommendedRootAttributesUuid");
             if(reviewPriority=="ReviewRelevant") { if(disregarded)return false; }
             else if(reviewPriority=="ReviewDisregarded") { if(!disregarded)return false; }
             // ReviewIdeal is assigned to standalone files only for proven EOL
@@ -1165,11 +1165,34 @@ namespace CentralBC.Comparator {
         }
         public EvidenceIndexRow[] QueryPage(string category,string query,string contentKind,bool incompleteOnly,string packageCondition,
             bool folderOnly,string directory,bool nameOnly,string mode,bool caseSensitive,int offset,int limit,string reviewPriority,string scanInvestigation,string humanReview,ISet<int> reviewed) {
+            if(limit<1||limit>500)throw new ArgumentOutOfRangeException("page");
+            return QueryList(category,query,contentKind,incompleteOnly,packageCondition,folderOnly,directory,nameOnly,mode,caseSensitive,
+                offset,limit,reviewPriority,scanInvestigation,humanReview,reviewed,false,CancellationToken.None);
+        }
+        private EvidenceIndexRow[] highPriorityRows;
+        public EvidenceIndexRow[] QueryList(string category,string query,string contentKind,bool incompleteOnly,string packageCondition,
+            bool folderOnly,string directory,bool nameOnly,string mode,bool caseSensitive,int offset,int limit,string reviewPriority,string scanInvestigation,
+            string humanReview,ISet<int> reviewed,bool prioritizeReview,CancellationToken cancellation) {
             lock(gate) {
                 Check(true);ValidateQuery(folderOnly,directory,mode);
-                if(offset<0||limit<1||limit>500)throw new ArgumentOutOfRangeException("page");
+                if(offset<0||limit<0||limit>500)throw new ArgumentOutOfRangeException("page");
                 var result=new List<EvidenceIndexRow>();
-                foreach(var row in rows) {
+                if(prioritizeReview && highPriorityRows==null) {
+                    // Preserve the existing plan order within each partition.
+                    var ordered=new List<EvidenceIndexRow>(rows.Count);
+                    foreach(var row in rows) {
+                        cancellation.ThrowIfCancellationRequested();
+                        if(row.ReviewPriority=="ReviewHigh")ordered.Add(row);
+                    }
+                    foreach(var row in rows) {
+                        cancellation.ThrowIfCancellationRequested();
+                        if(row.ReviewPriority!="ReviewHigh")ordered.Add(row);
+                    }
+                    highPriorityRows=ordered.ToArray();
+                }
+                IEnumerable<EvidenceIndexRow> source=prioritizeReview?(IEnumerable<EvidenceIndexRow>)highPriorityRows:rows;
+                foreach(var row in source) {
+                    cancellation.ThrowIfCancellationRequested();
                     if(!QueryMatches(row,category,query,contentKind,incompleteOnly,packageCondition,folderOnly,directory,nameOnly,mode,caseSensitive,reviewPriority,scanInvestigation)||!HumanReviewMatches(row,humanReview,reviewed))continue;
                     if(offset>0){offset--;continue;}
                     result.Add(row);if(result.Count==limit)break;
@@ -1298,7 +1321,7 @@ namespace CentralBC.Comparator {
         public void Dispose() {
             lock(gate) {
                 if(disposed)return;
-                disposed=true;rows.Clear();counts.Clear();stream.Dispose();
+                disposed=true;highPriorityRows=null;rows.Clear();counts.Clear();stream.Dispose();
             }
         }
     }

@@ -106,7 +106,7 @@ function Get-BcComparisonDefinition {
         if($VerifiedMainBytes.LongLength -ge 1048576 -and $VerifiedMainBytes.LongLength -eq $Package.index[$matches[0]].record.Length -and $VerifiedMainBytes.LongLength -le [Math]::Min($MaxEntryBytes,$MaxXmlBytes)){
             try{
                 $header=[CentralBC.Comparator.StreamingXmlComparison]::ReadDefinitionHeader($VerifiedMainBytes,$MaxXmlCharacters,128,$CancellationToken)
-                if($header.RootLocalName -ne 'Product'){throw 'Unrecognized root element.'}
+                if($header.RootLocalName -cne 'Product'){throw 'Unrecognized root element.'}
                 $metadata=[ordered]@{name=$null;modelType=$null;subModelType=$null;skyeEditorVersion=$null;lastChanged=$null;metadata=@()}
                 $metadata.metadata=@(foreach($attr in $header.Attributes){
                     if($attr.name -cin @('name','modelType','subModelType','skyeEditorVersion','lastChanged') -and $attr.namespaceUri -ceq ''){$metadata[$attr.name]=$attr.value}
@@ -124,13 +124,19 @@ function Get-BcComparisonDefinition {
         }
     }
     $read=Read-BcDefinitionPackage -Path $PhysicalName -Archive $Package.archive -MaxBytes ([Math]::Min($MaxEntryBytes,$MaxXmlBytes)) -MaxCharacters $MaxXmlCharacters -AllowQualifiedProduct @verified
+    # The shared reader retains the case-insensitive qualified mode used by
+    # legacy mock consumers. The comparator requires the exact XML local name.
+    if($read.diagnostics.status -ceq 'Read' -and $read.document.DocumentElement.LocalName -cne 'Product'){
+        $read.diagnostics.status='Failed'
+        $read.diagnostics.errors=@('Unrecognized root element.')
+    }
     if($read.diagnostics.status -ne 'Read' -and $matches.Count -eq 1){
         # Comparator-only fallback: never change the reader used by mock tools.
         # A successful strict parse without an ignored DTD is not a fallback.
         try{
             $ignored=$false
             $doc=Read-BcCapturedXml -Bytes $VerifiedMainBytes -MaxBytes ([Math]::Min($MaxEntryBytes,$MaxXmlBytes)) -MaxCharacters $MaxXmlCharacters -RelativePath $VerifiedMainPath -DtdIgnored ([ref]$ignored)
-            if($ignored -and $doc.DocumentElement.LocalName -ieq 'Product'){
+            if($ignored -and $doc.DocumentElement.LocalName -ceq 'Product'){
                 $root=$doc.DocumentElement
                 $metadata=[ordered]@{name=$null;modelType=$null;subModelType=$null;skyeEditorVersion=$null;lastChanged=$null;metadata=@()}
                 foreach($key in @('name','modelType','subModelType','skyeEditorVersion','lastChanged')){if($root.HasAttribute($key)){$metadata[$key]=$root.GetAttribute($key)}}
@@ -613,10 +619,12 @@ function Compare-BcCapturedPackage {
                     $nested=[pscustomobject]@{contractVersion=1;status='Inconclusive';packageCondition='NotEstablished';memberCoverage='NotEstablished';diffCoverage='NotEstablished';diagnostic=$reason;entries=@()}
                 }else{
                     $nestedReviewScope=$null
-                    if($ScanScope.ReviewVersion -ceq 'Disregard' -or $ScanScope.ReviewEol -ceq 'Disregard'){
+                    if($ScanScope.ReviewVersion -ceq 'Disregard' -or $ScanScope.ReviewEol -ceq 'Disregard' -or $ScanScope.ReviewDefinitionRoot -ceq 'Disregard' -or $ScanScope.ReviewDefinitionUuid -ceq 'Disregard'){
                         $nestedReviewScope=New-BcScanScopeDraft
                         $nestedReviewScope.ReviewVersion=$ScanScope.ReviewVersion
                         $nestedReviewScope.ReviewEol=$ScanScope.ReviewEol
+                        if($ScanScope.ReviewDefinitionRoot -ceq 'Disregard'){$nestedReviewScope.ReviewDefinitionRoot='Disregard'}
+                        if($ScanScope.ReviewDefinitionUuid -ceq 'Disregard'){$nestedReviewScope.ReviewDefinitionUuid='Disregard'}
                     }
                     $nested=Compare-BcCapturedPackage -Captured $child -MaxEntries $MaxEntries -MaxCaptureBytes $MaxCaptureBytes -MaxXmlBytes $MaxXmlBytes -MaxXmlCharacters $MaxXmlCharacters -MaxXmlNodes $MaxXmlNodes -MaxHistoryRecords $MaxHistoryRecords -MaxHistoryXmlCharacters $MaxHistoryXmlCharacters -MaxEntryBytes $MaxEntryBytes -MaxTotalBytes $MaxTotalBytes -MaxLines $MaxLines -MaxCells $MaxCells -MaxResultRows $MaxResultRows -MaxNestedZipDepth $MaxNestedZipDepth -Depth ($Depth+1) -Budget $Budget -CancellationToken $CancellationToken -StageTimings $StageTimings -CompactSpool:$CompactSpool -ScanScope $nestedReviewScope
                 }
@@ -811,7 +819,7 @@ function Compare-BcCapturedPackage {
         }
         if($ExclusiveSide){$result.packageCondition='PresenceOnly';$result['exclusiveSide']=$ExclusiveSide}else{$result.definitionReview=Get-BcDefinitionReview $result}
         if(-not $ExclusiveSide -and $null -ne $ScanScope){
-            $review=Get-BcScanCosmeticPackageReview $result $ScanScope
+            $review=Get-BcScanCosmeticPackageReview $result $ScanScope $CancellationToken
             if($review){$result['scanReview']=$review}
         }
         if($commentActive){$result['scanComment']=Get-BcScanCommentSummary $ScanScope $commentEvidence.ToArray()}

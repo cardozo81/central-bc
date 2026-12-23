@@ -371,6 +371,21 @@ A comparação de tabelas associa linhas e colunas pelo conteúdo das células e
 
 Grupos DrawingML, VML e OfficeArt reconhecidos compõem escala, deslocamento, rotação e inversão da hierarquia. DrawingML resolve referências reconhecíveis de preenchimento, contorno e efeito na matriz de estilos do tema. Propriedades diretas de contorno prevalecem sobre as herdadas. A comparação usa coordenadas, cores resolvidas e propriedades gráficas reconhecidas. A evidência de geometria cobre as propriedades extraídas. Efeitos visuais e paginação que exigem renderização completa permanecem fora dessa evidência.
 
+### Prioridade e lista CSV
+
+A listagem consulta o índice selado da sessão. As entradas com `ReviewHigh` vêm primeiro, com estabilidade da ordem original dentro de cada grupo. O filtro opera sobre o mesmo conjunto indexado e a página é extraída após o filtro. Clientes que solicitam a ordem original pelo contrato anterior a mantêm.
+
+O CSV usa a mesma consulta sem limite de página, com o filtro aplicado ou com todos os registros retidos na sessão. Os caminhos vêm do índice, com consulta seletiva da identidade para registros inconclusivos. A publicação usa o destino protegido e o cancelamento do exportador existentes. Os campos textuais usam escape CSV e neutralização de fórmulas. A exportação não inspeciona novamente os arquivos comparados.
+
+### Criticidade dos atributos da raiz da Definition
+
+A preferência `ReviewDefinitionRoot` inicia em `Consider`. Com `Disregard` e todos os componentes internos selecionados, o classificador de Definitions avalia o delta XML ordinal completo após comparar o ZIP. A exceção exige diferenças no XML principal e que todas recaiam sobre atributos no nível da raiz. Alterações em nome, namespace, texto ou nós descendentes ficam fora da exceção. Cobertura insuficiente, falhas de leitura e ambiguidades preservam a decisão original.
+
+A projeção de revisão mantém os gatilhos originais e registra os membros cuja contribuição foi desconsiderada, incluindo diferenças sob o prefixo interno exato `Editor/`. As causas independentes continuam participando da decisão. O índice e o CSV usam a prioridade efetiva. A evidência da sessão e a exportação ZIP preservam a prioridade original, a justificativa e os diffs. A decisão usa o delta existente e não abre um segundo leitor XML.
+
+A política independente `ReviewDefinitionUuid` também inicia em `Consider`. Com `Disregard`, a revisão utiliza os deltas bilaterais de texto não vazio ligados a elementos cujo nome local termina em `UUID` com caixa exata. A prova consulta o inventário estrutural existente e exige um único nó de texto ou CDATA, nomes expandidos únicos entre irmãos ao longo da ancestralidade e posições estruturais preservadas. Valores que reaparecem em outro delta sugerem movimentação e conservam a revisão. A descoberta de atributos, filhos ou outras diferenças fora da política mantém a criticidade correspondente. A política de raiz só participa se tiver sido selecionada.
+
+A classificação registra as posições UUID contempladas, mantém os deltas originais consultáveis e usa a prioridade efetiva nos filtros e no CSV. O mesmo contrato atende inventários em memória e compactados em páginas, sem reabrir XML. Correspondências repetidas sem prova por essa regra conservadora exigem revisão.
 
 ### Diagnóstico de leitura por lado
 

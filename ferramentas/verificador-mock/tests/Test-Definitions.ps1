@@ -134,3 +134,32 @@ try{
     $legacy=$null
 }finally{Remove-Item -LiteralPath $file -Force}
 Write-Host 'PASS consumer-specific XML limit compatibility'
+
+# Profiles use synthetic names and content. The external ZIP name is random.
+$profiles=@(
+    'application:','taskscheduler:TimeBased','carousel:','authorization:',
+    'shoppingcartitem:','zonedefinition:ZonePublic','process:','shoppingcart:',
+    'uidefinition:ProcessLayout','task:TaskExportRoot','task:FutureLayout','search:automatic',
+    'api:','product:','floatingbutton:','productcategorization:','generic:',
+    'modelselectorcomponent:','future-model:future-subtype'
+)
+foreach($profile in $profiles){
+    $kind,$subtype=$profile.Split(':',2)
+    $xml='<Product name="Sintético" modelType="'+$kind+'" subModelType="'+$subtype+'"><Extension xmlns="urn:synthetic"><Entity uuid="same"/><Entity uuid="same" novel=""/><Entity/></Extension></Product>'
+    $file=New-StructuralFixture @(@{name='Definition_1.xml';value=$xml})
+    try{
+        $result=Read-BcDefinitionPackage $file
+        Assert-Structural ($result.diagnostics.status -ceq 'Read' -and $result.definition.modelType -ceq $kind -and
+            $result.definition.subModelType -ceq $subtype) ('Profile identity: '+$profile)
+        $entities=@(Get-BcDefinitionNodes -Package $result -XPath "//*[local-name()='Entity']")
+        Assert-Structural ($entities.Count -eq 3 -and $entities[0].NamespaceURI -ceq 'urn:synthetic' -and
+            -not $entities[0].HasAttribute('novel') -and $entities[1].HasAttribute('novel')) ('Literal structure: '+$profile)
+        $matches=Find-BcDefinitionReferences -Package $result -XPath "//*[local-name()='Entity']" -AttributeName uuid -Value same
+        Assert-Structural ($matches.status -ceq 'Ambiguous') ('Repeated identity: '+$profile)
+    }finally{Remove-Item -LiteralPath $file -Force}
+}
+Write-Host 'PASS 18 synthetic profiles and one future profile'
+$file=New-StructuralFixture @(@{name='Definition_1.xml';value='<legacy:product xmlns:legacy="urn:synthetic" name="P" modelType="api"/>'})
+try{
+    Assert-Structural ((Read-BcDefinitionPackage $file -AllowQualifiedProduct).diagnostics.status -ceq 'Read') 'Legacy qualified reader keeps its consumer policy'
+}finally{Remove-Item -LiteralPath $file -Force}

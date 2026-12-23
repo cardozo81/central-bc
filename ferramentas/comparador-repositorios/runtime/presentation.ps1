@@ -36,6 +36,9 @@ function Get-BcPresentationLabel {
         'ReviewDisregarded' {'Divergências desconsideradas'}
         'ReviewRecommendedVersion' {'Revisão recomendada — versão do editor'}
         'ReviewRecommendedEol' {'Revisão recomendada — EOL'}
+        'ReviewRecommendedUuid' {'Revisão recomendada — valores UUID da Definition'}
+        'ReviewRecommendedRootAttributesUuid' {'Revisão recomendada — atributos da raiz e valores UUID'}
+        'ReviewRecommendedRootAttributes' {'Revisão recomendada — atributos da raiz da Definition'}
         'ReviewRecommendedVersionEol' {'Revisão recomendada — versão do editor e EOL'}
         'ReviewHigh' {'Revisão altamente necessária'}
         'ReviewIdeal' {'Revisão ideal'}
@@ -130,7 +133,7 @@ function Get-BcPresentationPage {
           [ValidateRange(0,1000000)][int]$Offset=0,[ValidateRange(1,500)][int]$Limit=100,[switch]$IncompleteOnly,
           [string]$PackageCondition,[string]$ReviewPriority,[ValidateSet('','Match','NoMatch','Indeterminate','NotApplicable')][string]$ScanInvestigation,[switch]$FolderOnly,[string]$Directory='',[switch]$NameOnly,
           [ValidateSet('Contains','Exact','Starts','Ends')][string]$SearchMode='Contains',[switch]$CaseSensitive,
-          [ValidateSet('','Pending','Reviewed')][string]$HumanReview,[Collections.Generic.ISet[int]]$ReviewedIds,[switch]$IncludeHumanReviewCounts)
+          [ValidateSet('','Pending','Reviewed')][string]$HumanReview,[Collections.Generic.ISet[int]]$ReviewedIds,[switch]$IncludeHumanReviewCounts,[switch]$PrioritizeReview)
     Assert-BcReadablePresentationSession $Session
     $reviewCounts=$null
     if($IncludeHumanReviewCounts -or $HumanReview){
@@ -138,7 +141,7 @@ function Get-BcPresentationPage {
         $total=$reviewCounts[0]
     }else{$total=$Session.store.QueryCount($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$ReviewPriority,$ScanInvestigation)}
     [pscustomobject]@{sessionId=$Session.id;total=$total;offset=$Offset;limit=$Limit;reviewCounts=$reviewCounts;
-        rows=@($Session.store.QueryPage($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$Offset,$Limit,$ReviewPriority,$ScanInvestigation,$HumanReview,$ReviewedIds))}
+        rows=@($Session.store.QueryList($Category,$Query,$ContentKind,[bool]$IncompleteOnly,$PackageCondition,[bool]$FolderOnly,$Directory,[bool]$NameOnly,$SearchMode,[bool]$CaseSensitive,$Offset,$Limit,$ReviewPriority,$ScanInvestigation,$HumanReview,$ReviewedIds,[bool]$PrioritizeReview,[Threading.CancellationToken]::None))}
 }
 # Shared coverage label; never imply that complete scope means a successful full analysis.
 function Get-BcExecutedScanCoverageText($Session){
@@ -1254,7 +1257,12 @@ function Get-BcEvidenceOverview {
         if($package.scanVersion){$lines.Add('Investigação de versão: A='+$package.scanVersion.versionA+' ('+$package.scanVersion.versionStateA+') | B='+$package.scanVersion.versionB+' ('+$package.scanVersion.versionStateB+')'+' | '+$package.scanVersion.change+' | Exclusividade: '+$package.scanVersion.exclusive+' | Critério: '+$package.scanVersion.decision+' | '+$package.scanVersion.reason)}
         if($package.scanReview){
             $lines.Add('Relevância configurada: '+(Get-BcPresentationLabel $package.scanReview.priority)+' | Evidência física preservada.')
-            foreach($member in $package.scanReview.cosmeticMembers){$lines.Add('  Cosmético comprovado: '+$member.path+' | Versão: '+$member.version+' | EOL: '+$member.eol)}
+            if($package.scanReview.rootAttributes){$lines.Add('Exceção aplicada aos atributos da raiz. As diferenças internas de Editor foram preservadas na evidência.')}
+            if($package.scanReview.uuidPositions.Count){$lines.Add('Exceção aplicada aos valores UUID correspondentes: '+$package.scanReview.uuidPositions.Count+'. Consulte o delta original em Estrutura XML.')}
+            foreach($member in $package.scanReview.cosmeticMembers){
+                if($member.rootAttributes -or $member.uuidValues){$lines.Add('  Contribuição desconsiderada pela política de criticidade: '+$member.path)}
+                else{$lines.Add('  Cosmético comprovado: '+$member.path+' | Versão: '+$member.version+' | EOL: '+$member.eol)}
+            }
             foreach($member in $package.scanReview.remainingMembers){$lines.Add('  Divergência restante: '+$member.path+' | '+(Get-BcPresentationLabel $member.condition))}
         }
         if($package.definitionReview){

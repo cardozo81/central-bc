@@ -524,3 +524,58 @@ function Export-BcChangedFileList {
         [pscustomobject]@{status='ListExported';diagnosticOnly=($Session.status -ceq 'Partial');path=$published.Path;sha256=$published.Sha256;records=$total}
     }finally{if($writer){$writer.Dispose()};$staging.Dispose()}
 }
+
+function Write-BcComparisonListCsv {
+    param($Session,[IO.Stream]$Stream,[hashtable]$Filter,[Threading.CancellationToken]$CancellationToken)
+    Assert-BcReadablePresentationSession $Session
+    $mode=if($Filter.SearchMode){[string]$Filter.SearchMode}else{'Contains'}
+    $rows=$Session.store.QueryList([string]$Filter.Category,[string]$Filter.Query,[string]$Filter.ContentKind,
+        [bool]$Filter.IncompleteOnly,[string]$Filter.PackageCondition,[bool]$Filter.FolderOnly,[string]$Filter.Directory,
+        [bool]$Filter.NameOnly,$mode,[bool]$Filter.CaseSensitive,0,0,[string]$Filter.ReviewPriority,
+        [string]$Filter.ScanInvestigation,[string]$Filter.HumanReview,$Filter.ReviewedIds,$true,$CancellationToken)
+    $writer=[IO.StreamWriter]::new($Stream,[Text.UTF8Encoding]::new($true,$true),65536,$true)
+    try{
+        $writer.NewLine="`r`n"
+        $writer.WriteLine('"Caminho A";"Caminho B";"Nome do arquivo";"Existência";"Condição";"Prioridade de revisão"')
+        foreach($row in $rows){
+            $CancellationToken.ThrowIfCancellationRequested()
+            $a=@();$b=@()
+            if($row.Category -ceq 'Inconclusive'){
+                # Only the exceptional identity may have several paths or unknown coverage.
+                $record=ConvertFrom-BcPresentationJson ($Session.store.ReadDetailProjection($row.Id,$true,$CancellationToken))
+                $a=@($record.identity.A | ForEach-Object {if($_){[IO.Path]::Combine($Session.initial.rootA,$_.RelativePath)}})
+                $b=@($record.identity.B | ForEach-Object {if($_){[IO.Path]::Combine($Session.initial.rootB,$_.RelativePath)}})
+                $unknown=$record.identity.Condition -ceq 'InconclusiveCoverage'
+            }else{
+                $unknown=$false
+                if($row.Category -cne 'OnlyB'){$a=@([IO.Path]::Combine($Session.initial.rootA,$row.Path))}
+                if($row.Category -cne 'OnlyA'){
+                    $relativeB=if($row.AlternatePath){$row.AlternatePath}else{$row.Path}
+                    $b=@([IO.Path]::Combine($Session.initial.rootB,$relativeB))
+                }
+            }
+            $existence=if($a.Count -and $b.Count){'Ambos'}elseif($unknown){'Indeterminada'}elseif($a.Count){'Somente A'}elseif($b.Count){'Somente B'}else{'Indeterminada'}
+            $fields=@(($a -join "`n"),($b -join "`n"),[IO.Path]::GetFileName($row.Path),$existence,
+                (Get-BcFileConditionLabel $row.Category),$(if($row.ReviewPriority){Get-BcPresentationLabel $row.ReviewPriority}))
+            $writer.WriteLine((@($fields|ForEach-Object {ConvertTo-BcCsvField $_}) -join ';'))
+        }
+    }finally{$writer.Dispose()}
+    $rows.Count
+}
+
+function Export-BcComparisonListCsv {
+    param([Parameter(Mandatory)]$Session,[Parameter(Mandatory)][string]$Directory,
+        [hashtable]$Filter=@{},[Threading.CancellationToken]$CancellationToken=[Threading.CancellationToken]::None)
+    $ErrorActionPreference='Stop'
+    Assert-BcReadablePresentationSession $Session
+    $CancellationToken.ThrowIfCancellationRequested()
+    $a=$Session.initial.rootA;$b=$Session.initial.rootB
+    $identityA=$Session.initial.rootIdentityA;$identityB=$Session.initial.rootIdentityB
+    if(-not $identityA -or -not $identityB){throw 'Source identities required for protected export.'}
+    $staging=[CentralBC.Comparator.TemporaryWorkspace]::Open($a,$b,$Directory,$identityA,$identityB)
+    try{
+        $total=Write-BcComparisonListCsv $Session $staging $Filter $CancellationToken
+        $published=[CentralBC.Comparator.TemporaryWorkspace]::PublishVerifiedCsv($staging,$a,$identityA,$b,$identityB,$Directory,$CancellationToken)
+        [pscustomobject]@{status='ListExported';path=$published.Path;sha256=$published.Sha256;records=$total}
+    }finally{$staging.Dispose()}
+}

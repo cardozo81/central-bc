@@ -371,6 +371,79 @@ namespace CentralBC.Comparator {
             return a.nodeType==b.nodeType && a.name==b.name && a.namespaceUri==b.namespaceUri &&
                 String.Equals(a.value,b.value,StringComparison.Ordinal);
         }
+        // Prove correspondence from the sealed A inventory and a delta already
+        // restricted to root attributes and bilateral text replacements. B
+        // therefore has the same element/child positions and expanded names.
+        public static bool ProvesUuidTextCorrespondence(object inventory,IEnumerable<string> textPositions,CancellationToken token) {
+            var records=inventory as XmlInventoryRecord[];
+            var pages=inventory as XmlInventoryPages;
+            if(records==null&&pages==null)return false;
+            var targets=new Dictionary<string,string>(StringComparer.Ordinal);
+            var anchors=new Dictionary<string,XmlObservedNode>(StringComparer.Ordinal);
+            foreach(string position in textPositions){
+                token.ThrowIfCancellationRequested();
+                string element=ReviewParentPosition(position);
+                if(element=="/"||targets.ContainsKey(element))return false;
+                targets.Add(element,position);
+                for(string path=element;path!="/";path=ReviewParentPosition(path)){
+                    if(anchors.ContainsKey(path))break;
+                    anchors.Add(path,null);
+                }
+            }
+            if(targets.Count==0)return false;
+            foreach(var row in ReviewInventoryRecords(records,pages,token)){
+                XmlObservedNode node=row.node;
+                if(anchors.ContainsKey(row.position)){
+                    if(node.nodeType!="Element")return false;
+                    anchors[row.position]=node;
+                }
+                if(row.position=="/"||row.position[row.position.Length-1]!='/')continue;
+                string textPosition;
+                if(targets.TryGetValue(ReviewParentPosition(row.position),out textPosition)&&row.position!=textPosition)
+                    return false;
+            }
+            foreach(string element in targets.Keys){
+                XmlObservedNode node=anchors[element];
+                if(node==null||!ReviewLocalName(node.name).EndsWith("UUID",StringComparison.Ordinal))return false;
+            }
+            // A stable ordinal is insufficient when equivalent siblings may
+            // have exchanged places. Require a unique name under each parent
+            // along the path, including the direct parent of the UUID.
+            var unique=new Dictionary<string,string>(StringComparer.Ordinal);
+            var parentPositions=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var anchor in anchors){
+                if(anchor.Value==null)return false;
+                string parent=ReviewParentPosition(anchor.Key);
+                parentPositions.Add(parent);
+                string key=ReviewSiblingKey(parent,anchor.Value);
+                if(unique.ContainsKey(key))return false;
+                unique.Add(key,anchor.Key);
+            }
+            foreach(var row in ReviewInventoryRecords(records,pages,token)){
+                if(row.node.nodeType!="Element")continue;
+                string parent=ReviewParentPosition(row.position);
+                if(!parentPositions.Contains(parent))continue;
+                string expected;
+                if(unique.TryGetValue(ReviewSiblingKey(parent,row.node),out expected)&&row.position!=expected)return false;
+            }
+            return true;
+        }
+        private static IEnumerable<XmlInventoryRecord> ReviewInventoryRecords(XmlInventoryRecord[] records,XmlInventoryPages pages,CancellationToken token){
+            if(records!=null){
+                foreach(var row in records){token.ThrowIfCancellationRequested();yield return row;}
+            }else{
+                for(int offset=0;offset<pages.Count;offset+=256)
+                    foreach(var row in pages.ReadPage(offset,256,token))yield return row;
+            }
+        }
+        private static string ReviewParentPosition(string position){
+            return position.Substring(0,position.LastIndexOf('/',position.Length-2)+1);
+        }
+        private static string ReviewLocalName(string name){return name.Substring(name.IndexOf(':')+1);}
+        private static string ReviewSiblingKey(string parent,XmlObservedNode node){
+            return parent+"@"+Number(node.namespaceUri.Length)+":"+node.namespaceUri+":"+ReviewLocalName(node.name);
+        }
+
         public static XmlInventoryRecord[] InventoryNodes(XmlObservedTree tree,CancellationToken token) {
             if(tree==null)throw new ArgumentNullException("tree");
             token.ThrowIfCancellationRequested();

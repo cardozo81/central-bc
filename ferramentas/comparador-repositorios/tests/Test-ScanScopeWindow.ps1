@@ -51,3 +51,63 @@ $cancelled=Show-BcScanScopeWindow -PreviousDraft $result.Draft -EngineeringInter
 }
 Assert-BcScopeUi ($null -eq $cancelled -and $result.Draft.UserText -eq 'João') 'Cancel discards changes.'
 'Scan scope WPF interaction fixtures passed.'
+
+$neutral=Show-BcScanScopeWindow -PreviousDraft $result.Draft -EngineeringInteractionTest {
+    param($window,$controls,$state,$categories,$formats,$components)
+    Select-BcScopeUiChoice $controls.HistorySide 'B'
+    Select-BcScopeUiChoice $controls.HistoryRecords 'Different'
+    Select-BcScopeUiChoice $controls.AttributeOperator 'Only'
+    $controls.AttributeText.Text='Sintético'
+    Select-BcScopeUiChoice $controls.UserOperator 'All'
+    Assert-BcScopeUi ($state.effective.HistorySide -ceq 'B' -and $state.effective.HistoryRecords -ceq 'Different') 'Keep qualifiers while another history operator applies'
+    Select-BcScopeUiChoice $controls.AttributeOperator 'All'
+    Assert-BcScopeUi ($controls.HistorySide.SelectedItem.Tag -ceq 'Both' -and $controls.HistoryRecords.SelectedItem.Tag -ceq 'All') 'Clearing the last history operator resets qualifiers visibly'
+    Select-BcScopeUiChoice $controls.FormatOperator 'All'
+    Select-BcScopeUiChoice $controls.ComponentOperator 'All'
+    Assert-BcScopeUi ($state.effective.ReviewEol -ceq 'Disregard') 'Neutralizing searches preserves independent review policy'
+    Assert-BcScopeUi ((Get-BcScanCoverageKind $state.effective) -ceq 'FullWithReviewPolicy') 'Manual neutralization restores integral coverage'
+    Invoke-BcScopeUiClick $controls.Apply
+}
+$equivalentRestore=New-BcScanScopeDraft
+$equivalentRestore.ReviewEol='Disregard'
+foreach($key in $equivalentRestore.Keys){
+    Assert-BcScopeUi ((ConvertTo-Json -InputObject $neutral.Draft[$key] -Compress) -ceq (ConvertTo-Json -InputObject $equivalentRestore[$key] -Compress)) ('Same effective value after reset: '+$key)
+}
+$standalone=Show-BcScanScopeWindow -PreviousDraft $neutral.Draft -EngineeringInteractionTest {
+    param($window,$controls,$state,$categories,$formats,$components)
+    Assert-BcScopeUi (-not (Test-BcScanInvestigationActive $state.effective)) 'Reopen does not revive the discarded search'
+    Select-BcScopeUiChoice $controls.HistoryRecords 'Different'
+    Assert-BcScopeUi ((Get-BcScanCoverageKind $state.effective) -ceq 'SelectedInvestigation') 'Explicit standalone history restriction is still valid'
+    Invoke-BcScopeUiClick $controls.Apply
+}
+$outside=Show-BcScanScopeWindow -PreviousDraft $standalone.Draft -EngineeringInteractionTest {
+    param($window,$controls,$state,$categories,$formats,$components)
+    Select-BcScopeUiChoice $controls.ComponentOperator 'Except'
+    $components.History.IsChecked=$true
+    Invoke-BcScopeUiClick $components.History
+    Assert-BcScopeUi (-not $controls.HistorySection.IsEnabled -and -not (Test-BcScanInvestigationActive $state.effective)) 'Excluded component cannot restrict analysis'
+    Invoke-BcScopeUiClick $controls.Apply
+}
+Assert-BcScopeUi ($outside.Draft.HistoryRecords -ceq 'All') 'Disabled values cannot leak into the next applied draft'
+'PASS manual neutralization, valid standalone restriction and disabled fields'
+
+$rootPolicy=Show-BcScanScopeWindow -EngineeringInteractionTest {
+    param($window,$controls,$state)
+    Assert-BcScopeUi ($controls.ReviewDefinitionRoot.SelectedItem.Tag -ceq 'Consider' -and
+        $controls.ReviewDefinitionRoot.IsEnabled) 'Root review policy is available and off by default'
+    Select-BcScopeUiChoice $controls.ReviewDefinitionRoot 'Disregard'
+    Assert-BcScopeUi ($state.effective.ReviewDefinitionRoot -ceq 'Disregard' -and
+        -not (Test-BcScanInvestigationActive $state.effective)) 'Review policy does not start an investigation'
+    Invoke-BcScopeUiClick $controls.Apply
+}
+Assert-BcScopeUi ($rootPolicy.Draft.ReviewDefinitionRoot -ceq 'Disregard') 'Applied root review policy is retained'
+
+$uuidChoice=Show-BcScanScopeWindow -PreviousDraft $rootPolicy.Draft -EngineeringInteractionTest {
+    param($window,$controls,$state)
+    Assert-BcScopeUi ($controls.ReviewDefinitionUuid.SelectedItem.Tag -ceq 'Consider' -and $controls.ReviewDefinitionUuid.IsEnabled) 'UUID option is independently off by default'
+    Select-BcScopeUiChoice $controls.ReviewDefinitionUuid 'Disregard'
+    Assert-BcScopeUi ($state.effective.ReviewDefinitionRoot -ceq 'Disregard' -and
+        $state.effective.ReviewDefinitionUuid -ceq 'Disregard' -and -not (Test-BcScanInvestigationActive $state.effective)) 'Both XML review policies can be selected together'
+    Invoke-BcScopeUiClick $controls.Apply
+}
+Assert-BcScopeUi ($uuidChoice.Draft.ReviewDefinitionUuid -ceq 'Disregard') 'UUID policy survives Apply'

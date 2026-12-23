@@ -641,6 +641,202 @@ try{
     New-FixtureZip (Join-Path $b 'external-dtd.zip') @((Entry 'Definition_X.xml' '<!DOCTYPE Product SYSTEM "file:///C:/not-read"><Product name="B" modelType="api"/>'))
     $external=Compare-Fixture 'external-dtd.zip'
     Assert-True ($external.status -ceq 'ObservedInternalBytes' -and $external.definitionB.status -ceq 'Recognized' -and $external.definitionB.doctypeIgnored -and $external.definitionB.metadata.name -ceq 'B' -and $external.xmlStructure.status -ceq 'Different') 'Comparator-only external DOCTYPE fallback preserves Definition metadata'
+    foreach($sample in @(
+        @{name='lowercase-dom.zip';xml='<product name="P" modelType="api"/>'},
+        @{name='lowercase-stream.zip';xml=('<product name="P" modelType="api"><Unknown>'+('x'*1048576)+'</Unknown></product>')},
+        @{name='lowercase-doctype.zip';xml='<!DOCTYPE product SYSTEM "file:///C:/not-read"><product name="P" modelType="api"/>'}
+    )){
+        New-FixtureZip (Join-Path $a $sample.name) @((Entry 'Definition_X.xml' '<Product name="P" modelType="api"/>'))
+        New-FixtureZip (Join-Path $b $sample.name) @((Entry 'Definition_X.xml' $sample.xml))
+        $caseResult=Compare-Fixture $sample.name 2MB 2MB
+        Assert-True ($caseResult.definitionA.status -ceq 'Recognized' -and $caseResult.definitionB.status -ceq 'Inconclusive') ('Case-sensitive Product root: '+$sample.name)
+    }
+    foreach($profile in @('application:','taskscheduler:TimeBased','carousel:','authorization:','shoppingcartitem:',
+        'zonedefinition:ZonePublic','process:','shoppingcart:','uidefinition:ProcessLayout','task:TaskExportRoot',
+        'task:FutureLayout','search:automatic','api:','product:','floatingbutton:','productcategorization:',
+        'generic:','modelselectorcomponent:','future-model:future-subtype')){
+        $kind,$subtype=$profile.Split(':',2)
+        $head='<Product name="Sintético" modelType="'+$kind+'" subModelType="'+$subtype+'"><Extension xmlns="urn:synthetic"><Nested>'
+        $tail='</Nested></Extension></Product>'
+        $leftProfile=Join-Path $a 'profile.zip';$rightProfile=Join-Path $b 'profile.zip'
+        try{
+            New-FixtureZip $leftProfile @((Entry 'Definition_X.xml' ($head+'<Entity uuid="same" old=""/><Entity uuid="same" value="antes"/>'+$tail)))
+            New-FixtureZip $rightProfile @((Entry 'Definition_X.xml' ($head+'<Entity uuid="same"/><Entity uuid="same" value="depois"/><FutureNode/>'+$tail)))
+            $profileResult=Compare-Fixture 'profile.zip'
+            Assert-True ($profileResult.packageKindA -ceq 'DefinitionZip' -and $profileResult.packageKindB -ceq 'DefinitionZip' -and
+                $profileResult.definitionB.metadata.modelType -ceq $kind -and $profileResult.definitionB.metadata.subModelType -ceq $subtype -and
+                $profileResult.definitionReview.priority -ceq 'ReviewHigh' -and $profileResult.xmlStructure.status -ceq 'Different') ('Profile comparison: '+$profile)
+        }finally{[IO.File]::Delete($leftProfile);[IO.File]::Delete($rightProfile)}
+    }
+    # Root review consumes the complete structural delta without modifying evidence.
+    $leftReviewXml='<Product name="Anterior" modelType="api" removed=""><Metadata><Nested value="A"/></Metadata></Product>'
+    $rightReviewXml='<Product name="Novo" modelType="api" inserted=""><Metadata><Nested value="A"/></Metadata></Product>'
+    $candidatePolicy=Resolve-BcScanScope @{ReviewDefinitionRoot='Disregard'}
+    $leftExtras=@((Entry 'Editor/a.txt' 'esquerda'),(Entry 'Editor/sub/remove.csv' 'removido'),(Entry 'Editor/sub/nested.xml' '<X value="a"/>'))
+    $rightExtras=@((Entry 'Editor/a.txt' 'direita'),(Entry 'Editor/sub/add.csv' 'incluído'),(Entry 'Editor/sub/nested.xml' '<X value="b"/>'))
+    foreach($case in @(
+        @{name='root';xml=$rightReviewXml},
+        @{name='descendant';xml=$leftReviewXml.Replace('value="A"','value="B"')},
+        @{name='mixed';xml=$rightReviewXml.Replace('value="A"','value="B"')},
+        @{name='identical';xml=$leftReviewXml},
+        @{name='rootText';xml=$rightReviewXml.Replace('<Metadata>','texto<Metadata>')},
+        @{name='rootNamespace';xml=$rightReviewXml.Replace('<Product ','<Product xmlns="urn:other" ')},
+        @{name='rootName';xml=$rightReviewXml.Replace('Product','Other')},
+        @{name='invalid';xml='<Product'},
+        @{name='ambiguous';xml=$rightReviewXml;extra=(Entry 'Definition_Extra.xml' $rightReviewXml)},
+        @{name='outside';xml=$rightReviewXml;extra=(Entry 'EditorBackup/a.txt' 'externo')},
+        @{name='otherCase';xml=$rightReviewXml;extra=(Entry 'editor/other.txt' 'externo')},
+        @{name='limit';xml=$rightReviewXml;options=@{MaxXmlNodes=1}},
+        @{name='corruptNested';xml=$rightReviewXml;extra=(Entry 'Editor/sub/broken.zip' 'arquivo inválido')},
+        @{name='large';xml=$rightReviewXml.Replace('<Metadata>','<Metadata>'+('x'*1048576));large=$true}
+    )){
+        $leftXml=if($case.large){$leftReviewXml.Replace('<Metadata>','<Metadata>'+('x'*1048576))}else{$leftReviewXml}
+        $pathA=Join-Path $a 'root-review.zip';$pathB=Join-Path $b 'root-review.zip'
+        try{
+            $membersA=@((Entry 'Definition_Root.xml' $leftXml))
+            $members=@((Entry 'Definition_Root.xml' $case.xml))
+            if($case.name -cne 'otherCase'){$membersA+=$leftExtras;$members+=$rightExtras}
+            New-FixtureZip $pathA $membersA
+            if($case.extra){$members+=@($case.extra)}
+            New-FixtureZip $pathB $members
+            $capture=[pscustomobject]@{
+                Evidence=[pscustomobject]@{RelativePath='root-review.zip';BinaryStatus='Different'}
+                Left=[pscustomobject]@{Bytes=[IO.File]::ReadAllBytes($pathA)}
+                Right=[pscustomobject]@{Bytes=[IO.File]::ReadAllBytes($pathB)}
+            }
+            $bounds=if($case.options){$case.options}else{@{}}
+            $with=Compare-BcCapturedPackage -Captured $capture -ScanScope $candidatePolicy @bounds
+            if($case.name -cin @('root','large')){
+                $before=Compare-BcCapturedPackage -Captured $capture
+                Assert-True ($null -eq $before.scanReview -and $with.scanReview.originalPriority -ceq 'ReviewHigh' -and
+                    $with.scanReview.priority -ceq 'ReviewRecommendedRootAttributes' -and $with.packageCondition -ceq 'InternalContentDifferent' -and
+                    $with.memberCoverage -ceq 'VerifiedAllMembers' -and $with.xmlStructure.differences.Count -eq 3) ('Root-only scope: '+$case.name)
+                $beforeMembers=$before.entries|Select-Object path,condition,sha256A,sha256B,textStatus,diff,xmlStructure
+                $afterMembers=$with.entries|Select-Object path,condition,sha256A,sha256B,textStatus,diff,xmlStructure
+                Assert-True ((ConvertTo-Json $beforeMembers -Depth 25 -Compress) -ceq (ConvertTo-Json $afterMembers -Depth 25 -Compress)) 'Policy preserves member evidence'
+            }elseif($case.name -cin @('outside','otherCase')){
+                Assert-True ($with.scanReview.priority -ceq 'ReviewHigh' -and @($with.scanReview.remainingMembers).Count -eq 1) 'Independent paths cannot be disregarded'
+            }else{
+                Assert-True ($null -eq $with.scanReview) ('Ineligible case stays unchanged: '+$case.name)
+            }
+            if($case.name -cin @('descendant','mixed')){
+                $editor=@($with.entries|Where-Object {$_.path.StartsWith('Editor/',[StringComparison]::Ordinal)})
+                Assert-True ($with.definitionReview.priority -ceq 'ReviewHigh' -and $editor.Count -eq 4 -and
+                    @($editor|Where-Object condition -ceq Different).Count -eq 2 -and @($editor|Where-Object condition -ceq OnlyA).Count -eq 1 -and
+                    @($editor|Where-Object condition -ceq OnlyB).Count -eq 1 -and
+                    ($editor|Where-Object path -ceq 'Editor/a.txt').diff.rows.Count -gt 0 -and
+                    ($editor|Where-Object path -ceq 'Editor/sub/nested.xml').xmlStructure.differences.Count -gt 0) 'High priority retains all Editor comparisons'
+            }
+        }finally{[IO.File]::Delete($pathA);[IO.File]::Delete($pathB)}
+    }
+    Write-Host 'PASS Definition root review, ineligible changes and preserved Editor evidence'
+    $uuidPolicy=Resolve-BcScanScope @{ReviewDefinitionUuid='Disregard'}
+    $combinedPolicy=Resolve-BcScanScope @{ReviewDefinitionUuid='Disregard';ReviewDefinitionRoot='Disregard'}
+    $rootPolicy=Resolve-BcScanScope @{ReviewDefinitionRoot='Disregard'}
+    $uuidBase='<Product name="A" modelType="api" xmlns:n="urn:one"><Left><UUID>old1</UUID><n:DefinitionValueUUID>old2</n:DefinitionValueUUID></Left><Right><OtherUUID>old3</OtherUUID><Other>same</Other></Right></Product>'
+    $uuidNew=$uuidBase.Replace('old','new')
+    foreach($case in @(
+        @{name='disabled';before=$uuidBase;after=$uuidNew},
+        @{name='uuid';before=$uuidBase;after=$uuidNew;policy=$uuidPolicy;expected='ReviewRecommendedUuid';count=3},
+        @{name='uuid-root-off';before=$uuidBase;after=$uuidNew.Replace('name="A"','name="B"');policy=$uuidPolicy},
+        @{name='root-uuid-off';before=$uuidBase;after=$uuidNew.Replace('name="A"','name="B"');policy=$rootPolicy},
+        @{name='combined';before=$uuidBase;after=$uuidNew.Replace('name="A"','name="B"');policy=$combinedPolicy;expected='ReviewRecommendedRootAttributesUuid';count=3},
+        @{name='root-only';before=$uuidBase;after=$uuidBase.Replace('name="A"','name="B"');policy=$rootPolicy;expected='ReviewRecommendedRootAttributes';count=0},
+        @{name='non-eligible';before=$uuidBase;after=$uuidNew.Replace('same','changed');policy=$combinedPolicy},
+        @{name='lowercase';before=$uuidBase.Replace('OtherUUID','OtherUuid');after=$uuidNew.Replace('OtherUUID','OtherUuid');policy=$uuidPolicy},
+        @{name='repeated-element';before=$uuidBase.Replace('</UUID>','</UUID><UUID>peer</UUID>');after=$uuidNew.Replace('</UUID>','</UUID><UUID>peer</UUID>');policy=$uuidPolicy},
+        @{name='repeated-parent';before=$uuidBase.Replace('</Left>','</Left><Left><UUID>peer</UUID></Left>');after=$uuidNew.Replace('</Left>','</Left><Left><UUID>peer</UUID></Left>');policy=$uuidPolicy},
+        @{name='move-value';before=$uuidBase;after=$uuidBase.Replace('old1','old3').Replace('<OtherUUID>old3','<OtherUUID>old1');policy=$uuidPolicy},
+        @{name='move-element';before=$uuidBase;after=$uuidNew.Replace('<UUID>new1</UUID>','').Replace('<Right>','<Right><UUID>new1</UUID>');policy=$uuidPolicy},
+        @{name='attribute';before=$uuidBase;after=$uuidNew.Replace('<UUID>','<UUID value="new">');policy=$uuidPolicy},
+        @{name='stable-attribute';before=$uuidBase.Replace('<UUID>','<UUID value="same">');after=$uuidNew.Replace('<UUID>','<UUID value="same">');policy=$uuidPolicy;expected='ReviewRecommendedUuid';count=3},
+        @{name='mixed-content';before=$uuidBase.Replace('old1','old1<X/>');after=$uuidNew.Replace('new1','new1<X/>');policy=$uuidPolicy},
+        @{name='namespace';before=$uuidBase;after=$uuidNew.Replace('urn:one','urn:two');policy=$combinedPolicy},
+        @{name='empty';before=$uuidBase;after=$uuidNew.Replace('new1','');policy=$uuidPolicy},
+        @{name='inclusion';before=$uuidBase;after=$uuidNew.Replace('<Other>','<ExtraUUID>x</ExtraUUID><Other>');policy=$uuidPolicy},
+        @{name='exclusion';before=$uuidBase;after=$uuidNew.Replace('<UUID>new1</UUID>','');policy=$uuidPolicy},
+        @{name='identical';before=$uuidBase;after=$uuidBase;policy=$combinedPolicy},
+        @{name='independent';before=$uuidBase;after=$uuidNew;policy=$uuidPolicy;expected='ReviewHigh';count=3;extra=(Entry 'EditorBackup/value.txt' 'independente')},
+        @{name='corrupt-nested';before=$uuidBase;after=$uuidNew;policy=$uuidPolicy;extra=(Entry 'Editor/sub/broken.zip' 'invalid')},
+        @{name='limited';before=$uuidBase;after=$uuidNew;policy=$uuidPolicy;maxNodes=1}
+    )){
+        $pathA=Join-Path $a 'uuid-policy.zip';$pathB=Join-Path $b 'uuid-policy.zip'
+        try{
+            New-FixtureZip $pathA @((Entry 'Definition_Uuid.xml' $case.before),(Entry 'Editor/sub/value.txt' 'antes'),(Entry 'Editor/sub/remove.txt' 'removido'))
+            $members=@((Entry 'Definition_Uuid.xml' $case.after),(Entry 'Editor/sub/value.txt' 'depois'),(Entry 'Editor/sub/add.txt' 'incluído'))
+            if($case.extra){$members+=@($case.extra)}
+            New-FixtureZip $pathB $members
+            $captured=[pscustomobject]@{Evidence=[pscustomobject]@{RelativePath='uuid-policy.zip';BinaryStatus='Different'};
+                Left=[pscustomobject]@{Bytes=[IO.File]::ReadAllBytes($pathA)};Right=[pscustomobject]@{Bytes=[IO.File]::ReadAllBytes($pathB)}}
+            $limit=if($case.maxNodes){$case.maxNodes}else{250000}
+            $checked=Compare-BcCapturedPackage -Captured $captured -ScanScope $case.policy -MaxXmlNodes $limit
+            if($case.expected){
+                Assert-True ($checked.scanReview.priority -ceq $case.expected -and $checked.scanReview.originalPriority -ceq 'ReviewHigh' -and
+                    $checked.scanReview.uuidPositions.Count -eq $case.count -and $checked.packageCondition -ceq 'InternalContentDifferent') ('UUID review: '+$case.name)
+                $physical=Compare-BcCapturedPackage -Captured $captured
+                foreach($property in @('entries','xmlStructure','definitionReview')){
+                    Assert-True ((ConvertTo-Json -InputObject $checked.$property -Depth 30 -Compress) -ceq
+                        (ConvertTo-Json -InputObject $physical.$property -Depth 30 -Compress)) ('Original evidence: '+$case.name+' / '+$property)
+                }
+            }else{
+                Assert-True ($null -eq $checked.scanReview) ('Ineligible UUID delta: '+$case.name)
+            }
+            if($case.name -ceq 'non-eligible'){
+                $editor=@($checked.entries|Where-Object {$_.path -clike 'Editor/*'})
+                Assert-True ($checked.definitionReview.priority -ceq 'ReviewHigh' -and $editor.Count -eq 3 -and
+                    @($editor|Where-Object condition -ceq OnlyA).Count -eq 1 -and @($editor|Where-Object condition -ceq OnlyB).Count -eq 1 -and
+                    ($editor|Where-Object condition -ceq Different).diff.rows.Count -gt 0) 'Relevant descendant retains all Editor differences'
+            }
+        }finally{[IO.File]::Delete($pathA);[IO.File]::Delete($pathB)}
+    }
+    $padding='<Padding>'+('<Literal>abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789</Literal>'*17000)+'</Padding>'
+    $compactA=Join-Path $a 'uuid-compact.zip';$compactB=Join-Path $b 'uuid-compact.zip'
+    try{
+        New-FixtureZip $compactA @((Entry 'Definition_Uuid.xml' ($uuidBase.Replace('</Product>',$padding+'</Product>'))))
+        New-FixtureZip $compactB @((Entry 'Definition_Uuid.xml' ($uuidNew.Replace('</Product>',$padding+'</Product>'))))
+        $capture=[pscustomobject]@{Evidence=[pscustomobject]@{RelativePath='uuid-compact.zip';BinaryStatus='Different'};
+            Left=[pscustomobject]@{Bytes=[IO.File]::ReadAllBytes($compactA)};Right=[pscustomobject]@{Bytes=[IO.File]::ReadAllBytes($compactB)}}
+        $compact=Compare-BcCapturedPackage -Captured $capture -ScanScope $uuidPolicy -CompactSpool
+        Assert-True ($compact.definitionA.independentNodes -is [CentralBC.Comparator.XmlInventoryPages] -and
+            $compact.scanReview.priority -ceq 'ReviewRecommendedUuid' -and $compact.scanReview.uuidPositions.Count -eq 3) 'UUID evidence proof works with paged streaming inventory'
+    }finally{[IO.File]::Delete($compactA);[IO.File]::Delete($compactB)}
+    Write-Host 'PASS UUID review combinations, correspondence and preserved Editor evidence'
+    foreach($scenario in @(
+        @{root=$true;uuid=$false;local=14;central=16;cause='ZipIntegrity'},
+        @{root=$false;uuid=$true;local=6;central=8;cause='ZipProtected'},
+        @{root=$true;uuid=$true;local=14;central=16;cause='ZipIntegrity'}
+    )){
+        $rootB=if($scenario.root){'B'}else{'A'}
+        $uuidB=if($scenario.uuid){'new'}else{'old'}
+        $scope=Resolve-BcScanScope @{
+            ReviewDefinitionRoot=$(if($scenario.root){'Disregard'}else{'Consider'})
+            ReviewDefinitionUuid=$(if($scenario.uuid){'Disregard'}else{'Consider'})
+        }
+        $pA=Join-Path $a 'combined-review.zip';$pB=Join-Path $b 'combined-review.zip'
+        try{
+            New-FixtureZip $pA @((Entry 'Editor/sub/blocked.txt' 'contents'),(Entry 'Definition_A.xml' '<Product name="A" modelType="api"><Entity><UUID>old</UUID></Entity></Product>'),(Entry 'Editor/valid.txt' 'left'))
+            New-FixtureZip $pB @((Entry 'Editor/sub/blocked.txt' 'contents'),(Entry 'Definition_A.xml' ('<Product name="'+$rootB+'" modelType="api"><Entity><UUID>'+$uuidB+'</UUID></Entity></Product>')),(Entry 'Editor/valid.txt' 'right'))
+            $bytesA=[IO.File]::ReadAllBytes($pA)
+            $bytesB=[IO.File]::ReadAllBytes($pB)
+            $central=[int][BitConverter]::ToUInt32($bytesB,$bytesB.Length-6)
+            $capture=[pscustomobject]@{Evidence=[pscustomobject]@{RelativePath='combined-review.zip';BinaryStatus='Different'};
+                Left=[pscustomobject]@{Bytes=$bytesA};Right=[pscustomobject]@{Bytes=$bytesB}}
+            $verified=Compare-BcCapturedPackage -Captured $capture -ScanScope $scope
+            Assert-True ($verified.scanReview.allChangesCosmetic -eq $true) 'Combined control qualifies before introducing the failure'
+            $bytesB[$scenario.local]=$bytesB[$scenario.local] -bxor 1
+            $bytesB[$central+$scenario.central]=$bytesB[$central+$scenario.central] -bxor 1
+            $observed=Compare-BcCapturedPackage -Captured $capture -ScanScope $scope
+            $failures=@(Get-BcIncompleteMemberDiagnostics $observed 'combined-review.zip')
+            $valid=@($observed.entries|Where-Object path -ceq 'Editor/valid.txt')[0]
+            Assert-True ($observed.status -ceq 'Partial' -and $observed.memberCoverage -ceq 'Partial' -and
+                $null -eq $observed.scanReview -and $observed.xmlStructure.status -ceq 'Different' -and
+                $valid.condition -ceq 'Different' -and $valid.diff.rows.Count -gt 0 -and
+                $failures.Count -eq 1 -and $failures[0].member -ceq 'Editor/sub/blocked.txt' -and
+                $failures[0].cause -ceq $scenario.cause -and $failures[0].side -ceq 'B' -and
+                $failures[0].sha256A -and -not $failures[0].sha256B) 'Incomplete Editor member prevents cosmetic review without losing evidence'
+        }finally{[IO.File]::Delete($pA);[IO.File]::Delete($pB)}
+    }
+    Write-Host 'PASS Definition review policies never mask Editor member failures'
     $smallBudget=Compare-Fixture 'definition.zip' 1000000 1000000 @{MaxResultRows=1}
     Assert-True ($smallBudget.status -ceq 'Partial' -and $smallBudget.memberCoverage -ceq 'VerifiedAllMembers' -and $smallBudget.xmlStructure.status -ceq 'Inconclusive' -and $smallBudget.nodeInventoryPolicy -ceq 'IndependentObservedSides') 'Main structural budget fail-closed'
     Assert-True ($smallBudget.definitionB.independentNodes.Count -eq $smallBudget.definitionB.inventory.nodeCount) 'Full B inventory retained without incomplete delta'

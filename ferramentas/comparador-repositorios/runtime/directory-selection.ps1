@@ -34,7 +34,7 @@ function Read-BcComparatorPreferences {
         }
         # Validate with the same normalizer used by the comparison. A stale draft
         # must not prevent the paths or the initial window from being restored.
-        try{Resolve-BcScanScope $draft|Out-Null}catch{$draft=New-BcScanScopeDraft;Write-Warning 'Escopo salvo inválido; restaurada a configuração padrão.'}
+        try{$draft=Resolve-BcScanScope $draft}catch{$draft=New-BcScanScopeDraft;Write-Warning 'Escopo salvo inválido; restaurada a configuração padrão.'}
         $selection=@{A=$data.A;B=$data.B;ScanScope=$draft}
         if($data.WorkspaceDirectory -is [string] -and -not [string]::IsNullOrWhiteSpace($data.WorkspaceDirectory)){$selection.WorkspaceDirectory=$data.WorkspaceDirectory}
         return $selection
@@ -46,7 +46,7 @@ function Save-BcComparatorPreferences {
     . (Join-Path $PSScriptRoot 'scan-scope.ps1')
     $draft=New-BcScanScopeDraft
     if($Selection.ScanScope){foreach($key in @($draft.Keys)){if($Selection.ScanScope.Contains($key)){$draft[$key]=$Selection.ScanScope[$key]}}}
-    Resolve-BcScanScope $draft|Out-Null
+    $draft=Resolve-BcScanScope $draft
     $data=[ordered]@{schemaVersion=1;lastStartedUtc=[DateTime]::UtcNow.ToString('o');A=[string]$Selection.A;B=[string]$Selection.B;WorkspaceDirectory=[string]$Selection.WorkspaceDirectory;scanScope=$draft}
     $json=ConvertTo-Json -InputObject $data -Depth 8
     Invoke-BcPreferencesLock {
@@ -125,7 +125,7 @@ function Show-BcDirectorySelection {
     param([Parameter(Mandatory)][ValidateSet('Compare','Export')][string]$Mode,
         [string]$RootA,[string]$RootB,[hashtable]$Limits=@{},$Owner,
         [hashtable]$PreviousSelection,[switch]$LockEvidenceLimit,
-        [scriptblock]$EngineeringInteractionTest,[string]$ExportSummary,[ValidateSet('ZIP','TXT')][string]$ExportFormat='ZIP')
+        [scriptblock]$EngineeringInteractionTest,[string]$ExportSummary,[ValidateSet('ZIP','TXT','CSV')][string]$ExportFormat='ZIP')
     if([Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::STA){throw 'WPF requer uma sessão STA.'}
     Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
     $xaml=@'
@@ -198,8 +198,8 @@ function Show-BcDirectorySelection {
     if($Mode -ceq 'Compare'){
         . (Join-Path $PSScriptRoot 'scan-scope-window.ps1')
         if($PreviousSelection -and $PreviousSelection.ContainsKey('ScanScope')){
-            $selectionState.scanDraft=$PreviousSelection.ScanScope.Clone()
-            $selectionState.scanScope=Resolve-BcScanScope $selectionState.scanDraft
+            $selectionState.scanScope=Resolve-BcScanScope $PreviousSelection.ScanScope
+            $selectionState.scanDraft=$selectionState.scanScope.Clone()
             $selectionControls.ScanSummary.Text=Get-BcScanScopeSummary $selectionState.scanScope
         }
         $selectionControls.ConfigureScan.Add_Click({
@@ -340,7 +340,7 @@ function Show-BcDirectorySelection {
                 }
                 # Preserve an explicitly applied draft even when its effective scope is complete.
                 # The engine already treats explicit All as the default; untouched UI still omits ScanScope.
-                if($null -ne $selectionState.scanDraft){$selectionState.selection['ScanScope']=$selectionState.scanDraft.Clone()}
+                if($null -ne $selectionState.scanDraft){$selectionState.selection['ScanScope']=$selectionState.scanScope.Clone()}
             }else{
                 $field=$selectionControls.PathDestination;$dest=Resolve-BcSelectedFolder $field.Text 'Pasta do resultado'
                 $check=[CentralBC.Comparator.DestinationPolicy]::Observe($RootA,$RootB,$dest)

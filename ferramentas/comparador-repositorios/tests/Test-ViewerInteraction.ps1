@@ -288,6 +288,12 @@ try{
         Assert-True ((Read-BcComparatorPreferences -Path $preferencePath).A -eq $b) 'Atomic replacement'
         $raw=ConvertFrom-Json ([IO.File]::ReadAllText($preferencePath))
         Assert-True ($raw.schemaVersion -eq 1 -and $raw.lastStartedUtc -and -not $raw.PSObject.Properties['MaxEvidenceBytes']) 'Versioned preferences exclude technical limits'
+        $raw.scanScope.HistorySide='B'
+        $raw.scanScope.HistoryRecords='Different'
+        [IO.File]::WriteAllText($preferencePath,(ConvertTo-Json $raw -Depth 8))
+        $reopened=Read-BcComparatorPreferences -Path $preferencePath
+        $reopened.ScanScope.FormatOperator='All'
+        Assert-True (-not (Test-BcScanInvestigationActive (Resolve-BcScanScope $reopened.ScanScope))) 'Disabled legacy values do not reactivate after expanding a saved format scope'
         $raw.scanScope|Add-Member -NotePropertyName UnknownFutureField -NotePropertyValue 'ignored'
         [IO.File]::WriteAllText($preferencePath,(ConvertTo-Json $raw -Depth 8))
         Assert-True (-not (Read-BcComparatorPreferences -Path $preferencePath).ScanScope.ContainsKey('UnknownFutureField')) 'Unknown field ignored'
@@ -296,6 +302,28 @@ try{
         Clear-BcComparatorPreferences -Path $preferencePath
         Assert-True (-not [IO.File]::Exists($preferencePath)) 'Explicit clear'
     }finally{Clear-BcComparatorPreferences -Path $preferencePath}
+    . (Join-Path $runtime 'scan-scope-window.ps1')
+    . (Join-Path $runtime 'bundle-export.ps1')
+    $neutralScan=Show-BcScanScopeWindow -PreviousDraft @{UserOperator='Only';UserText='Sintético';HistorySide='B';HistoryRecords='Different'} -EngineeringInteractionTest {
+        param($window,$controls)
+        $controls.UserOperator.SelectedIndex=0
+        $controls.Apply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    }
+    $neutralSession=New-BcComparisonSession -A $a -B $b -ScanScope $neutralScan.Effective
+    try{
+        Assert-True ($neutralSession.status -ceq 'ObservedStable' -and (Test-BcScanScopeComplete $neutralScan.Effective) -and
+            $null -eq $neutralSession.initial.scanScope -and $neutralSession.observedCount -eq 2) ("Neutral dialog scan retains both non-Definition files: status=$($neutralSession.status); scope=$($neutralSession.initial.scanScope.coverage); excluded=$($neutralSession.initial.scanScope.excludedPairs); observed=$($neutralSession.observedCount); side=$($neutralScan.Effective.HistorySide); records=$($neutralScan.Effective.HistoryRecords)")
+        Show-BcComparisonViewer $neutralSession -EngineeringInteractionTest {
+            param($w,$c,$s)
+            Assert-True ($c.InvestigationFilterPanel.Visibility -eq 'Collapsed' -and $s.total -eq 2) 'Integral result hides Correspondências with both rows retained'
+            $c.ClearFilters.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Assert-True ($s.total -eq 2 -and $neutralSession.observedCount -eq 2) 'Result reset preserves observed population'
+            $stream=[IO.MemoryStream]::new()
+            try{
+                Assert-True ((Write-BcComparisonListCsv $neutralSession $stream $s.appliedFilter ([Threading.CancellationToken]::None)) -eq 2) 'Result reset CSV matches the integral index'
+            }finally{$stream.Dispose()}
+        }
+    }finally{if($neutralSession.store){$neutralSession.store.Dispose()}}
     $scopeController=New-BcCurrentComparisonController
     $scopeWorker=$null
     try{
@@ -933,6 +961,15 @@ try{
             $controls.ExportList.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             $txt=@(Get-ChildItem -LiteralPath $exportDir -Filter '*.txt')
             Assert-True ($txt.Count -eq 1 -and [IO.File]::ReadAllText($txt[0].FullName).Trim() -ceq 'review.zip' -and $controls.Status.Text.StartsWith('TXT exportado:') -and $controls.GlobalFilters.IsEnabled -and -not $viewerState.exportListBusy) "Actual TXT export and controls restored: $($controls.Status.Text)"
+            $controls.ExportCsvFiltered.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $filteredCsv=@(Get-ChildItem -LiteralPath $exportDir -Filter '*.csv')
+            Assert-True ($filteredCsv.Count -eq 1 -and $controls.Status.Text.StartsWith('CSV exportado:')) 'Export filtered CSV from the viewer'
+            $csvRows=@(Import-Csv -LiteralPath $filteredCsv[0].FullName -Delimiter ';')
+            Assert-True ($csvRows.Count -eq 1 -and $csvRows[0].'Nome do arquivo' -ceq 'review.zip' -and $csvRows[0].Existência -ceq 'Ambos') 'Filtered CSV matches the applied search'
+            $controls.ExportCsvAll.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            $allCsv=@(Get-ChildItem -LiteralPath $exportDir -Filter '*.csv'|Where-Object FullName -cne $filteredCsv[0].FullName)
+            Assert-True ($allCsv.Count -eq 1 -and $controls.Status.Text.StartsWith('CSV exportado:')) 'Export complete CSV from the viewer'
+            Assert-True (@(Import-Csv -LiteralPath $allCsv[0].FullName -Delimiter ';').Count -ge 3) 'Complete CSV ignores the applied search'
             $controls.Category.SelectedIndex=2
             Assert-True ($viewerState.total -eq 0 -and $controls.PageInfo.Text -ceq '0 de 0') 'Change condition immediately after TXT'
             $controls.ClearFilters.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
