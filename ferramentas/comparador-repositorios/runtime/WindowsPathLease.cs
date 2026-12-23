@@ -32,7 +32,8 @@ namespace CentralBC.Comparator {
         private readonly List<string> identities=new List<string>();
         internal SafeFileHandle Leaf { get { return handles[handles.Count-1]; } }
         private static IOException Error(string operation) {
-            return new IOException(operation+" failed (Win32 "+Marshal.GetLastWin32Error()+").");
+            int code=Marshal.GetLastWin32Error();
+            return new IOException(operation+" failed (Win32 "+code+").",unchecked((int)0x80070000)|code);
         }
         private static string Identity(NativeInfo info) {
             return info.Volume.ToString("X8")+":"+info.IndexHigh.ToString("X8")+info.IndexLow.ToString("X8");

@@ -598,10 +598,45 @@ try{
     [IO.File]::WriteAllBytes($path,$bytes)
     $r=Compare-Fixture 'crc.zip'
     Assert-True ($r.status -ceq 'Inconclusive' -and $r.packageCondition -ceq 'NotEstablished') 'Reject corrupted CRC'
+    . (Join-Path $runtime 'pair-observation.ps1')
+    foreach($case in @(
+        @{name='member-crc';local=14;directory=16;cause='ZipIntegrity'}
+        @{name='member-protected';local=6;directory=8;cause='ZipProtected'}
+        @{name='member-compression';local=8;directory=10;cause='ZipUnsupported'}
+    )){
+        $name=$case.name+'.zip'
+        New-FixtureZip (Join-Path $a $name) @((Entry 'sub/member.txt' 'same'),(Entry 'valid.txt' 'left'))
+        $path=Join-Path $b $name
+        New-FixtureZip $path @((Entry 'sub/member.txt' 'same'),(Entry 'valid.txt' 'right'))
+        $bytes=[IO.File]::ReadAllBytes($path)
+        $central=[int]([BitConverter]::ToUInt32($bytes,$bytes.Length-6))
+        $bytes[$case.local]=$bytes[$case.local] -bxor 1
+        $bytes[$central+$case.directory]=$bytes[$central+$case.directory] -bxor 1
+        [IO.File]::WriteAllBytes($path,$bytes)
+        $evidence=Compare-Fixture $name
+        $failed=@($evidence.entries|Where-Object path -ceq 'sub/member.txt')[0]
+        $valid=@($evidence.entries|Where-Object path -ceq 'valid.txt')[0]
+        $occurrence=@(Get-BcIncompleteMemberDiagnostics $evidence $name)
+        Assert-True ($evidence.status -ceq 'Partial' -and $evidence.memberCoverage -ceq 'Partial' -and
+            $failed.condition -ceq 'Inconclusive' -and $failed.sha256A -and -not $failed.sha256B -and
+            $valid.condition -ceq 'Different' -and $valid.diff.rows.Count -gt 0 -and
+            $occurrence.Count -eq 1 -and $occurrence[0].cause -ceq $case.cause -and $occurrence[0].side -ceq 'B' -and
+            $occurrence[0].sha256A -ceq $failed.sha256A -and -not $occurrence[0].sha256B) ('Member failure isolated: '+$name)
+    }
     New-FixtureZip (Join-Path $a 'dtd.zip') @((Entry 'Definition_X.xml' '<Product name="A" modelType="api"/>'))
     New-FixtureZip (Join-Path $b 'dtd.zip') @((Entry 'Definition_X.xml' '<!DOCTYPE Product [<!ENTITY x "x">]><Product name="A" modelType="api">&x;</Product>'))
     $r=Compare-Fixture 'dtd.zip'
     Assert-True ($r.status -ceq 'Partial' -and $r.definitionB.status -ceq 'Inconclusive' -and $r.packageCondition -ceq 'InternalContentDifferent') 'DTD blocked, verified binary evidence retained'
+    $corruptBytes=[IO.File]::ReadAllBytes((Join-Path $b 'member-crc.zip'))
+    $equalCapture=[pscustomobject]@{Evidence=[pscustomobject]@{BinaryStatus='Equal';RelativePath='equal.zip'};
+        Left=[pscustomobject]@{Bytes=$corruptBytes};Right=[pscustomobject]@{Bytes=$corruptBytes}}
+    $equalInvalid=Compare-BcCapturedPackage -Captured $equalCapture -ScanScope (Resolve-BcScanScope @{FormatOperator='Only';FormatKeys=@('zip-generic')})
+    Assert-True ($equalCapture.Evidence.BinaryStatus -ceq 'Equal' -and $equalInvalid.memberCoverage -ceq 'Partial' -and
+        (@($equalInvalid.entries|Where-Object path -ceq 'sub/member.txt')[0]).condition -ceq 'Inconclusive') 'Binary equality and unverified member integrity are independent under structural scope'
+    $emptyCapture=[pscustomobject]@{Evidence=[pscustomobject]@{BinaryStatus='Different';RelativePath='empty.zip'};
+        Left=[pscustomobject]@{Bytes=[byte[]]@()};Right=[pscustomobject]@{Bytes=$corruptBytes}}
+    $empty=Compare-BcCapturedPackage -Captured $emptyCapture
+    Assert-True ($empty.memberCoverage -ceq 'NotEstablished' -and $empty.blockingSide -ceq 'A') 'Empty ZIP cannot establish internal inventory'
     New-FixtureZip (Join-Path $a 'external-dtd.zip') @((Entry 'Definition_X.xml' '<Product name="A" modelType="api"/>'))
     New-FixtureZip (Join-Path $b 'external-dtd.zip') @((Entry 'Definition_X.xml' '<!DOCTYPE Product SYSTEM "file:///C:/not-read"><Product name="B" modelType="api"/>'))
     $external=Compare-Fixture 'external-dtd.zip'
@@ -766,6 +801,42 @@ try{
             $compact.scanReview.priority -ceq 'ReviewRecommendedUuid' -and $compact.scanReview.uuidPositions.Count -eq 3) 'UUID evidence proof works with paged streaming inventory'
     }finally{[IO.File]::Delete($compactA);[IO.File]::Delete($compactB)}
     Write-Host 'PASS UUID review combinations, correspondence and preserved Editor evidence'
+    foreach($scenario in @(
+        @{root=$true;uuid=$false;local=14;central=16;cause='ZipIntegrity'},
+        @{root=$false;uuid=$true;local=6;central=8;cause='ZipProtected'},
+        @{root=$true;uuid=$true;local=14;central=16;cause='ZipIntegrity'}
+    )){
+        $rootB=if($scenario.root){'B'}else{'A'}
+        $uuidB=if($scenario.uuid){'new'}else{'old'}
+        $scope=Resolve-BcScanScope @{
+            ReviewDefinitionRoot=$(if($scenario.root){'Disregard'}else{'Consider'})
+            ReviewDefinitionUuid=$(if($scenario.uuid){'Disregard'}else{'Consider'})
+        }
+        $pA=Join-Path $a 'combined-review.zip';$pB=Join-Path $b 'combined-review.zip'
+        try{
+            New-FixtureZip $pA @((Entry 'Editor/sub/blocked.txt' 'contents'),(Entry 'Definition_A.xml' '<Product name="A" modelType="api"><Entity><UUID>old</UUID></Entity></Product>'),(Entry 'Editor/valid.txt' 'left'))
+            New-FixtureZip $pB @((Entry 'Editor/sub/blocked.txt' 'contents'),(Entry 'Definition_A.xml' ('<Product name="'+$rootB+'" modelType="api"><Entity><UUID>'+$uuidB+'</UUID></Entity></Product>')),(Entry 'Editor/valid.txt' 'right'))
+            $bytesA=[IO.File]::ReadAllBytes($pA)
+            $bytesB=[IO.File]::ReadAllBytes($pB)
+            $central=[int][BitConverter]::ToUInt32($bytesB,$bytesB.Length-6)
+            $capture=[pscustomobject]@{Evidence=[pscustomobject]@{RelativePath='combined-review.zip';BinaryStatus='Different'};
+                Left=[pscustomobject]@{Bytes=$bytesA};Right=[pscustomobject]@{Bytes=$bytesB}}
+            $verified=Compare-BcCapturedPackage -Captured $capture -ScanScope $scope
+            Assert-True ($verified.scanReview.allChangesCosmetic -eq $true) 'Combined control qualifies before introducing the failure'
+            $bytesB[$scenario.local]=$bytesB[$scenario.local] -bxor 1
+            $bytesB[$central+$scenario.central]=$bytesB[$central+$scenario.central] -bxor 1
+            $observed=Compare-BcCapturedPackage -Captured $capture -ScanScope $scope
+            $failures=@(Get-BcIncompleteMemberDiagnostics $observed 'combined-review.zip')
+            $valid=@($observed.entries|Where-Object path -ceq 'Editor/valid.txt')[0]
+            Assert-True ($observed.status -ceq 'Partial' -and $observed.memberCoverage -ceq 'Partial' -and
+                $null -eq $observed.scanReview -and $observed.xmlStructure.status -ceq 'Different' -and
+                $valid.condition -ceq 'Different' -and $valid.diff.rows.Count -gt 0 -and
+                $failures.Count -eq 1 -and $failures[0].member -ceq 'Editor/sub/blocked.txt' -and
+                $failures[0].cause -ceq $scenario.cause -and $failures[0].side -ceq 'B' -and
+                $failures[0].sha256A -and -not $failures[0].sha256B) 'Incomplete Editor member prevents cosmetic review without losing evidence'
+        }finally{[IO.File]::Delete($pA);[IO.File]::Delete($pB)}
+    }
+    Write-Host 'PASS Definition review policies never mask Editor member failures'
     $smallBudget=Compare-Fixture 'definition.zip' 1000000 1000000 @{MaxResultRows=1}
     Assert-True ($smallBudget.status -ceq 'Partial' -and $smallBudget.memberCoverage -ceq 'VerifiedAllMembers' -and $smallBudget.xmlStructure.status -ceq 'Inconclusive' -and $smallBudget.nodeInventoryPolicy -ceq 'IndependentObservedSides') 'Main structural budget fail-closed'
     Assert-True ($smallBudget.definitionB.independentNodes.Count -eq $smallBudget.definitionB.inventory.nodeCount) 'Full B inventory retained without incomplete delta'

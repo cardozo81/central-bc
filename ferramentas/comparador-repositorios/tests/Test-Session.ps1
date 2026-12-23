@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $runtime=Join-Path $PSScriptRoot '../runtime'
 . (Join-Path $runtime 'compiler-options.ps1')
 $compilerOptions=Get-BcRuntimeCompilerOptions
@@ -119,6 +119,88 @@ try{
     $lineFixture=[pscustomobject]@{status='Partial';entries=@([pscustomobject]@{path='history.log';condition='Different';contentKind='DeclaredText';textStatus='Inconclusive';diff=[pscustomobject]@{status='Inconclusive';diagnostic='Line limit exceeded. Observed=40; Limit=10; LinesA=5; LinesB=40; BlockingSide=B.'}})}
     $lineRow=@(Get-BcIncompleteMemberDiagnostics $lineFixture 'package.zip')[0]
     Assert-True ($lineRow.side -ceq 'B' -and $lineRow.observed -eq 40 -and -not $lineRow.lowerBound -and $lineRow.profile.LinesA -eq 5 -and $lineRow.profile.LinesB -eq 40) 'Member profile identifies blocking side without inferring corruption'
+    $describeFailure=[CentralBC.Comparator.ReadOnlyFiles].GetMethod('DescribeFailure',[Reflection.BindingFlags]'Static,NonPublic')
+    $hashDiagnostic=$describeFailure.Invoke($null,@([Security.Cryptography.CryptographicException]::new('private fixture'),'ReadAndHash'))
+    $readDiagnostic=$describeFailure.Invoke($null,@([IO.IOException]::new('private fixture'),'ReadAndHash'))
+    Assert-True ($hashDiagnostic -ceq 'SourceHash: ReadAndHash (CryptographicException).' -and
+        $readDiagnostic -ceq 'SourceRead: ReadAndHash (IOException).') 'Hash and unknown failures retain the stage and exception type without raw error text'
+    $lockA=Join-Path $a 'shared.txt';$lockB=Join-Path $b 'shared.txt';$only=Join-Path $a 'only-locked.txt'
+    [IO.File]::WriteAllText($lockA,'a');[IO.File]::WriteAllText($lockB,'b');[IO.File]::WriteAllText($only,'only')
+    $invA=[CentralBC.Comparator.Discovery]::Inventory($a,100)
+    $invB=[CentralBC.Comparator.Discovery]::Inventory($b,100)
+    $plan=[CentralBC.Comparator.Pairing]::Plan($invA,$invB)
+    $paired=@($plan|Where-Object {$_.Condition -ceq 'PairedFile' -and $_.A[0].RelativePath -ceq 'shared.txt'})[0]
+    $unilateral=@($plan|Where-Object {$_.Condition -ceq 'OnlyA' -and $_.A[0].RelativePath -ceq 'only-locked.txt'})[0]
+    $token=[Threading.CancellationToken]::None
+    $lease=[IO.File]::Open($lockA,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try{
+        Assert-True ([CentralBC.Comparator.PairCoordinator]::CaptureFile($invA,$invB,$paired,1MB).Evidence.BinaryStatus -ceq 'Different') 'Shared read remains supported'
+    }finally{$lease.Dispose()}
+    $left=[IO.File]::Open($lockA,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+    try{
+        $observed=Get-BcPlanItemObservationCore $invA $invB $paired 1MB 1000 100000 $token $null
+        $issue=(ConvertTo-BcSerializedPair $observed.pair $token).issue
+        Assert-True ($observed.pair.file.BinaryStatus -ceq 'Inconclusive' -and $observed.observed.Count -eq 1 -and
+            $issue.memberDiagnostics.Count -eq 1 -and $issue.memberDiagnostics[0].side -ceq 'A' -and
+            $issue.memberDiagnostics[0].cause -ceq 'SourceSharingViolation' -and $issue.sha256B) 'Exclusive lock identifies affected side and preserves the verified hash'
+        $right=[IO.File]::Open($lockB,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+        try{
+            $both=Get-BcPlanItemObservationCore $invA $invB $paired 1MB 1000 100000 $token $null
+            Assert-True ($both.pair.file.BinaryStatus -ceq 'Inconclusive' -and $both.pair.readFailures.Count -eq 2) 'Failures on both sides cannot become equality'
+        }finally{$right.Dispose()}
+        $single=[IO.File]::Open($only,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+        try{
+            $onlyA=Get-BcPlanItemObservationCore $invA $invB $unilateral 1MB 1000 100000 $token $null
+            $onlyIndex=Get-BcEvidenceIndexRow $onlyA.pair
+            Assert-True ($onlyIndex.category -ceq 'OnlyA' -and $onlyIndex.incomplete -and
+                $onlyA.pair.exclusiveFile.diagnostic -match '^SourceSharingViolation:') 'Unilateral evidence preserves existence and the failure'
+        }finally{$single.Dispose()}
+    }finally{$left.Dispose()}
+    $right=[IO.File]::Open($lockB,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+    try{
+        $observed=Get-BcPlanItemObservationCore $invA $invB $paired 1MB 1000 100000 $token $null
+        $issue=(ConvertTo-BcSerializedPair $observed.pair $token).issue
+        Assert-True ($observed.pair.file.BinaryStatus -ceq 'Inconclusive' -and
+            $issue.memberDiagnostics.Count -eq 1 -and $issue.memberDiagnostics[0].side -ceq 'B' -and
+            $issue.memberDiagnostics[0].cause -ceq 'SourceSharingViolation' -and $issue.sha256A) 'Exclusive lock on B preserves the verified hash on A'
+    }finally{$right.Dispose();[IO.File]::Delete($lockA);[IO.File]::Delete($lockB);[IO.File]::Delete($only)}
+    $accessA=Join-Path $root 'AccessA'
+    $accessB=Join-Path $root 'AccessB'
+    $blocked=Join-Path $accessA 'blocked'
+    [void][IO.Directory]::CreateDirectory($blocked)
+    [void][IO.Directory]::CreateDirectory($accessB)
+    [IO.File]::WriteAllText((Join-Path $blocked 'unobserved.txt'),'private fixture')
+    [IO.File]::WriteAllText((Join-Path $accessA 'valid.txt'),'left')
+    [IO.File]::WriteAllText((Join-Path $accessB 'valid.txt'),'right')
+    $originalAcl=Get-Acl -LiteralPath $blocked
+    $changedAcl=Get-Acl -LiteralPath $blocked
+    $currentUser=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $rule=[Security.AccessControl.FileSystemAccessRule]::new($currentUser,'ListDirectory','Deny')
+    $changedAcl.AddAccessRule($rule)
+    Set-Acl -LiteralPath $blocked -AclObject $changedAcl
+    $coverage=$null
+    try{
+        $coverage=New-BcComparisonSession -A $accessA -B $accessB -RetainDiagnosticPartial
+        Assert-True ($coverage.status -ceq 'Partial' -and $coverage.diagnosticOnly -and
+            $coverage.final.revalidationA.KnownCoverageStable -and $coverage.final.revalidationB.Status -ceq 'ObservedStable') 'Stable access gap retains diagnostic presentation'
+        $valid=$coverage.store.Counts()
+        Assert-True ($valid['Different'] -eq 1 -and $coverage.initial.inventorySummary.filesA -eq 1) 'Known files are usable without counting unknown descendants'
+        . (Join-Path $runtime 'presentation.ps1')
+        $accessSummary=Get-BcIncompleteSummary $coverage
+        $inventory=@(Get-BcInventoryAuditRows $coverage)
+        Assert-True ($accessSummary.InventoryOccurrences -eq 1 -and $inventory[0].side -ceq 'A' -and
+            $inventory[0].path -ceq 'blocked' -and $inventory[0].diagnostic -match '^SourceAccessDenied:') 'Initial and final inventory access gaps yield one audit occurrence'
+        $audit=Export-BcIncompleteDiagnosticLog $coverage $dest
+        try{
+            $auditText=[IO.File]::ReadAllText($audit.Path)
+            Assert-True ($auditText.Contains('Origem A: '+$accessA) -and
+                [regex]::Matches($auditText,'"diagnostic":"SourceAccessDenied:').Count -eq 1 -and
+                -not $auditText.Contains('unobserved.txt')) 'Audit log records the scoped access gap once and includes no unknown descendants'
+        }finally{[IO.File]::Delete($audit.Path)}
+    }finally{
+        Set-Acl -LiteralPath $blocked -AclObject $originalAcl
+        if($coverage.store){$coverage.store.Dispose()}
+    }
     # More than the envelope's 100 diagnostic samples, plus a real limited ZIP.
     . (Join-Path $runtime 'presentation.ps1')
     Add-Type -AssemblyName System.IO.Compression

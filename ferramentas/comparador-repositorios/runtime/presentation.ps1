@@ -1832,14 +1832,34 @@ function Get-BcWorkbookPage {
 
 
 # Consolidate compact diagnostic rows from the retained session, not source files or JSON payloads.
+function Get-BcInventoryAuditRows($Session){
+    foreach($side in @('A','B')){
+        $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach($event in @($Session.initial,$Session.final)){
+            foreach($issue in $event.('diagnostics'+$side)){
+                if($null -eq $issue -or -not $seen.Add($issue.RelativePath+[char]0+$issue.Message)){continue}
+                [pscustomobject]@{side=$side;path=$issue.RelativePath;engine='Inventory';impact='InventoryIncomplete';diagnostic=$issue.Message}
+            }
+        }
+    }
+}
 function Get-BcIncompleteSummary {
     param([Parameter(Mandatory)]$Session)
     Assert-BcReadablePresentationSession $Session
-    $labels=[ordered]@{MaxCaptureBytes='Captura do arquivo';MaxZipEntries='Quantidade de membros ZIP';MaxZipEntryBytes='Tamanho de membro ZIP';MaxZipTotalBytes='Expansão acumulada ZIP';MaxNestedZipDepth='Profundidade de ZIP interno';MaxXmlBytes='Tamanho XML';MaxXmlCharacters='Caracteres XML';MaxHistoryXmlCharacters='Caracteres do histórico (leitura sequencial)';MaxXmlNodes='Nós XML';MaxCompactXmlEvidenceBytes='Orçamento de evidência XML compacta';ProcessMemoryExhausted='Memória do processo esgotada';MaxHistoryRecords='Registros de histórico';MaxPackageRows='Linhas de evidência';MaxLines='Linhas de texto';MaxCells='Complexidade do diff textual';ZipIntegrity='Integridade ZIP não comprovada';ZipUnsupported='Formato ZIP não suportado ou rejeitado';TextEncoding='Codificação ou caracteres textuais';XmlDepth='Profundidade XML: proteção fixa';XmlDtd='DTD bloqueado por segurança';SourceConsistency='Consistência da origem';SourceRead='Leitura da origem';XmlSyntax='Sintaxe XML';Unclassified='Causa sem limite comprovado'}
+    $labels=[ordered]@{MaxCaptureBytes='Captura do arquivo';MaxZipEntries='Quantidade de membros ZIP';MaxZipEntryBytes='Tamanho de membro ZIP';MaxZipTotalBytes='Expansão acumulada ZIP';MaxNestedZipDepth='Profundidade de ZIP interno';MaxXmlBytes='Tamanho XML';MaxXmlCharacters='Caracteres XML';MaxHistoryXmlCharacters='Caracteres do histórico (leitura sequencial)';MaxXmlNodes='Nós XML';MaxCompactXmlEvidenceBytes='Orçamento de evidência XML compacta';ProcessMemoryExhausted='Memória do processo esgotada';MaxHistoryRecords='Registros de histórico';MaxPackageRows='Linhas de evidência';MaxLines='Linhas de texto';MaxCells='Complexidade do diff textual';ZipIntegrity='Integridade ZIP não comprovada';ZipUnsupported='Formato ZIP não suportado ou rejeitado';TextEncoding='Codificação ou caracteres textuais';XmlDepth='Profundidade XML: proteção fixa';XmlDtd='DTD bloqueado por segurança';SourceConsistency='Consistência da origem';SourceRead='Falha de leitura sem causa identificada';SourceAccessDenied='Acesso negado';SourceSharingViolation='Bloqueio de leitura';SourceMissing='Item indisponível após inventário';SourceHash='SHA-256 indisponível';SourcePolicy='Acesso rejeitado pela política';ZipProtected='Membro ZIP criptografado';OfficeProtected='Documento Office criptografado';XmlSyntax='Sintaxe XML';Unclassified='Causa sem limite comprovado'}
     $bounds=Get-BcPackageLimitBounds
     $bounds.MaxCaptureBytes=268435456;$bounds.MaxLines=1000000;$bounds.MaxCells=32000000
     $parameters=$Session.initial.parameters
+    $inventory=@(Get-BcInventoryAuditRows $Session)
     $all=@($Session.incompleteCauseRows | Where-Object {$_})
+    if($inventory.Count){
+        $all+=@(foreach($detail in $inventory){
+            foreach($row in @(Get-BcIncompleteCauseRows $detail $detail.path 'Inventário')){
+                $row | Add-Member -NotePropertyName Inventory -NotePropertyValue $detail
+                $row
+            }
+        })
+    }
     $groups=@(foreach($group in @($all|Group-Object Cause)){
         $key=[string]$group.Name
         $effective=$null;$ceiling=$null;$suggested='Não determinado';$configurable='Não comprovado'
@@ -1852,6 +1872,15 @@ function Get-BcIncompleteSummary {
         if($key -ceq 'ProcessMemoryExhausted'){$configurable='Não por estes limites';$suggested='Reexecutar em processo novo; reduzir concorrência; verificar memória e evidência'}
         if($key -ceq 'MaxCompactXmlEvidenceBytes'){$configurable='Proteção arquitetural';$suggested='Consultar cardinalidade e memória; não elevar indiscriminadamente'}
         if($key -in @('ZipIntegrity','ZipUnsupported','TextEncoding','XmlDepth','XmlDtd','SourceConsistency','SourceRead','XmlSyntax')){$configurable='Não por estes limites';$suggested='Inspecionar evidência original'}
+        switch -CaseSensitive ($key){
+            'SourceAccessDenied' {$suggested='Conferir permissões com o responsável pela origem'}
+            'SourceSharingViolation' {$suggested='Fechar o programa que bloqueia o item ou solicitar sua liberação'}
+            {$_ -cin @('ZipProtected','OfficeProtected')} {$suggested='Solicitar ao responsável uma cópia autorizada e legível'}
+            'ZipIntegrity' {$suggested='Inspecionar o diagnóstico e obter uma cópia íntegra se houver corrupção comprovada'}
+            'SourceMissing' {$suggested='Estabilizar os itens da origem e executar nova comparação'}
+            'SourceConsistency' {$suggested='Estabilizar os itens da origem e executar nova comparação'}
+        }
+        if($labels.Contains($key) -and ($key.StartsWith('Source') -or $key -cin @('ZipProtected','OfficeProtected'))){$configurable='Não por estes limites'}
         if($bounds.ContainsKey($key)){
             $ceiling=[long]$bounds[$key]
             if($key -in @('MaxCaptureBytes','MaxLines','MaxCells')){$effective=$parameters.$key}
@@ -1872,7 +1901,7 @@ function Get-BcIncompleteSummary {
         }
         [pscustomobject]@{Cause=$key;Label=$labels[$key];Files=$group.Count;Parameter=$(if($bounds.ContainsKey($key)){$key}else{'—'});Effective=$(if($null -ne $effective){[string]$effective}else{'—'});Observed=$(if($null -ne $maxObserved){$(if($lower){'≥ '})+[string]$maxObserved}else{'—'});Suggested=$suggested;Configurable=$configurable;Rows=@($group.Group)}
     })
-    [pscustomobject]@{UniqueFiles=[int]$Session.incompleteCount;Occurrences=$all.Count;Groups=@($groups|Sort-Object @{Expression='Files';Descending=$true},Cause)}
+    [pscustomobject]@{UniqueFiles=[int]$Session.incompleteCount;Occurrences=($all.Count-$inventory.Count);InventoryOccurrences=$inventory.Count;Groups=@($groups|Sort-Object @{Expression='Files';Descending=$true},Cause)}
 }
 
 # Explicit technical log for a stable or retained diagnostic session, never a certified comparison or full source payload.
@@ -1886,7 +1915,9 @@ function Export-BcIncompleteDiagnosticLog {
         $writer=[IO.StreamWriter]::new($staging,[Text.UTF8Encoding]::new($true,$true),65536,$true)
         $writer.WriteLine('Central BC | Log técnico de execução | NÃO certifica comparação')
         $writer.WriteLine('Sessão: '+$Session.id+' | Log gerado em: '+(Format-BcPresentationTimestamp ([DateTimeOffset]::UtcNow) -Milliseconds))
-        $writer.WriteLine('Contém caminhos relativos e mensagens técnicas; revisar antes de compartilhar.')
+        $writer.WriteLine('Contém raízes, caminhos relativos e mensagens técnicas; revisar antes de compartilhar.')
+        $writer.WriteLine('Origem A: '+$Session.initial.rootA)
+        $writer.WriteLine('Origem B: '+$Session.initial.rootB)
         $writer.WriteLine('Runtime: '+(ConvertTo-Json -InputObject $Session.initial.runtimeIdentity -Compress -Depth 10))
         $writer.WriteLine('Host: '+$Session.initial.hostVersion+' | SO: '+[Environment]::OSVersion.VersionString+' | processo 64 bits: '+[Environment]::Is64BitProcess)
         $writer.WriteLine('Estado: '+$Session.status+' | Início: '+(Format-BcPresentationTimestamp $Session.initial.startedUtc -Milliseconds)+' | Conclusão: '+(Format-BcPresentationTimestamp $Session.final.finishedUtc -Milliseconds))
@@ -1909,6 +1940,10 @@ function Export-BcIncompleteDiagnosticLog {
         }
         if($null -ne $PresentationMetrics){$writer.WriteLine('Consulta WPF (tempos de eventos, sem nomes ou conteúdo): '+(ConvertTo-Json -InputObject $PresentationMetrics -Compress -Depth 5))}
         $writer.WriteLine('Arquivos incompletos: '+$summary.UniqueFiles+' | ocorrências: '+$summary.Occurrences)
+        $writer.WriteLine('=== Ocorrências de inventário: '+$summary.InventoryOccurrences+' ===')
+        foreach($issue in @(Get-BcInventoryAuditRows $Session)){
+            $writer.WriteLine((ConvertTo-Json -InputObject $issue -Compress -Depth 4))
+        }
         $writer.WriteLine('=== Causas consolidadas ===')
         foreach($group in $summary.Groups){$writer.WriteLine((ConvertTo-Json -InputObject ($group|Select-Object Cause,Files,Parameter,Effective,Observed,Suggested,Configurable) -Compress -Depth 4))}
         $writer.WriteLine('=== Diagnósticos por arquivo, sem diff ou conteúdo integral ===')

@@ -89,6 +89,15 @@ function Get-BcScanIncompleteMessages {
         ('ZIP unilateral: '+$package.status+' | '+$package.diagnostic)
     }
 }
+# Optional document interpretation stays supplementary. Only failed ZIP
+# verification affects the physical coverage of a unilateral package.
+function Test-BcIncompleteExclusiveZipRead($Package){
+    if($Package){
+        return $Package.memberCoverage -ceq 'Partial' -or
+            ($Package.status -ceq 'Inconclusive' -and $Package.blockingSide -and $Package.diagnostic -cnotmatch '^Max')
+    }
+    return $false
+}
 function Get-BcEvidenceIndexRow {
     param($Pair)
     $a=@($Pair.identity.A);$b=@($Pair.identity.B)
@@ -107,6 +116,7 @@ function Get-BcEvidenceIndexRow {
         ($null -ne $Pair.xmlStructure -and $Pair.xmlStructure.status -ceq 'Inconclusive') -or
         ($null -ne $Pair.workbook -and $Pair.workbook.status -ceq 'Inconclusive') -or
         ($null -ne $Pair.exclusiveFile -and $Pair.exclusiveFile.status -cne 'Observed') -or
+        ($Pair.exclusiveFile.packagePreview -and (Test-BcIncompleteExclusiveZipRead $Pair.exclusiveFile.packagePreview)) -or
         ($null -ne $Pair.conflictFile -and $Pair.conflictFile.status -cne 'Observed')
     $investigationIncomplete=$false
     if($Pair.scanInvestigationDecision){$investigationIncomplete=@(Get-BcScanIncompleteMessages $Pair).Count -gt 0}
@@ -137,27 +147,43 @@ function ConvertTo-BcSerializedPair {
     $projectionClock=[Diagnostics.Stopwatch]::StartNew()
     $index=if($null -ne $PreparedIndex){$PreparedIndex}else{Get-BcEvidenceIndexRow $Pair}
     $issue=$null
-    if($index.incomplete){$issue=[pscustomobject]@{path=$index.path;condition=$Pair.identity.Condition;binary=$Pair.file.BinaryStatus;text=$Pair.file.TextStatus;inline=$Pair.file.Diff.InlineStatus;package=$Pair.package.status;xml=$Pair.xmlStructure.status;exclusive=$Pair.exclusiveFile.status;conflict=$Pair.conflictFile.status;diagnostic=@($(if($null -eq $Pair.package){$Pair.file.Diagnostic}),$Pair.package.diagnostic,$Pair.xmlStructure.diagnostic,$Pair.workbook.diagnostic,$Pair.exclusiveFile.diagnostic,$Pair.conflictFile.diagnostic,$Pair.scanDiagnostic | Where-Object {$_}) -join '; '}}
+    $diagnosticPackage=if($Pair.package){$Pair.package}else{$Pair.exclusiveFile.packagePreview}
+    if($index.incomplete){$issue=[pscustomobject]@{path=$index.path;condition=$Pair.identity.Condition;binary=$Pair.file.BinaryStatus;text=$Pair.file.TextStatus;inline=$Pair.file.Diff.InlineStatus;package=$Pair.package.status;xml=$Pair.xmlStructure.status;exclusive=$Pair.exclusiveFile.status;conflict=$Pair.conflictFile.status;diagnostic=@($(if($null -eq $diagnosticPackage){$Pair.file.Diagnostic}),$diagnosticPackage.diagnostic,$Pair.xmlStructure.diagnostic,$Pair.workbook.diagnostic,$Pair.exclusiveFile.diagnostic,$Pair.conflictFile.diagnostic,$Pair.scanDiagnostic | Where-Object {$_}) -join '; '}}
     if($issue){
-        $issue | Add-Member -NotePropertyName details -NotePropertyValue @(Get-BcIncompletePackageMessages $Pair.package)
-        $memberDiagnostics=@(Get-BcIncompleteMemberDiagnostics $Pair.package $index.path)
-        if($null -eq $Pair.package){
+        $issue | Add-Member -NotePropertyName details -NotePropertyValue @(Get-BcIncompletePackageMessages $diagnosticPackage)
+        $memberDiagnostics=@(Get-BcIncompleteMemberDiagnostics $diagnosticPackage $index.path)
+        if($null -eq $diagnosticPackage){
             foreach($engine in @('file','xmlStructure','workbook','exclusiveFile','conflictFile')){
                 $e=$Pair.$engine
                 if($null -eq $e){continue}
                 if($engine -ceq 'file'){
                     if($e.BinaryStatus -cne 'Inconclusive' -and $e.TextStatus -cne 'Inconclusive'){continue}
                 }elseif($e.status -cne 'Inconclusive'){continue}
+                if($engine -ceq 'file' -and $Pair.readFailures){
+                    foreach($failure in $Pair.readFailures){
+                        foreach($cause in @(Get-BcIncompleteCauseRows $failure $index.path $index.contentKind)){
+                            $memberDiagnostics+=@(New-BcMemberDiagnostic $null $failure.side 'ReadAndHash' $cause $failure.diagnostic)
+                        }
+                    }
+                    continue
+                }
                 foreach($cause in @(Get-BcIncompleteCauseRows ([pscustomobject]@{diagnostic=$e.diagnostic}) $index.path $index.contentKind)){
-                    $memberDiagnostics+=@(New-BcMemberDiagnostic $null $(if($e.side){$e.side}else{'A/B'}) $engine $cause $e.diagnostic)
+                    $memberDiagnostics+=@(New-BcMemberDiagnostic $null $(if($e.side){$e.side}elseif($e.blockingSide){$e.blockingSide}else{'A/B'}) $engine $cause $e.diagnostic)
                 }
             }
         }elseif($memberDiagnostics.Count -eq 0){
-            foreach($cause in @(Get-BcIncompleteCauseRows ([pscustomobject]@{diagnostic=$Pair.package.diagnostic}) $index.path 'Zip')){
-                $memberDiagnostics+=@(New-BcMemberDiagnostic $null 'A/B' 'package' $cause $Pair.package.diagnostic)
+            foreach($cause in @(Get-BcIncompleteCauseRows ([pscustomobject]@{diagnostic=$diagnosticPackage.diagnostic}) $index.path 'Zip')){
+                $memberDiagnostics+=@(New-BcMemberDiagnostic $null $(if($diagnosticPackage.blockingSide){$diagnosticPackage.blockingSide}elseif($diagnosticPackage.exclusiveSide){$diagnosticPackage.exclusiveSide}else{'A/B'}) 'package' $cause $diagnosticPackage.diagnostic)
             }
         }
         $issue | Add-Member -NotePropertyName memberDiagnostics -NotePropertyValue $memberDiagnostics
+        $coverageImpact=if($issue.binary -ceq 'Inconclusive' -or $issue.exclusive -ceq 'Inconclusive' -or $issue.conflict -ceq 'Inconclusive'){'ComparisonUnavailable'}elseif($diagnosticPackage -and $diagnosticPackage.memberCoverage -ceq 'NotEstablished'){'InternalInventoryIncomplete'}else{'PartialAnalysis'}
+        $issue | Add-Member -NotePropertyName impact -NotePropertyValue $coverageImpact
+        $issue | Add-Member -NotePropertyName review -NotePropertyValue $(if($index.definitionReview){$index.definitionReview}else{'ReviewUndetermined'})
+        $shaA=if($Pair.file){$Pair.file.Sha256A}elseif($Pair.exclusiveFile.side -ceq 'A'){$Pair.exclusiveFile.sha256}
+        $shaB=if($Pair.file){$Pair.file.Sha256B}elseif($Pair.exclusiveFile.side -ceq 'B'){$Pair.exclusiveFile.sha256}
+        if($shaA){$issue | Add-Member -NotePropertyName sha256A -NotePropertyValue $shaA}
+        if($shaB){$issue | Add-Member -NotePropertyName sha256B -NotePropertyValue $shaB}
     }
     $supplementary=@(Get-BcSupplementaryDiagnostics $Pair $index.path)
     $projectionClock.Stop()
@@ -283,7 +309,7 @@ function Get-BcPlanItemObservationCore {
     $observed=New-Object 'System.Collections.Generic.List[object]'
     $inconclusive=0;$pairedObserved=0;$exclusiveObserved=0;$conflictObserved=0
     $evidence=$null;$internal=$null;$xml=$null;$exclusive=$null;$conflict=$null;$workbook=$null
-    $zipScope=$null;$zipSelectionRequired=$false;$scanSelection=$null;$scanDiagnostic=$null;$scanInvestigationDecision=$null
+    $readFailures=$null;$zipScope=$null;$zipSelectionRequired=$false;$scanSelection=$null;$scanDiagnostic=$null;$scanInvestigationDecision=$null
     if($null -ne $ScanScope -and $item.Condition -cin @('PairedFile','OnlyA','OnlyB')){
         . (Join-Path $PSScriptRoot 'scan-scope.ps1')
         $scopeEntry=if($item.A.Length){$item.A[0]}else{$item.B[0]}
@@ -339,6 +365,19 @@ function Get-BcPlanItemObservationCore {
         if($evidence.BinaryStatus -ceq 'Different' -and [IO.Path]::GetExtension($evidence.RelativePath) -iin @('.xls','.xlsx')){
             $workbook=Compare-BcCapturedWorkbook -Path $evidence.RelativePath -A $captured.Left.Bytes -B $captured.Right.Bytes -Limits $PackageLimits -CancellationToken $CancellationToken
         }
+        if($evidence.BinaryStatus -ceq 'Inconclusive'){
+            $readFailures=@(foreach($side in @('A','B')){
+                $source=if($side -ceq 'A'){$captured.Left}else{$captured.Right}
+                $metadata=if($side -ceq 'A'){$item.A[0]}else{$item.B[0]}
+                if($source.Status -cne 'Observed'){
+                    [pscustomobject]@{side=$side;diagnostic=$source.Diagnostic}
+                }elseif(-not [CentralBC.Comparator.ConsistencyComparison]::SameMetadata($metadata,$source.ObservedMetadata)){
+                    [pscustomobject]@{side=$side;diagnostic='SourceConsistency: Metadata differs from initial inventory.'}
+                }else{
+                    $observed.Add([pscustomobject]@{path=$evidence.RelativePath;side=$side;sha256=$source.Sha256;metadata=$metadata})
+                }
+            })
+        }
         # The observed hash/metadata and evidence are retained; neither original
         # capture nor the last raw reader belongs to the serializable Pair graph.
         $captured=$null;$read=$null;$PreparedCapture=$null
@@ -367,7 +406,7 @@ function Get-BcPlanItemObservationCore {
             $stageTimings['sourceStreamReadMs']+=$read.StreamReadMs;$stageTimings['sourceShaMs']+=$read.ShaMs
             if($CancellationToken.IsCancellationRequested){return}
             $ok=$read.Status -ceq 'Observed' -and [CentralBC.Comparator.ConsistencyComparison]::SameMetadata($entry,$read.ObservedMetadata)
-            $exclusive=[pscustomobject]@{side=$side;path=$entry.RelativePath;contentKind=[CentralBC.Comparator.ContentPolicy]::Kind($entry.RelativePath);status=$(if($ok){'Observed'}else{'Inconclusive'});sha256=$(if($ok){$read.Sha256});size=$(if($ok){$read.Size});diagnostic=$(if(-not $ok){'Exclusive file not stable: '+$read.Diagnostic})}
+            $exclusive=[pscustomobject]@{side=$side;path=$entry.RelativePath;contentKind=[CentralBC.Comparator.ContentPolicy]::Kind($entry.RelativePath);status=$(if($ok){'Observed'}else{'Inconclusive'});sha256=$(if($ok){$read.Sha256});size=$(if($ok){$read.Size});diagnostic=$(if(-not $ok){if($read.Diagnostic){$read.Diagnostic}else{'SourceConsistency: Metadata differs from initial inventory.'}})}
             if($ok -and $previewCandidate){
                 $preview=New-BcExclusiveTextPreview $read.Bytes $read.Size $side $previewBytes $previewLines $CancellationToken
                 $exclusive|Add-Member -NotePropertyName preview -NotePropertyValue $preview
@@ -385,6 +424,7 @@ function Get-BcPlanItemObservationCore {
                     }
                     $zipPreview=Compare-BcCapturedPackage -Captured $capture -ExclusiveSide $side -MaxCaptureBytes $previewBytes -MaxCells $MaxCells -CancellationToken $CancellationToken -StageTimings $stageTimings -ScanScope $zipScope @zipLimits
                     $exclusive|Add-Member -NotePropertyName packagePreview -NotePropertyValue $zipPreview
+                    if(Test-BcIncompleteExclusiveZipRead $zipPreview){$inconclusive++}
                 }else{
                     $exclusive|Add-Member -NotePropertyName preview -NotePropertyValue ([pscustomobject]@{status='Unavailable';side=$side;diagnostic=('ZIP preview capture limit exceeded. Observed={0}; Limit={1}.' -f $read.Size,$previewBytes)})
                 }
@@ -404,6 +444,7 @@ function Get-BcPlanItemObservationCore {
     }elseif($item.Condition -cin @('AmbiguousPath','InconclusiveCoverage')){$inconclusive++}
     if($CancellationToken.IsCancellationRequested){return}
     $event=[pscustomobject]@{contractVersion=1;event='Pair';provisional=$true;identity=$item;file=$evidence;package=$internal;xmlStructure=$xml;exclusiveFile=$exclusive;conflictFile=$conflict;workbook=$workbook}
+    if($readFailures){$event|Add-Member -NotePropertyName readFailures -NotePropertyValue $readFailures}
     if($ScanScope.ReviewEol -ceq 'Disregard' -and $null -ne $evidence -and $evidence.BinaryStatus -ceq 'Different' -and $evidence.TextStatus -cne 'Inconclusive' -and $evidence.FileReview -ceq 'ReviewIdeal' -and $evidence.HasEolConventionOnly() -and $null -eq $internal -and ($null -eq $xml -or $xml.status -cne 'Inconclusive')){
         $event|Add-Member -NotePropertyName scanReview -NotePropertyValue ([pscustomobject]@{priority='ReviewRecommendedEol';version=$false;eol=$true;originalPriority=$evidence.FileReview})
     }
@@ -456,7 +497,14 @@ function Get-BcIncompleteCauseRows {
         ZipUnsupported='Multi-disk ZIP unsupported|ZIP64 unsupported|Unsupported ZIP flags or compression|ZIP link/reparse entry rejected|Non-ASCII legacy ZIP filename unsupported'
         TextEncoding='Unsupported control character; textual interpretation inconclusive|Encoding round-trip mismatch'
         SourceConsistency='Metadata differs from initial inventory|File changed during reading|File grew during reading|Size changed before reading'
-        SourceRead='Read failure\.'
+        SourceAccessDenied='SourceAccessDenied:'
+        SourceSharingViolation='SourceSharingViolation:'
+        SourceMissing='SourceMissing:'
+        SourceHash='SourceHash:'
+        SourcePolicy='SourcePolicy:'
+        SourceRead='SourceRead:|Read failure\.(?!.*Source(?:AccessDenied|SharingViolation|Missing|Hash|Policy|Consistency):)'
+        ZipProtected='ZipProtected:'
+        OfficeProtected='OfficeProtected:|Encrypted BIFF workbook not supported'
         XmlSyntax='Unexpected end of XML element|Root element is missing|Unexpected end of file|There are multiple root elements|does not match the end tag'
         XmlDepth='XML structure depth limit exceeded \(fixed safety limit'
         XmlDtd='DTD is prohibited|DTD processing is prohibited|DTD processing is disabled|DTD.*prohibited in this XML document|DTD.*proibid'
@@ -535,20 +583,32 @@ function Get-BcIncompleteMemberDiagnostics($Package,[string]$Path,[string]$Prefi
     if($null -eq $Package -or $Package.status -ceq 'ObservedInternalBytes'){return}
     foreach($entry in $Package.entries){
         $member=$Prefix+$entry.path
+        foreach($failure in @($entry.readFailures)){
+            if(-not $failure){continue}
+            foreach($cause in @(Get-BcIncompleteCauseRows $failure $Path $entry.contentKind)){
+                $diagnostic=New-BcMemberDiagnostic $member $failure.side 'ZipMemberRead' $cause $failure.diagnostic
+                if($entry.sha256A){$diagnostic | Add-Member -NotePropertyName sha256A -NotePropertyValue $entry.sha256A}
+                if($entry.sha256B){$diagnostic | Add-Member -NotePropertyName sha256B -NotePropertyValue $entry.sha256B}
+                $diagnostic
+            }
+        }
         foreach($engine in @('diff','xmlStructure','workbook','historyA','historyB')){
             $e=$entry.$engine
             if($engine -ceq 'workbook' -and $entry.condition -cin @('OnlyA','OnlyB')){continue}
             if($e.status -cne 'Inconclusive' -and -not ($engine -ceq 'diff' -and $entry.textStatus -ceq 'Inconclusive')){continue}
-            $side=if($engine -ceq 'historyA'){'A'}elseif($engine -ceq 'historyB'){'B'}else{'A/B'}
+            $side=if($engine -ceq 'historyA'){'A'}elseif($engine -ceq 'historyB'){'B'}elseif($e.blockingSide){$e.blockingSide}else{'A/B'}
             foreach($cause in @(Get-BcIncompleteCauseRows ([pscustomobject]@{diagnostic=$e.diagnostic}) $Path $entry.contentKind)){
                 New-BcMemberDiagnostic $member $side $engine $cause $e.diagnostic
             }
         }
         if($entry.nestedPackage -and $entry.nestedPackage.status -cne 'ObservedInternalBytes' -and ($Package.exclusiveSide -or $entry.condition -ceq 'Different')){
-            foreach($cause in @(Get-BcIncompleteCauseRows ([pscustomobject]@{diagnostic=$entry.nestedPackage.diagnostic}) $Path 'Zip')){
-                New-BcMemberDiagnostic $member $(if($Package.exclusiveSide){$Package.exclusiveSide}else{'A/B'}) 'nestedPackage' $cause $entry.nestedPackage.diagnostic
+            $childDiagnostics=@(Get-BcIncompleteMemberDiagnostics $entry.nestedPackage $Path ($member+'!/'))
+            if($childDiagnostics.Count){$childDiagnostics}
+            else{
+                foreach($cause in @(Get-BcIncompleteCauseRows ([pscustomobject]@{diagnostic=$entry.nestedPackage.diagnostic}) $Path 'Zip')){
+                    New-BcMemberDiagnostic $member $(if($entry.nestedPackage.blockingSide){$entry.nestedPackage.blockingSide}elseif($Package.exclusiveSide){$Package.exclusiveSide}else{'A/B'}) 'nestedPackage' $cause $entry.nestedPackage.diagnostic
+                }
             }
-            Get-BcIncompleteMemberDiagnostics $entry.nestedPackage $Path ($member+'!/')
         }
     }
     foreach($side in @('A','B')){

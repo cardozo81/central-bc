@@ -3,7 +3,7 @@ name: Validar Comparador de Repositorios
 # A successful standard run does not certify skipped capacity jobs.
 on:
   push:
-    branches: [main, feat/distribuicao-portatil-v0.0.1, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes, feat/comparador-varredura-personalizada, feat/comparador-ui-ux-design-system, feat/comparador-homologacao-r06, docs/comparador-manual-usuario, docs/revisao-manual-v0.0.1, feat/comparador-documentos-word, fix/comparador-definitions-criticidade-exportacao, feat/definitions-criticidade-ramos-xml]
+    branches: [main, feat/comparador-resiliencia-arquivos, feat/distribuicao-portatil-v0.0.1, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes, feat/comparador-varredura-personalizada, feat/comparador-ui-ux-design-system, feat/comparador-homologacao-r06, docs/comparador-manual-usuario, docs/revisao-manual-v0.0.1, feat/comparador-documentos-word, fix/comparador-definitions-criticidade-exportacao, feat/definitions-criticidade-ramos-xml]
   workflow_dispatch:
     inputs:
       reference_benchmark:
@@ -26,7 +26,7 @@ permissions:
   contents: read
 jobs:
   scan-scope:
-    if: github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao' || github.ref_name == 'feat/definitions-criticidade-ramos-xml'
+    if: github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao' || github.ref_name == 'feat/definitions-criticidade-ramos-xml' || github.ref_name == 'feat/comparador-resiliencia-arquivos'
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -44,16 +44,19 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $hostExe = (Get-Process -Id $PID).Path
-          $output = & $hostExe -NoProfile -STA -File ".\ferramentas\comparador-repositorios\tests\${{ matrix.fixture }}.ps1" 2>&1
-          $exitCode = $LASTEXITCODE
-          $output | Out-Host
-          if ($exitCode -ne 0) {
-            $reason = (($output | Select-Object -Last 12) -join ' ') -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
-            Write-Host "::error title=Scan scope fixture::$reason"
-            throw 'Scan scope fixture failed'
+          $env:BC_SCOPE_FIXTURE = '${{ matrix.fixture }}'
+          & $hostExe -NoProfile -STA -Command {
+            try {
+              & ".\ferramentas\comparador-repositorios\tests\$env:BC_SCOPE_FIXTURE.ps1"
+            } catch {
+              $reason = "$($_.Exception.Message) $($_.ScriptStackTrace)" -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
+              Write-Host "::error title=${env:BC_SCOPE_FIXTURE}::$reason"
+              exit 1
+            }
           }
+          if ($LASTEXITCODE -ne 0) { throw 'Scan scope fixture failed' }
   precision:
-    if: (github.ref_name == 'main' || github.ref_name == 'feat/distribuicao-portatil-v0.0.1' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao' || github.ref_name == 'feat/definitions-criticidade-ramos-xml')
+    if: (github.ref_name == 'main' || github.ref_name == 'feat/comparador-resiliencia-arquivos' || github.ref_name == 'feat/distribuicao-portatil-v0.0.1' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao' || github.ref_name == 'feat/definitions-criticidade-ramos-xml')
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -129,14 +132,14 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$test failed" }
           }
       - name: Compare scan elapsed time against baseline
-        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao' || github.ref_name == 'feat/definitions-criticidade-ramos-xml') && matrix.shell == 'pwsh'
+        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao' || github.ref_name == 'feat/definitions-criticidade-ramos-xml' || github.ref_name == 'feat/comparador-resiliencia-arquivos') && matrix.shell == 'pwsh'
         timeout-minutes: 6
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'bc-report-benchmark'
           New-Item -ItemType Directory $root | Out-Null
           $archive = Join-Path $root 'baseline.zip'
           $wordBranch = $env:GITHUB_REF_NAME -eq 'feat/comparador-documentos-word'
-          $baselineSha = if ($wordBranch) { '8e9dd697127f54136c138d2b0801ff11161b79a7' } elseif ($env:GITHUB_REF_NAME -eq 'fix/comparador-definitions-criticidade-exportacao') { '7b7b0745cb6f0438b5ef314fc4cdd33089195ed1' } elseif ($env:GITHUB_REF_NAME -eq 'feat/definitions-criticidade-ramos-xml') { '4099cab8f9e6e9955b9d666172e422d8bb0df37c' } else { '8d5e580' }
+          $baselineSha = if ($wordBranch) { '8e9dd697127f54136c138d2b0801ff11161b79a7' } elseif ($env:GITHUB_REF_NAME -eq 'fix/comparador-definitions-criticidade-exportacao') { '7b7b0745cb6f0438b5ef314fc4cdd33089195ed1' } elseif ($env:GITHUB_REF_NAME -eq 'feat/definitions-criticidade-ramos-xml') { '4099cab8f9e6e9955b9d666172e422d8bb0df37c' } elseif ($env:GITHUB_REF_NAME -eq 'feat/comparador-resiliencia-arquivos') { '7b7b0745cb6f0438b5ef314fc4cdd33089195ed1' } else { '8d5e580' }
           if ($wordBranch) { $env:BC_BENCHMARK_WORD_FIXTURE = '1' }
           git archive --format=zip --output=$archive $baselineSha
           if ($LASTEXITCODE -ne 0) { throw 'Cannot archive benchmark baseline' }
@@ -233,7 +236,14 @@ jobs:
       - name: Word table correspondence and conditional or graphical formatting
         run: .\ferramentas\comparador-repositorios\tests\Test-WordAdvanced.ps1
       - name: Classic ZIP and shared Definition evidence
-        run: .\ferramentas\comparador-repositorios\tests\Test-Packages.ps1
+        run: |
+          try {
+            .\ferramentas\comparador-repositorios\tests\Test-Packages.ps1
+          } catch {
+            $reason = "$($_.Exception.Message) $($_.ScriptStackTrace)" -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
+            Write-Host "::error title=Test-Packages::$reason"
+            throw
+          }
       - name: Native history literal evidence equivalence
         run: .\ferramentas\comparador-repositorios\tests\Test-HistoryObservation.ps1
       - name: Final inventory revalidation
@@ -243,7 +253,14 @@ jobs:
       - name: Bounded concurrent observation equivalence and cancellation
         run: .\ferramentas\comparador-repositorios\tests\Test-ConcurrentObservation.ps1
       - name: Destination policy and bounded evidence session
-        run: .\ferramentas\comparador-repositorios\tests\Test-Session.ps1
+        run: |
+          try {
+            .\ferramentas\comparador-repositorios\tests\Test-Session.ps1
+          } catch {
+            $reason = "$($_.Exception.Message) $($_.ScriptStackTrace)" -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
+            Write-Host "::error title=Test-Session::$reason"
+            throw
+          }
       - name: Evidence payload integrity and fault isolation
         run: .\ferramentas\comparador-repositorios\tests\Test-EvidenceIntegrity.ps1
       - name: Handle-relative workspace and current comparison lifecycle

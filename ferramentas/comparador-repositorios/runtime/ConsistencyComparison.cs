@@ -4,6 +4,7 @@ using System.Collections.Generic;
 namespace CentralBC.Comparator {
     public sealed class InventoryRevalidation {
         public string Status { get; internal set; }
+        public bool KnownCoverageStable { get; internal set; }
         public string[] ChangedPaths { get; internal set; }
         public string Diagnostic { get; internal set; }
     }
@@ -27,7 +28,22 @@ namespace CentralBC.Comparator {
             changed.Sort(StringComparer.Ordinal);
             bool complete=initial.Status=="Observed" && final.Status=="Observed";
             return new InventoryRevalidation { Status=!complete?"Inconclusive":changed.Count>0?"Changed":"ObservedStable",
+                KnownCoverageStable=!complete && changed.Count==0 && !String.IsNullOrEmpty(initial.RootIdentity) &&
+                    SameAccessGaps(initial.Diagnostics,final.Diagnostics),
                 ChangedPaths=changed.ToArray(),Diagnostic=!complete?"Incomplete initial or final inventory.":null };
+        }
+        // A persistent access gap can retain known evidence as a diagnostic only.
+        private static bool SameAccessGaps(InventoryDiagnostic[] a,InventoryDiagnostic[] b) {
+            if(a.Length==0 || a.Length!=b.Length)return false;
+            var gaps=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var issue in a) {
+                if(String.IsNullOrEmpty(issue.RelativePath) ||
+                   !(issue.Message.StartsWith("SourceAccessDenied:",StringComparison.Ordinal) ||
+                     issue.Message.StartsWith("SourceSharingViolation:",StringComparison.Ordinal)))return false;
+                if(!gaps.Add(issue.RelativePath+"\0"+issue.Message))return false;
+            }
+            foreach(var issue in b) if(!gaps.Remove(issue.RelativePath+"\0"+issue.Message))return false;
+            return gaps.Count==0;
         }
         public static bool SameMetadata(InventoryEntry a,InventoryEntry b) {
             return a!=null && b!=null && a.Kind==b.Kind && a.Size==b.Size && a.Attributes==b.Attributes &&

@@ -13,6 +13,7 @@ namespace CentralBC.Comparator {
         public long Length { get; internal set; }
         public long CompressedLength { get; internal set; }
         public uint Crc32 { get; internal set; }
+        public string ReadDiagnostic { get; internal set; }
     }
     public static class ZipIntegrity {
         private static void Need(bool ok,string message) { if(!ok) throw new InvalidDataException(message); }
@@ -24,13 +25,13 @@ namespace CentralBC.Comparator {
             Need(i>=0 && i<=b.Length-4,"Truncated ZIP field.");
             return (uint)b[i]|((uint)b[i+1]<<8)|((uint)b[i+2]<<16)|((uint)b[i+3]<<24);
         }
-        private static void Extra(byte[] b,int p,int n) {
+        private static void Extra(byte[] b,int p,int n,bool retainEncrypted) {
             int end=p+n;
             while(p<end) {
                 Need(end-p>=4,"Malformed ZIP extra field.");
                 int tag=U16(b,p),size=U16(b,p+2); p+=4;
                 Need(size<=end-p,"Truncated ZIP extra field.");
-                Need(tag!=1 && tag!=0x7075 && tag!=0x9901 && tag!=0x0017,"Unsupported ZIP extra field.");
+                Need(tag!=1 && tag!=0x7075 && (tag!=0x9901 || retainEncrypted) && tag!=0x0017,"Unsupported ZIP extra field.");
                 p+=size;
             }
         }
@@ -38,6 +39,9 @@ namespace CentralBC.Comparator {
             return Inspect(b,maxEntries,maxEntryBytes,maxTotalBytes,CancellationToken.None);
         }
         public static ZipRecord[] Inspect(byte[] b,int maxEntries,long maxEntryBytes,long maxTotalBytes,CancellationToken token) {
+            return Inspect(b,maxEntries,maxEntryBytes,maxTotalBytes,token,false);
+        }
+        public static ZipRecord[] Inspect(byte[] b,int maxEntries,long maxEntryBytes,long maxTotalBytes,CancellationToken token,bool retainUnreadable) {
             token.ThrowIfCancellationRequested();
             if(b==null || maxEntries<1 || maxEntryBytes<1 || maxTotalBytes<1)
                 throw new ArgumentException("Invalid ZIP input or limits.");
@@ -64,7 +68,11 @@ namespace CentralBC.Comparator {
                 token.ThrowIfCancellationRequested();
                 Need(pos<=end-46 && U32(b,pos)==0x02014b50U,"Malformed central ZIP entry.");
                 int flags=U16(b,pos+8),method=U16(b,pos+10);
-                Need((flags & ~0x080e)==0 && (method==0 || method==8),"Unsupported ZIP flags or compression.");
+                bool encrypted=(flags&1)!=0;
+                Need((flags & ~(retainUnreadable?0x080f:0x080e))==0,"Unsupported ZIP flags or compression.");
+                bool supported=method==0 || method==8;
+                Need(supported || retainUnreadable,"Unsupported ZIP flags or compression.");
+                string readDiagnostic=encrypted?"ZipProtected: encrypted ZIP member.":!supported?"Unsupported ZIP flags or compression.":null;
                 Need(method!=0 || (flags&6)==0,"Invalid stored entry flags.");
                 uint crc=U32(b,pos+16),compressed=U32(b,pos+20),length=U32(b,pos+24);
                 int names=U16(b,pos+28),extras=U16(b,pos+30),comments=U16(b,pos+32);
@@ -84,7 +92,7 @@ namespace CentralBC.Comparator {
                 }
                 Need(name.IndexOf('\0')<0,"ZIP null filename.");
                 Need(!name.EndsWith("/",StringComparison.Ordinal) || length==0,"Nonempty ZIP directory entry.");
-                Extra(b,pos+46+names,extras);
+                Extra(b,pos+46+names,extras,retainUnreadable&&encrypted);
                 Need(offset<=centralStart && (long)offset+30<=centralStart,"Bad local ZIP offset.");
                 int local=(int)offset;
                 Need(U32(b,local)==0x04034b50U && U16(b,local+6)==flags && U16(b,local+8)==method,"Local/central ZIP disagreement.");
@@ -92,7 +100,7 @@ namespace CentralBC.Comparator {
                 long data=(long)local+30+ln+le,stop=data+compressed;
                 Need(ln==names && stop<=centralStart,"Invalid local ZIP range.");
                 for(int k=0;k<ln;k++) Need(b[local+30+k]==b[pos+46+k],"Local/central ZIP name disagreement.");
-                Extra(b,local+30+ln,le);
+                Extra(b,local+30+ln,le,retainUnreadable&&encrypted);
                 if((flags&8)==0) {
                     Need(U32(b,local+14)==crc && U32(b,local+18)==compressed && U32(b,local+22)==length,"Local/central ZIP size or CRC disagreement.");
                 } else {
@@ -104,9 +112,9 @@ namespace CentralBC.Comparator {
                     Need(plain!=signed,"Missing or ambiguous ZIP data descriptor.");
                     stop+=signed?16:12;
                 }
-                Need(method!=0 || compressed==length,"Stored ZIP length disagreement.");
+                Need(encrypted || method!=0 || compressed==length,"Stored ZIP length disagreement.");
                 ranges.Add(new KeyValuePair<int,int>(local,(int)stop));
-                records.Add(new ZipRecord{Name=name,Length=length,CompressedLength=compressed,Crc32=crc});
+                records.Add(new ZipRecord{Name=name,Length=length,CompressedLength=compressed,Crc32=crc,ReadDiagnostic=readDiagnostic});
                 pos+=46+names+extras+comments;
             }
             Need(pos==end,"Unindexed central ZIP data.");

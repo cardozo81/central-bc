@@ -345,7 +345,9 @@ function Invoke-BcRepositoryObservation {
     $rb=[CentralBC.Comparator.ConsistencyComparison]::Revalidate($ib,$fb)
     $finalEnd=$clock.Elapsed.TotalMilliseconds
     if($ShowProgress){Write-Progress -Id 4 -Activity 'Revalidando inventario' -Completed}
-    $status=if($CancellationToken.IsCancellationRequested){'Cancelled'}elseif($ra.Status -ne 'ObservedStable' -or $rb.Status -ne 'ObservedStable' -or $contentChanges.Count -gt 0){'Inconclusive'}elseif($inconclusive -gt 0){'Partial'}else{'ObservedStable'}
+    $revalidatedA=$ra.Status -ceq 'ObservedStable' -or $ra.KnownCoverageStable
+    $revalidatedB=$rb.Status -ceq 'ObservedStable' -or $rb.KnownCoverageStable
+    $status=if($CancellationToken.IsCancellationRequested){'Cancelled'}elseif(-not $revalidatedA -or -not $revalidatedB -or $contentChanges.Count -gt 0){'Inconclusive'}elseif($inconclusive -gt 0 -or $ra.KnownCoverageStable -or $rb.KnownCoverageStable){'Partial'}else{'ObservedStable'}
     $final=[pscustomobject]@{
         contractVersion=1;event='Final';status=$status;publishable=$false
         sourceVolume=$sourceVolume
