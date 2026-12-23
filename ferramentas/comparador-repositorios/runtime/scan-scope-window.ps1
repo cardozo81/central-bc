@@ -50,6 +50,8 @@ function Show-BcScanScopeWindow {
       <TextBlock Text="Componentes internos" FontWeight="SemiBold"/>
       <ComboBox Name="ComponentOperator" HorizontalAlignment="Left" MinWidth="150" Margin="0,6,0,6" AutomationProperties.Name="Operador de componentes"/>
       <StackPanel Name="Components" Margin="0,0,0,12"/>
+      <TextBlock Text="Criticidade" FontWeight="SemiBold" Margin="0,0,0,4"/>
+      <ComboBox Name="ReviewDefinitionRoot" AutomationProperties.Name="Criticidade dos atributos da raiz do Definition XML" Margin="0,0,0,12"/>
       <Expander Name="VersionSection" Header="Versão do editor" Margin="0,0,0,8">
        <StackPanel Name="VersionFields" Margin="12,8,0,4"><ComboBox Name="VersionMode" AutomationProperties.Name="Critério de versão do editor"/><TextBlock Text="A exclusividade exige evidência suficiente; o diff original não é modificado." TextWrapping="Wrap" Foreground="#57606a" Margin="0,6,0,0"/></StackPanel>
       </Expander>
@@ -85,7 +87,7 @@ function Show-BcScanScopeWindow {
     $window.MaxWidth=$workArea.Width
     $window.MaxHeight=$workArea.Height
     $controls=@{}
-    foreach($name in @('Tabs','FormatOperator','Search','Formats','ExtraExtensions','ExistenceMode','ReviewVersion','ReviewEol','Definitions','ComponentOperator','Components','VersionSection','VersionFields','VersionMode','CommentSection','CommentFields','HistorySection','HistoryFields','Summary','Validation','Reset','Apply','Cancel')){$controls[$name]=$window.FindName($name)}
+    foreach($name in @('Tabs','FormatOperator','Search','Formats','ExtraExtensions','ExistenceMode','ReviewVersion','ReviewEol','Definitions','ComponentOperator','Components','ReviewDefinitionRoot','VersionSection','VersionFields','VersionMode','CommentSection','CommentFields','HistorySection','HistoryFields','Summary','Validation','Reset','Apply','Cancel')){$controls[$name]=$window.FindName($name)}
     [Windows.Controls.ToolTipService]::SetShowOnDisabled($controls.Definitions,$true)
     foreach($name in @('VersionSection','CommentSection','HistorySection')){[Windows.Controls.ToolTipService]::SetShowOnDisabled($controls[$name],$true)}
     $operators=[ordered]@{All='Tudo';Only='Apenas';Except='Exceto'}
@@ -131,6 +133,11 @@ function Show-BcScanScopeWindow {
     Add-BcScopeChoices $controls.ExistenceMode ([ordered]@{All='Todos os arquivos, inclusive exclusivos';Both='Somente arquivos presentes em A e B';OnlyA='Somente arquivos exclusivos de A';OnlyB='Somente arquivos exclusivos de B';Exclusive='Somente arquivos exclusivos de qualquer lado'})
     Add-BcScopeChoices $controls.FormatOperator $operators
     Add-BcScopeChoices $controls.ComponentOperator $operators
+    Add-BcScopeChoices $controls.ReviewDefinitionRoot ([ordered]@{
+        Consider='Considerar diferenças acessórias (padrão)'
+        Disregard='Desconsiderar diferenças acessórias quando somente os atributos da raiz do Definition XML mudarem'
+    })
+    $controls.ReviewDefinitionRoot.ToolTip='Disponível quando todos os componentes internos são comparados. As evidências permanecem disponíveis.'
     Add-BcScopeChoices $controls.VersionMode $versions
     Add-BcScopeText $controls.VersionFields 'VersionText' 'Versão exata (ex.: 11.0.1.0000)'
     Add-BcScopeCombo $controls.VersionFields 'VersionSide' 'Pesquisar versão em' ([ordered]@{Any='Qualquer lado existente';A='Lado A';B='Lado B'})
@@ -183,7 +190,7 @@ function Show-BcScanScopeWindow {
         $componentChecks[$key]=$check;[void]$controls.Components.Children.Add($check)
         $check.Add_Click({if(-not $state.updating){Update-BcScopeWindow}})
     }
-    $choiceFields=@('FormatOperator','ExistenceMode','ReviewVersion','ReviewEol','ComponentOperator','VersionMode','VersionSide','CommentOperator','CommentSide','UserOperator','AttributeOperator','HistoryTextOperator','PeriodOperator','HistorySide','HistoryRecords')
+    $choiceFields=@('FormatOperator','ExistenceMode','ReviewVersion','ReviewEol','ReviewDefinitionRoot','ComponentOperator','VersionMode','VersionSide','CommentOperator','CommentSide','UserOperator','AttributeOperator','HistoryTextOperator','PeriodOperator','HistorySide','HistoryRecords')
     $textFields=@('ExtraExtensions','VersionText','CommentText','UserText','AttributeText','HistoryText','DateFrom','DateTo')
     function Get-BcScopeWindowDraft {
         $draft=New-BcScanScopeDraft
@@ -234,6 +241,7 @@ function Show-BcScanScopeWindow {
         $controls.ReviewVersion.IsEnabled=$definitionActive -and (Test-BcScanOperatorMatch $draft.ComponentOperator ($draft.ComponentKeys -contains 'Main'))
         $controls.Definitions.IsEnabled=$definitionActive
         $controls.Definitions.ToolTip=if($definitionActive){'Configuração de ZIPs Definitions.'}else{'O escopo geral não inclui Definitions ou a seleção é inválida.'}
+        $controls.ReviewDefinitionRoot.IsEnabled=$definitionActive -and $draft.ComponentOperator -ceq 'All'
         $controls.Components.IsEnabled=$definitionActive -and $draft.ComponentOperator -ne 'All'
         $applicable=@{}
         foreach($key in $componentCatalog.Keys){$applicable[$key]=$definitionActive -and (Test-BcScanOperatorMatch $draft.ComponentOperator ($draft.ComponentKeys -contains $key))}

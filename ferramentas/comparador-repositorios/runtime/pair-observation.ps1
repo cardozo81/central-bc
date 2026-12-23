@@ -290,7 +290,7 @@ function Get-BcPlanItemObservationCore {
         if($scopeEntry.Kind -ceq 'File' -and [CentralBC.Comparator.ContentPolicy]::IsZipCandidate($scopeEntry.RelativePath)){
             $formatPolicy=New-BcScanFormatPolicy $ScanScope
             $zipSelectionRequired=$ScanScope.ComponentOperator -ne 'All' -or (Test-BcScanInvestigationActive $ScanScope) -or (Get-BcScanFileDecision $formatPolicy $scopeEntry.RelativePath) -ceq 'NeedsClassification'
-            if($zipSelectionRequired -or ($item.Condition -ceq 'PairedFile' -and ($ScanScope.ReviewVersion -ceq 'Disregard' -or $ScanScope.ReviewEol -ceq 'Disregard'))){$zipScope=$ScanScope}
+            if($zipSelectionRequired -or ($item.Condition -ceq 'PairedFile' -and ($ScanScope.ReviewVersion -ceq 'Disregard' -or $ScanScope.ReviewEol -ceq 'Disregard' -or $ScanScope.ReviewDefinitionRoot -ceq 'Disregard'))){$zipScope=$ScanScope}
         }
     }
     if($item.Condition -ceq 'PairedFile'){

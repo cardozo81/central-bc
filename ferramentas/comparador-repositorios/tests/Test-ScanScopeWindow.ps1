@@ -90,3 +90,14 @@ $outside=Show-BcScanScopeWindow -PreviousDraft $standalone.Draft -EngineeringInt
 }
 Assert-BcScopeUi ($outside.Draft.HistoryRecords -ceq 'All') 'Disabled values cannot leak into the next applied draft'
 'PASS manual neutralization, valid standalone restriction and disabled fields'
+
+$rootPolicy=Show-BcScanScopeWindow -EngineeringInteractionTest {
+    param($window,$controls,$state)
+    Assert-BcScopeUi ($controls.ReviewDefinitionRoot.SelectedItem.Tag -ceq 'Consider' -and
+        $controls.ReviewDefinitionRoot.IsEnabled) 'Root review policy is available and off by default'
+    Select-BcScopeUiChoice $controls.ReviewDefinitionRoot 'Disregard'
+    Assert-BcScopeUi ($state.effective.ReviewDefinitionRoot -ceq 'Disregard' -and
+        -not (Test-BcScanInvestigationActive $state.effective)) 'Review policy does not start an investigation'
+    Invoke-BcScopeUiClick $controls.Apply
+}
+Assert-BcScopeUi ($rootPolicy.Draft.ReviewDefinitionRoot -ceq 'Disregard') 'Applied root review policy is retained'

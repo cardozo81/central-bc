@@ -36,6 +36,7 @@ function Get-BcPresentationLabel {
         'ReviewDisregarded' {'Divergências desconsideradas'}
         'ReviewRecommendedVersion' {'Revisão recomendada — versão do editor'}
         'ReviewRecommendedEol' {'Revisão recomendada — EOL'}
+        'ReviewRecommendedRootAttributes' {'Revisão recomendada — atributos da raiz da Definition'}
         'ReviewRecommendedVersionEol' {'Revisão recomendada — versão do editor e EOL'}
         'ReviewHigh' {'Revisão altamente necessária'}
         'ReviewIdeal' {'Revisão ideal'}
@@ -1254,7 +1255,11 @@ function Get-BcEvidenceOverview {
         if($package.scanVersion){$lines.Add('Investigação de versão: A='+$package.scanVersion.versionA+' ('+$package.scanVersion.versionStateA+') | B='+$package.scanVersion.versionB+' ('+$package.scanVersion.versionStateB+')'+' | '+$package.scanVersion.change+' | Exclusividade: '+$package.scanVersion.exclusive+' | Critério: '+$package.scanVersion.decision+' | '+$package.scanVersion.reason)}
         if($package.scanReview){
             $lines.Add('Relevância configurada: '+(Get-BcPresentationLabel $package.scanReview.priority)+' | Evidência física preservada.')
-            foreach($member in $package.scanReview.cosmeticMembers){$lines.Add('  Cosmético comprovado: '+$member.path+' | Versão: '+$member.version+' | EOL: '+$member.eol)}
+            if($package.scanReview.rootAttributes){$lines.Add('Exceção aplicada: somente atributos da raiz mudaram. As diferenças internas de Editor foram preservadas na evidência.')}
+            foreach($member in $package.scanReview.cosmeticMembers){
+                if($member.rootAttributes){$lines.Add('  Contribuição desconsiderada pela regra da raiz: '+$member.path)}
+                else{$lines.Add('  Cosmético comprovado: '+$member.path+' | Versão: '+$member.version+' | EOL: '+$member.eol)}
+            }
             foreach($member in $package.scanReview.remainingMembers){$lines.Add('  Divergência restante: '+$member.path+' | '+(Get-BcPresentationLabel $member.condition))}
         }
         if($package.definitionReview){

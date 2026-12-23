@@ -372,3 +372,8 @@ $matchSession=@{initial=@{scanScope=@{effective=$highlightScope}}}
 $matches=@(Get-BcConfirmedMatchRows $matchView $matchSession)
 Assert-BcScope (@($matches|Where-Object {$_.side -ceq 'B' -and $_.versionMatch -and $_.versionChanged}).Count -eq 1) 'Structured version evidence preserves match and divergence without diff.'
 Assert-BcScope (@($matches|Where-Object {$_.side -ceq 'A' -and $_.versionMatch}).Count -eq 0) 'Structured evidence respects selected side.'
+
+$rootPolicy=Resolve-BcScanScope @{ReviewDefinitionRoot='Disregard'}
+Assert-BcScope ((New-BcScanScopeDraft).ReviewDefinitionRoot -ceq 'Consider' -and
+    -not (Test-BcScanScopeComplete $rootPolicy) -and (Get-BcScanCoverageKind $rootPolicy) -ceq 'FullWithReviewPolicy') 'Root policy is opt-in and is not an investigation.'
+Assert-BcScope ((Resolve-BcScanScope @{ReviewDefinitionRoot='Disregard';ComponentOperator='Only';ComponentKeys=@('Main')}).ReviewDefinitionRoot -ceq 'Consider') 'Partial component selection cannot apply the root policy.'

@@ -1,4 +1,4 @@
-# Process entrypoint. Direct A/B requires a prebuilt pinned assembly: never compile
+﻿# Process entrypoint. Direct A/B requires a prebuilt pinned assembly: never compile
 # after source paths are supplied. Interactive mode prepares before asking for A/B.
 [CmdletBinding(DefaultParameterSetName='Interactive')]
 param(
@@ -13,7 +13,7 @@ param(
     [ValidateSet('BinaryImage','SvgXml','BinaryDocument','Zip','DeclaredText','ExtensionlessCandidate','UnclassifiedBinary','Directory','Unclassified')][string]$ContentKind,
     [string]$Query,[ValidateRange(0,1000000)][int]$Offset=0,[ValidateRange(1,500)][int]$Limit=100,
     [ValidateSet('PackagingOnly','InternalContentDifferent','NotEstablished')][string]$PackageCondition,
-    [ValidateSet('ReviewHigh','ReviewIdeal','ReviewPoint','ReviewRecommendedVersion','ReviewRecommendedEol','ReviewRecommendedVersionEol','ReviewUndetermined','NoReviewTrigger')][string]$ReviewPriority,
+    [ValidateSet('ReviewHigh','ReviewIdeal','ReviewPoint','ReviewRecommendedVersion','ReviewRecommendedEol','ReviewRecommendedVersionEol','ReviewRecommendedRootAttributes','ReviewUndetermined','NoReviewTrigger')][string]$ReviewPriority,
     [ValidateSet('','Match','NoMatch','Indeterminate','NotApplicable')][string]$ScanInvestigation,
     [string]$Directory,[switch]$FolderOnly,[switch]$NameOnly,[switch]$CaseSensitive,
     [ValidateSet('Contains','Exact','Starts','Ends')][string]$SearchMode='Contains',

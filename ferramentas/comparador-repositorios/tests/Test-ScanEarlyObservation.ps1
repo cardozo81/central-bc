@@ -669,6 +669,39 @@ try{
     $reopened=Read-BcComparatorPreferences -Path $preferences
     $restored=Resolve-BcScanScope $reopened.ScanScope
     Assert-BcEarly ($reopened.A -ceq $versionRootA -and $reopened.B -ceq $versionRootB -and $reopened.WorkspaceDirectory -ceq $root -and $restored.VersionMode -ceq 'Specific' -and $restored.VersionText -ceq '11.0.1.0000' -and $restored.VersionSide -ceq 'B' -and $restored.ExistenceMode -ceq 'OnlyB') 'V17 saved version and existence filters restored.'
+    $policyA=Join-Path $root 'RootPolicyA';$policyB=Join-Path $root 'RootPolicyB'
+    foreach($directory in @($policyA,$policyB)){[void][IO.Directory]::CreateDirectory($directory)}
+    New-BcScopeZip (Join-Path $policyA 'root-policy.zip') ([ordered]@{
+        'Definition_Root.xml'='<Product name="A" modelType="api"><Metadata/></Product>'
+        'Editor/Comments.xml'='<Comments/>'
+        'Editor/sub/value.txt'='antes'
+    })
+    New-BcScopeZip (Join-Path $policyB 'root-policy.zip') ([ordered]@{
+        'Definition_Root.xml'='<Product name="B" modelType="api"><Metadata/></Product>'
+        'Editor/Comments.xml'='<Comments><Comment Uuid="a"><Content>Sintético</Content></Comment></Comments>'
+        'Editor/sub/value.txt'='depois'
+    })
+    $settings=Join-Path $root 'root-policy-preferences.json'
+    Save-BcComparatorPreferences -Selection @{A=$policyA;B=$policyB;ScanScope=@{ReviewDefinitionRoot='Disregard'}} -Path $settings
+    $savedPolicy=(Read-BcComparatorPreferences -Path $settings).ScanScope
+    Assert-BcEarly ($savedPolicy.ReviewDefinitionRoot -ceq 'Disregard') 'Definition root review policy persists by itself'
+    $rootSession=New-BcComparisonSession -A $policyA -B $policyB -ScanScope $savedPolicy
+    try{
+        $physical=Get-BcPresentationPage $rootSession -Category Different
+        $ignored=Get-BcPresentationPage $rootSession -ReviewPriority ReviewDisregarded
+        $relevant=Get-BcPresentationPage $rootSession -ReviewPriority ReviewRelevant
+        Assert-BcEarly ($physical.total -eq 1 -and $physical.rows[0].ReviewPriority -ceq 'ReviewRecommendedRootAttributes' -and
+            $ignored.total -eq 1 -and $relevant.total -eq 0 -and $rootSession.initial.scanScope.coverage -ceq 'FullWithReviewPolicy') 'Effective review reaches the index without changing physical classification or scan coverage'
+        $stream=[IO.MemoryStream]::new()
+        try{
+            $csvCount=Write-BcComparisonListCsv $rootSession $stream @{ReviewPriority='ReviewDisregarded'} ([Threading.CancellationToken]::None)
+            $csv=[Text.Encoding]::UTF8.GetString($stream.ToArray())
+            Assert-BcEarly ($csvCount -eq 1 -and $csv.Contains((Get-BcPresentationLabel 'ReviewRecommendedRootAttributes'))) 'CSV reports the effective priority'
+        }finally{$stream.Dispose()}
+        $package=(Get-BcPresentationDetail $rootSession $physical.rows[0].Id -OmitRawJson).detail.package
+        Assert-BcEarly ($package.definitionReview.priority -ceq 'ReviewHigh' -and $package.scanReview.rootAttributes -and
+            $package.entries.Count -eq 3 -and $package.entries[0].sha256A -and $package.entries[0].sha256B) 'Original priority, reason, member inventory and hashes remain sealed'
+    }finally{if($rootSession.store){$rootSession.store.Dispose()}}
     Write-Host 'V05/V10/V11/V12/V13/V14/V16/V17 integration fixtures passed.'
 
 }finally{

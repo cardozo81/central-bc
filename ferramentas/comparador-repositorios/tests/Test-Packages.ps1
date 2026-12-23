@@ -633,6 +633,68 @@ try{
                 $profileResult.definitionReview.priority -ceq 'ReviewHigh' -and $profileResult.xmlStructure.status -ceq 'Different') ('Profile comparison: '+$profile)
         }finally{[IO.File]::Delete($leftProfile);[IO.File]::Delete($rightProfile)}
     }
+    # Root review consumes the complete structural delta without modifying evidence.
+    $leftReviewXml='<Product name="Anterior" modelType="api" removed=""><Metadata><Nested value="A"/></Metadata></Product>'
+    $rightReviewXml='<Product name="Novo" modelType="api" inserted=""><Metadata><Nested value="A"/></Metadata></Product>'
+    $candidatePolicy=Resolve-BcScanScope @{ReviewDefinitionRoot='Disregard'}
+    $leftExtras=@((Entry 'Editor/a.txt' 'esquerda'),(Entry 'Editor/sub/remove.csv' 'removido'),(Entry 'Editor/sub/nested.xml' '<X value="a"/>'))
+    $rightExtras=@((Entry 'Editor/a.txt' 'direita'),(Entry 'Editor/sub/add.csv' 'incluído'),(Entry 'Editor/sub/nested.xml' '<X value="b"/>'))
+    foreach($case in @(
+        @{name='root';xml=$rightReviewXml},
+        @{name='descendant';xml=$leftReviewXml.Replace('value="A"','value="B"')},
+        @{name='mixed';xml=$rightReviewXml.Replace('value="A"','value="B"')},
+        @{name='identical';xml=$leftReviewXml},
+        @{name='rootText';xml=$rightReviewXml.Replace('<Metadata>','texto<Metadata>')},
+        @{name='rootNamespace';xml=$rightReviewXml.Replace('<Product ','<Product xmlns="urn:other" ')},
+        @{name='rootName';xml=$rightReviewXml.Replace('Product','Other')},
+        @{name='invalid';xml='<Product'},
+        @{name='ambiguous';xml=$rightReviewXml;extra=(Entry 'Definition_Extra.xml' $rightReviewXml)},
+        @{name='outside';xml=$rightReviewXml;extra=(Entry 'EditorBackup/a.txt' 'externo')},
+        @{name='otherCase';xml=$rightReviewXml;extra=(Entry 'editor/other.txt' 'externo')},
+        @{name='limit';xml=$rightReviewXml;options=@{MaxXmlNodes=1}},
+        @{name='corruptNested';xml=$rightReviewXml;extra=(Entry 'Editor/sub/broken.zip' 'arquivo inválido')},
+        @{name='large';xml=$rightReviewXml.Replace('<Metadata>','<Metadata>'+('x'*1048576));large=$true}
+    )){
+        $leftXml=if($case.large){$leftReviewXml.Replace('<Metadata>','<Metadata>'+('x'*1048576))}else{$leftReviewXml}
+        $pathA=Join-Path $a 'root-review.zip';$pathB=Join-Path $b 'root-review.zip'
+        try{
+            $membersA=@((Entry 'Definition_Root.xml' $leftXml))
+            $members=@((Entry 'Definition_Root.xml' $case.xml))
+            if($case.name -cne 'otherCase'){$membersA+=$leftExtras;$members+=$rightExtras}
+            New-FixtureZip $pathA $membersA
+            if($case.extra){$members+=@($case.extra)}
+            New-FixtureZip $pathB $members
+            $capture=[pscustomobject]@{
+                Evidence=[pscustomobject]@{RelativePath='root-review.zip';BinaryStatus='Different'}
+                Left=[pscustomobject]@{Bytes=[IO.File]::ReadAllBytes($pathA)}
+                Right=[pscustomobject]@{Bytes=[IO.File]::ReadAllBytes($pathB)}
+            }
+            $bounds=if($case.options){$case.options}else{@{}}
+            $with=Compare-BcCapturedPackage -Captured $capture -ScanScope $candidatePolicy @bounds
+            if($case.name -cin @('root','large')){
+                $before=Compare-BcCapturedPackage -Captured $capture
+                Assert-True ($null -eq $before.scanReview -and $with.scanReview.originalPriority -ceq 'ReviewHigh' -and
+                    $with.scanReview.priority -ceq 'ReviewRecommendedRootAttributes' -and $with.packageCondition -ceq 'InternalContentDifferent' -and
+                    $with.memberCoverage -ceq 'VerifiedAllMembers' -and $with.xmlStructure.differences.Count -eq 3) ('Root-only scope: '+$case.name)
+                $beforeMembers=$before.entries|Select-Object path,condition,sha256A,sha256B,textStatus,diff,xmlStructure
+                $afterMembers=$with.entries|Select-Object path,condition,sha256A,sha256B,textStatus,diff,xmlStructure
+                Assert-True ((ConvertTo-Json $beforeMembers -Depth 25 -Compress) -ceq (ConvertTo-Json $afterMembers -Depth 25 -Compress)) 'Policy preserves member evidence'
+            }elseif($case.name -cin @('outside','otherCase')){
+                Assert-True ($with.scanReview.priority -ceq 'ReviewHigh' -and @($with.scanReview.remainingMembers).Count -eq 1) 'Independent paths cannot be disregarded'
+            }else{
+                Assert-True ($null -eq $with.scanReview) ('Ineligible case stays unchanged: '+$case.name)
+            }
+            if($case.name -cin @('descendant','mixed')){
+                $editor=@($with.entries|Where-Object {$_.path.StartsWith('Editor/',[StringComparison]::Ordinal)})
+                Assert-True ($with.definitionReview.priority -ceq 'ReviewHigh' -and $editor.Count -eq 4 -and
+                    @($editor|Where-Object condition -ceq Different).Count -eq 2 -and @($editor|Where-Object condition -ceq OnlyA).Count -eq 1 -and
+                    @($editor|Where-Object condition -ceq OnlyB).Count -eq 1 -and
+                    ($editor|Where-Object path -ceq 'Editor/a.txt').diff.rows.Count -gt 0 -and
+                    ($editor|Where-Object path -ceq 'Editor/sub/nested.xml').xmlStructure.differences.Count -gt 0) 'High priority retains all Editor comparisons'
+            }
+        }finally{[IO.File]::Delete($pathA);[IO.File]::Delete($pathB)}
+    }
+    Write-Host 'PASS Definition root review, ineligible changes and preserved Editor evidence'
     $smallBudget=Compare-Fixture 'definition.zip' 1000000 1000000 @{MaxResultRows=1}
     Assert-True ($smallBudget.status -ceq 'Partial' -and $smallBudget.memberCoverage -ceq 'VerifiedAllMembers' -and $smallBudget.xmlStructure.status -ceq 'Inconclusive' -and $smallBudget.nodeInventoryPolicy -ceq 'IndependentObservedSides') 'Main structural budget fail-closed'
     Assert-True ($smallBudget.definitionB.independentNodes.Count -eq $smallBudget.definitionB.inventory.nodeCount) 'Full B inventory retained without incomplete delta'

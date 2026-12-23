@@ -3,7 +3,7 @@ name: Validar Comparador de Repositorios
 # A successful standard run does not certify skipped capacity jobs.
 on:
   push:
-    branches: [main, feat/distribuicao-portatil-v0.0.1, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes, feat/comparador-varredura-personalizada, feat/comparador-ui-ux-design-system, feat/comparador-homologacao-r06, docs/comparador-manual-usuario, docs/revisao-manual-v0.0.1, feat/comparador-documentos-word, fix/comparador-definitions-criticidade-exportacao]
+    branches: [main, feat/distribuicao-portatil-v0.0.1, feat/comparador-repositorios, feat/identidade-central-bc, feat/evolucao-regras-auditoria-mocks, feat/revisao-definitions-zip, feat/diagnostico-incompletudes, feat/comparador-varredura-personalizada, feat/comparador-ui-ux-design-system, feat/comparador-homologacao-r06, docs/comparador-manual-usuario, docs/revisao-manual-v0.0.1, feat/comparador-documentos-word, fix/comparador-definitions-criticidade-exportacao, feat/definitions-criticidade-ramos-xml]
   workflow_dispatch:
     inputs:
       reference_benchmark:
@@ -26,7 +26,7 @@ permissions:
   contents: read
 jobs:
   scan-scope:
-    if: github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao'
+    if: github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao' || github.ref_name == 'feat/definitions-criticidade-ramos-xml'
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -53,7 +53,7 @@ jobs:
             throw 'Scan scope fixture failed'
           }
   precision:
-    if: (github.ref_name == 'main' || github.ref_name == 'feat/distribuicao-portatil-v0.0.1' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao')
+    if: (github.ref_name == 'main' || github.ref_name == 'feat/distribuicao-portatil-v0.0.1' || github.ref_name == 'feat/comparador-repositorios' || github.ref_name == 'feat/identidade-central-bc' || github.ref_name == 'feat/evolucao-regras-auditoria-mocks' || github.ref_name == 'feat/revisao-definitions-zip' || github.ref_name == 'feat/diagnostico-incompletudes' || github.ref_name == 'feat/comparador-varredura-personalizada' || github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-homologacao-r06' || github.ref_name == 'docs/comparador-manual-usuario' || github.ref_name == 'docs/revisao-manual-v0.0.1' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao' || github.ref_name == 'feat/definitions-criticidade-ramos-xml')
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -129,14 +129,14 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$test failed" }
           }
       - name: Compare scan elapsed time against baseline
-        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao') && matrix.shell == 'pwsh'
+        if: (github.ref_name == 'feat/comparador-ui-ux-design-system' || github.ref_name == 'feat/comparador-documentos-word' || github.ref_name == 'fix/comparador-definitions-criticidade-exportacao' || github.ref_name == 'feat/definitions-criticidade-ramos-xml') && matrix.shell == 'pwsh'
         timeout-minutes: 6
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'bc-report-benchmark'
           New-Item -ItemType Directory $root | Out-Null
           $archive = Join-Path $root 'baseline.zip'
           $wordBranch = $env:GITHUB_REF_NAME -eq 'feat/comparador-documentos-word'
-          $baselineSha = if ($wordBranch) { '8e9dd697127f54136c138d2b0801ff11161b79a7' } elseif ($env:GITHUB_REF_NAME -eq 'fix/comparador-definitions-criticidade-exportacao') { '7b7b0745cb6f0438b5ef314fc4cdd33089195ed1' } else { '8d5e580' }
+          $baselineSha = if ($wordBranch) { '8e9dd697127f54136c138d2b0801ff11161b79a7' } elseif ($env:GITHUB_REF_NAME -eq 'fix/comparador-definitions-criticidade-exportacao') { '7b7b0745cb6f0438b5ef314fc4cdd33089195ed1' } elseif ($env:GITHUB_REF_NAME -eq 'feat/definitions-criticidade-ramos-xml') { 'ad813e62cb59ec45d519d998e5e6d0d9364d6cee' } else { '8d5e580' }
           if ($wordBranch) { $env:BC_BENCHMARK_WORD_FIXTURE = '1' }
           git archive --format=zip --output=$archive $baselineSha
           if ($LASTEXITCODE -ne 0) { throw 'Cannot archive benchmark baseline' }
