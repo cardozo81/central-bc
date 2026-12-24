@@ -37,6 +37,15 @@ function Save-BcViewerRender($Window,[string]$Name,[int]$Width,[int]$Height,[dou
     $stream=[IO.File]::Create($destination)
     try{$encoder.Save($stream)}finally{$stream.Dispose()}
 }
+function Assert-BcRenderedBoundary($Window,$Grid,[int]$FirstB){
+    $line=$Window.FindName($Grid.Name+'Divider')
+    $x=0.0
+    for($column=0;$column -lt $FirstB;$column++){$x+=$Grid.Columns[$column].ActualWidth}
+    $scroller=$Grid.Template.FindName('DG_ScrollViewer',$Grid)
+    if($scroller){$x-=$scroller.HorizontalOffset}
+    $measured=$line.RenderTransform.Value.OffsetX
+    Assert-True ($Grid.ActualHeight -gt 0 -and $line.ActualHeight -gt 0 -and [Math]::Abs($x-$measured) -le 1) ("Aligned boundary for $($Grid.Name) at $measured DIP, expected $x")
+}
 function Get-BcRenderedWordText($Element){
     if($Element -is [Windows.Controls.TextBlock] -and $Element.ActualWidth -gt 0 -and $Element.ActualHeight -gt 0){$Element.Text;return}
     if($null -eq $Element){return}
@@ -540,6 +549,7 @@ try{
             foreach($capture in $captures){
                 Set-BcViewerTheme $window $capture.dark
                 Save-BcViewerRender $window $capture.name $capture.width $capture.height $capture.scale
+                Assert-BcRenderedBoundary $window $controls.Split 3
                 Assert-True ($controls.Split.ActualHeight -gt 0 -and $controls.Files.ActualWidth -gt 0) "Visible evidence and file list: $($capture.name), window=$($window.Content.ActualHeight), work=$($window.FindName('WorkSurface').ActualHeight), panels=$($window.FindName('ResultsPanels').ActualHeight), tab=$($controls.EvidenceTabs.ActualHeight), toolbar=$($controls.DiffToolbar.ActualHeight), files=$($controls.Files.ActualWidth), diff=$($controls.Split.ActualHeight)"
             }
             Set-BcViewerTheme $window $false
@@ -829,6 +839,14 @@ try{
             $controls.Files.SelectedItem=$row
             Assert-True ($controls.Overview.Text.Contains('Revisão da Definition: Sem prioridade de revisão')) 'Review detail visible'
             Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.OverviewTab -and $controls.NoDiff.Text.Contains('Somente empacotamento') -and $controls.Overview.Text.Contains('Entradas internas - Diferente: 0')) 'No blank diff; summary explains verified member equality'
+            if($env:BC_VIEWER_CAPTURE_DIRECTORY){
+                $controls.EvidenceTabs.SelectedItem=$controls.DiffTab
+                Save-BcViewerRender $window 'zip-aviso-sem-diff' 1366 768 1.25
+                $noticeBottom=$controls.NoDiff.TranslatePoint([Windows.Point]::new(0,$controls.NoDiff.ActualHeight),$window.Content).Y
+                $gridTop=$controls.Split.TranslatePoint([Windows.Point]::new(0,0),$window.Content).Y
+                Assert-True ($controls.NoDiff.ActualHeight -gt 0 -and $noticeBottom -le $gridTop) 'The no-diff notice is above the grid headers'
+                $controls.EvidenceTabs.SelectedItem=$controls.OverviewTab
+            }
             Assert-True (-not $viewerState.uuidLoaded -and -not $viewerState.rawLoaded -and -not $viewerState.structureLoaded) 'Hidden technical tabs are not eagerly materialized'
             $window.FindName('OpenSelectedZip').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.MembersTab -and $viewerState.memberEntries.Count -eq 102) 'Direct ZIP action uses already-observed members'
@@ -1043,6 +1061,7 @@ try{
             param($window,$controls)
             $controls.Files.SelectedIndex=0
             Assert-True ($controls.EvidenceTabs.SelectedItem -eq $controls.ImageTab -and $null -ne $controls.ImageA.Source -and $null -eq $controls.ImageB.Source -and $controls.ImageLabelB.Text.Contains('inexistente')) 'PNG A displays without synthetic B'
+            Save-BcViewerRender $window 'imagem-contraparte-vazia' 1366 768 1.25
             $controls.Files.SelectedIndex=1
             Assert-True ($null -eq $controls.ImageA.Source -and $null -ne $controls.ImageB.Source -and $controls.ImageLabelA.Text.Contains('inexistente')) 'Switch to B clears previous A image'
             $controls.Files.SelectedItem=@($controls.Files.Items | Where-Object Path -ceq 'empty.png')[0]
@@ -1122,6 +1141,10 @@ try{
             $controls.WorkbookApply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.WorkbookRows.Items.Count -eq 1 -and $controls.WorkbookRows.Items[0].A -ceq '1' -and $controls.WorkbookRows.Items[0].B -ceq '2') 'Excel WPF cell filter and values'
             Assert-True (@($controls.WorkbookRows.Items[0].formulaSegmentsA|Where-Object {$_.changed -and $_.text -ceq '1' -and $_.tone -ceq 'Remove'}).Count -eq 1 -and @($controls.WorkbookRows.Items[0].formulaSegmentsB|Where-Object {$_.changed -and $_.text -ceq '2' -and $_.tone -ceq 'Add'}).Count -eq 1) 'Excel WPF literal value has exact highlight on both sides'
+            if($env:BC_VIEWER_CAPTURE_DIRECTORY){
+                Save-BcViewerRender $window 'excel-claro-bilateral' 1600 900 1.25
+                Assert-BcRenderedBoundary $window $controls.WorkbookRows 4
+            }
             $controls.WorkbookCondition.SelectedValue='OnlyA'
             Assert-True ($controls.WorkbookRows.Items.Count -eq 0) 'Excel condition filter excludes Different'
             $controls.WorkbookCondition.SelectedValue='Different'
@@ -1129,6 +1152,10 @@ try{
             $controls.WorkbookQuery.Text='not-found'
             $controls.WorkbookApply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.WorkbookRows.Items.Count -eq 0) 'Excel WPF no stale rows'
+            if($env:BC_VIEWER_CAPTURE_DIRECTORY){
+                Save-BcViewerRender $window 'excel-sem-resultados' 1366 768 1
+                Assert-BcRenderedBoundary $window $controls.WorkbookRows 4
+            }
             $controls.WorkbookQuery.Text='B1'
             $controls.WorkbookApply.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Assert-True ($controls.WorkbookRows.Items.Count -eq 1 -and @($controls.WorkbookRows.Items[0].formulaSegmentsA|Where-Object {$_.changed}).Count -gt 0) 'WPF content formula has exact inline segments'
@@ -1210,6 +1237,7 @@ try{
             Assert-True (($viewControls.WordRows.Items[0].displayB.text -join '') -ceq 'Prazo de 24 meses') 'Inline projection preserves visible source text'
             Assert-BcWordComparedText $viewWindow $viewControls.WordRows 'Prazo de 12 meses' 'Prazo de 24 meses'
             Save-BcViewerRender $viewWindow 'word-claro' 1440 900 1
+            if($env:BC_VIEWER_CAPTURE_DIRECTORY){Assert-BcRenderedBoundary $viewWindow $viewControls.WordRows 4}
             $viewControls.ThemeToggle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             Save-BcViewerRender $viewWindow 'word-escuro' 1440 900 1
             # Changing the source after capture must not disturb already loaded views.

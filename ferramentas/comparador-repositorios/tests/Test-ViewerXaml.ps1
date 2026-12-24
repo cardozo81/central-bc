@@ -29,5 +29,19 @@ foreach($name in @('Split','Unified','WorkbookRows','Members','UuidRows')){
 foreach($name in @('Files','Members')){
     if($null -eq $window.FindName($name).Columns[0].CellStyle){throw "Missing full path tooltip: $name"}
 }
+foreach($spec in @(@('Split',3,1,4),@('WordDiffRows',3,2,3),@('WordRows',4,3,4),@('WorkbookRows',4,3,4))){
+    $grid=$window.FindName($spec[0])
+    if(-not $grid.EnableRowVirtualization -or -not $grid.EnableColumnVirtualization -or $grid.CanUserReorderColumns){throw "Unstable bilateral columns: $($spec[0])"}
+    $start=$grid.Columns[$spec[1]]
+    if($start.HeaderStyle -ne $window.FindResource('BcSideHeaderBStart') -or
+       $start.CellStyle -ne $window.FindResource('BcSideBoundaryCell') -or
+       $grid.Columns[$spec[2]].HeaderStyle -ne $window.FindResource('BcSideHeaderA') -or
+       $grid.Columns[$spec[3]].HeaderStyle -notin @($window.FindResource('BcSideHeaderB'),$window.FindResource('BcSideHeaderBStart'))){
+        throw "Shared side resources were not applied consistently: $($spec[0])"
+    }
+    $line=$window.FindName($spec[0]+'Divider')
+    if($line.Width -ne 3 -or $line.IsHitTestVisible){throw "Invalid decorative line: $($spec[0])"}
+}
+if([Windows.Controls.DockPanel]::GetDock($window.FindName('NoDiffPanel')) -ne [Windows.Controls.Dock]::Top){throw 'Diff notice must reserve its own layout space'}
 $window.Close()
 Write-Host 'PASS static WPF XAML construction (not interactive or visual homologation)'
